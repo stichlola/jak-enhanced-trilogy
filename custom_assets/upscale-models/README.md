@@ -6,5 +6,5 @@ realesrgan-ncnn-vulkan: same graph as `realesrgan-x4plus.param` (Real-ESRGAN, BS
 order (fp16, ncnn tag 0x01306B47). The `.bin` is kept out of git (`*.bin`) and goes into every release
 (make_release.py HANDMADE).
 
-Used by `scripts/enhanced/hd_textures.py` and `pbr_maps.py` for Jak 3 (`DEFAULT_MODEL`); Jak 1, Jak 2 and the HUD
+Used by `scripts/enhanced/hd_textures.py` and `pbr_maps.py` for Jak 2 and Jak 3 (`DEFAULT_MODEL`); Jak 1 and the HUD
 keep `realesrgan-x4plus`.

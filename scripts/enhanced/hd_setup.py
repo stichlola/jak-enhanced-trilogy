@@ -39,8 +39,8 @@ ESRGAN_URL = ("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0
 # 2: the translucent textures' colors upscaled from an opaque copy (the upscaler blacked out what
 #    lies under alpha 0: Daxter's cutscene face, every eyelid, hair and teeth drawn opaque)
 HD_VERSION = "2"
-# 3 (Jak 3 only): its textures upscaled with 4x-GameAI (custom_assets/upscale-models) instead of x4plus
-HD_VERSIONS = {"jak3": "3"}
+# 3 (Jak 2 and 3): their textures upscaled with 4x-GameAI (custom_assets/upscale-models) instead of x4plus
+HD_VERSIONS = {"jak2": "3", "jak3": "3"}
 
 
 def hd_version(game):
