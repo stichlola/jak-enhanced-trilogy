@@ -193,7 +193,7 @@ try {
       # (closing the window: Later)
       if ($state.Closed -or $form.IsDisposed -or -not $form.Visible) { $ui.Answer = '11'; $state.Closed = $true; break }
       [Windows.Forms.Application]::DoEvents()
-      Start-Sleep -Milliseconds 50
+      [Threading.Thread]::Sleep(50)
     }
     # back to the status window
     foreach ($c in @($yes, $no, $support)) { $form.Controls.Remove($c); $c.Dispose() }
@@ -210,6 +210,9 @@ try {
     return $ui.Answer
   }
 
+  # (the waits between DoEvents are [Threading.Thread]::Sleep, not Start-Sleep: Start-Sleep lost the
+  # taskbar's minimize and restore (WM_SYSCOMMAND posted while it waited), so the window, once
+  # minimized, never came back)
   $encoding = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
   $stream = New-Object IO.FileStream $log, 'Open', 'Read', ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
   $reader = New-Object IO.StreamReader $stream, $encoding
@@ -265,7 +268,7 @@ try {
     # (in front of the other windows while the launcher works; not any more once the game starts)
     if ($wanted -and -not $form.Visible -and -not $state.Closed) { $form.TopMost = $true; $form.Show(); $form.Activate() }
     [Windows.Forms.Application]::DoEvents()
-    Start-Sleep -Milliseconds 150
+    [Threading.Thread]::Sleep(150)
   }
   $reader.Close()
   $code = $cmd.ExitCode
@@ -288,7 +291,7 @@ try {
       $game.Refresh()
       if ($game.MainWindowHandle -ne [IntPtr]::Zero) { break }
       [Windows.Forms.Application]::DoEvents()
-      Start-Sleep -Milliseconds 200
+      [Threading.Thread]::Sleep(200)
     }
     $windowSeen = -not $game.HasExited -and $game.MainWindowHandle -ne [IntPtr]::Zero
     $form.Hide()
