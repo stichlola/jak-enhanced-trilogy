@@ -618,6 +618,41 @@ bool enh_post::pass_timers_on() {
   return t_on > 0.5f;
 }
 
+namespace {
+struct ReallocCount {
+  const char* pass;
+  int n = 0;
+  int w = 0, h = 0;
+};
+std::vector<ReallocCount>& realloc_counts() {
+  static std::vector<ReallocCount> v;
+  return v;
+}
+}  // namespace
+
+void EnhancedPost::note_realloc(const char* pass, int w, int h) {
+  for (auto& r : realloc_counts()) {
+    if (std::strcmp(r.pass, pass) == 0) {
+      r.n++;
+      r.w = w;
+      r.h = h;
+      return;
+    }
+  }
+  realloc_counts().push_back({pass, 1, w, h});
+}
+
+std::string EnhancedPost::take_reallocs() {
+  std::string out;
+  for (auto& r : realloc_counts()) {
+    if (r.n > 0) {
+      out += fmt::format("{}{} x{} {}x{}", out.empty() ? "" : " ", r.pass, r.n, r.w, r.h);
+      r.n = 0;
+    }
+  }
+  return out;
+}
+
 // each timed pass's mean GPU time since the last call (ms), "shadow-map 2.10 ssao 0.80 ..."; the
 // sums start over. Under vsync the GPU clocks down to just make the frame: compare shares, or
 // measure with JAK_ENHANCED_PROFILE for absolute costs
@@ -818,6 +853,7 @@ void EnhancedPost::capture_sky(GLuint render_fbo, int w, int h) {
     return;
   }
   if (w != m_sky_w || h != m_sky_h) {
+    EnhancedPost::note_realloc("sky", w, h);
     if (m_sky_fbo) {
       glDeleteFramebuffers(1, &m_sky_fbo);
       glDeleteTextures(1, &m_sky_tex);
@@ -888,6 +924,7 @@ void EnhancedPost::capture_fx(GLuint render_fbo, int w, int h, int which) {
   static bool fx_hdr = false;
   const bool hdr_scene = (float)t_hdr_scene > 0.5f;
   if (w != m_fx_w || h != m_fx_h || hdr_scene != fx_hdr) {
+    EnhancedPost::note_realloc("fx", w, h);
     if (m_fx_fbo[0]) {
       glDeleteFramebuffers(2, m_fx_fbo);
       glDeleteTextures(2, m_fx_tex);
@@ -956,6 +993,7 @@ void EnhancedPost::capture_fx(GLuint render_fbo, int w, int h, int which) {
 
 void EnhancedPost::ensure_ocean_buffers(int w, int h) {
   if (w != m_ocean_w || h != m_ocean_h) {
+    EnhancedPost::note_realloc("ocean", w, h);
     // (between the game's bucket renderers, which keep their textures bound, see capture_fx: the
     // active unit's texture stays)
     enh_post::KeepTexture2D keep;

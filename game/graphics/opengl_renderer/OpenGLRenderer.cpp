@@ -1262,6 +1262,13 @@ void OpenGLRenderer::render(DmaFollower dma, const RenderOptions& settings) {
                m_enhanced_post && m_enhanced_post->active() ? "on" : "off",
                g_enhanced_player.pos[0] / 4096.f, g_enhanced_player.pos[1] / 4096.f,
                g_enhanced_player.pos[2] / 4096.f, g_enhanced_scene.level);
+      {
+        // size-keyed texture reallocations in the last 5 s (normally none after the first frame)
+        const std::string reallocs = EnhancedPost::take_reallocs();
+        if (!reallocs.empty()) {
+          lg::info("[enhanced] reallocs {}", reallocs);
+        }
+      }
       if (m_enhanced_post) {
         const std::string passes = EnhancedPost::pass_times();
         if (!passes.empty()) {

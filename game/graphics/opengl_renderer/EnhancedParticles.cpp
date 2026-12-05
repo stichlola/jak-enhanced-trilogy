@@ -208,6 +208,7 @@ void EnhancedSpriteFx::copy_depth(SharedRenderState* render_state) {
   const int w = render_state->render_fb_w, h = render_state->render_fb_h;
   glActiveTexture(GL_TEXTURE0 + kDepthUnit);
   if (!m_depth_fbo || w != m_depth_w || h != m_depth_h) {
+    EnhancedPost::note_realloc("particles-depth", w, h);
     if (!m_depth_fbo) {
       glGenFramebuffers(1, &m_depth_fbo);
       glGenTextures(1, &m_depth_tex);

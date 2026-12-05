@@ -1064,6 +1064,9 @@ class EnhancedPost {
   float gpu_lag_ms() const { return m_gpu_lag_ms; }
   int auto_level() const { return m_auto_level; }
   static std::string pass_times();
+  // diagnostics: size-keyed texture reallocations since the last take_reallocs(), "ssao x3 2560x1600"
+  static void note_realloc(const char* pass, int w, int h);
+  static std::string take_reallocs();
 
  private:
   GLuint m_gpu_query[4][3] = {};  // frame start, post start, post end

@@ -1193,6 +1193,7 @@ void EnhancedPost::do_shafts(GLuint scene_tex,
   int w = std::max(1, m_ssao_w / 2);
   int h = std::max(1, m_ssao_h / 2);
   if (w != m_shaft_w || h != m_shaft_h) {
+    EnhancedPost::note_realloc("shafts", w, h);
     if (m_shaft_fbo) {
       glDeleteFramebuffers(1, &m_shaft_fbo);
       glDeleteTextures(1, &m_shaft_tex);
@@ -1248,6 +1249,7 @@ void EnhancedPost::do_gi(GLuint scene_tex,
   int w = std::max(1, m_ssao_w / 2);
   int h = std::max(1, m_ssao_h / 2);
   if (w != m_gi_w || h != m_gi_h) {
+    EnhancedPost::note_realloc("gi", w, h);
     if (m_gi_fbo[0]) {
       glDeleteFramebuffers(2, m_gi_fbo);
       glDeleteTextures(2, m_gi_tex);
@@ -3055,6 +3057,7 @@ bool EnhancedPost::do_motion(SharedRenderState* render_state,
   const bool stamped = (float)t_stamp > 0.5f;
   bool fresh = false;
   if (w != m_mv_w || h != m_mv_h || stamped != m_mv_stamped) {
+    EnhancedPost::note_realloc("motion", w, h);
     if (m_mv_fbo) {
       glDeleteFramebuffers(1, &m_mv_fbo);
       glDeleteTextures(1, &m_mv_tex);
@@ -3287,6 +3290,7 @@ void EnhancedPost::do_volume(SharedRenderState* render_state,
   int w = std::max(1, m_ssao_w / 2);
   int h = std::max(1, m_ssao_h / 2);
   if (w != m_vol_w || h != m_vol_h) {
+    EnhancedPost::note_realloc("vol", w, h);
     if (m_vol_fbo) {
       glDeleteFramebuffers(1, &m_vol_fbo);
       glDeleteTextures(1, &m_vol_tex);
@@ -3426,6 +3430,7 @@ void EnhancedPost::draw_clouds(GLuint id,
   const int cw = std::max(1, (w + 1) / 2);
   const int ch = std::max(1, (h + 1) / 2);
   if (cw != m_cloud_w || ch != m_cloud_h) {
+    EnhancedPost::note_realloc("clouds", cw, ch);
     // (the active unit is 0, where the composite has just bound the scene: kept)
     enh_post::KeepTexture2D keep;
     if (m_cloud_fbo[0]) {
@@ -3480,6 +3485,7 @@ void EnhancedPost::draw_clouds(GLuint id,
   const bool use_rays = (float)t_rays_slim > 0.5f && rays.okay();
   if (use_rays) {
     if (cw != m_rays_w || ch != m_rays_h) {
+    EnhancedPost::note_realloc("cloud-rays", cw, ch);
       enh_post::KeepTexture2D keep;  // (unit 0: the composite's scene)
       if (m_rays_fbo) {
         glDeleteFramebuffers(1, &m_rays_fbo);
@@ -3540,6 +3546,7 @@ void EnhancedPost::draw_sun_half(GLuint id,
   const int hw = (w + 1) / 2;
   const int hh = (h + 1) / 2;
   if (hw != m_sun_half_w || hh != m_sun_half_h) {
+    EnhancedPost::note_realloc("sun-half", hw, hh);
     enh_post::KeepTexture2D keep;  // (unit 0: the composite's scene)
     if (m_sun_half_fbo) {
       glDeleteFramebuffers(1, &m_sun_half_fbo);

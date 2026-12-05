@@ -383,6 +383,7 @@ void EnhancedPost::build_hiz(GLuint screen_vao,
                              ScopedProfilerNode& prof) {
   const int w = m_ssao_w, h = m_ssao_h;
   if (w != m_hiz_w || h != m_hiz_h || !m_hiz_tex) {
+    EnhancedPost::note_realloc("hiz", w, h);
     if (m_hiz_tex) {
       glDeleteTextures(1, &m_hiz_tex);
       glDeleteFramebuffers(1, &m_hiz_fbo);
@@ -746,6 +747,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   static bool scene_hdr = false;
   const bool hdr_scene = (float)t_hdr_scene > 0.5f;
   if (w != m_scene_w || h != m_scene_h || hdr_scene != scene_hdr) {
+    EnhancedPost::note_realloc("scene", w, h);
     if (m_scene_fbo) {
       glDeleteFramebuffers(1, &m_scene_fbo);
       glDeleteTextures(1, &m_scene_tex);
@@ -888,6 +890,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   const bool taa = taa_mode >= 0;
   auto resolve_taa = [&](GLuint src_tex) -> GLuint {
     if (w != m_taa_w || h != m_taa_h) {
+    EnhancedPost::note_realloc("taa", w, h);
       if (m_taa_fbo[0]) {
         glDeleteFramebuffers(2, m_taa_fbo);
         glDeleteTextures(2, m_taa_tex);

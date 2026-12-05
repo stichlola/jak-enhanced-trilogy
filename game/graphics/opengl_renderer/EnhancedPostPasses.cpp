@@ -92,6 +92,7 @@ void EnhancedPost::do_ssao(GLuint src_fbo,
   }
 
   if (w != m_ssao_w || h != m_ssao_h) {
+    EnhancedPost::note_realloc("ssao", w, h);
     free_ssao();
     m_ssao_w = w;
     m_ssao_h = h;
