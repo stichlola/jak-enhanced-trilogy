@@ -134,10 +134,19 @@ def main():
             if args.refresh:
                 print(f"[{game}] the disc's data (iso_data) isn't here: its HD textures stay as they are.")
             continue
-        # the disc's version, from the folder the extractor made (jak3_pal -> pal, jak3 -> ntsc_v1)
-        suffix = folders[0].name[len(game) + 1:]
-        version = suffix or "ntsc_v1"
         config = Path("decompiler/config") / game / f"{game}_config.jsonc"
+        # the disc's version, from the folder the extractor made (jak3_pal -> pal, jak3 -> ntsc_v1); with
+        # several folders, the one whose disc has the ELF that version expects (a "jak1" folder holding a
+        # PAL disc next to jak1_pal made the decompiler stop: "does not contain the expected ELF")
+        text = (ROOT / config).read_text(encoding="utf-8")
+        elfs = {"ntsc_v1": (re.search(r'"expected_elf_name":\s*"([^"]+)"', text) or [None, ""])[1]}
+        for v, elf in re.findall(r'"(\w+)":\s*\{[^{}]*?"expected_elf_name":\s*"([^"]+)"', text):
+            elfs[v] = elf
+
+        def version_of(folder):
+            return folder.name[len(game) + 1:] or "ntsc_v1"
+        folders.sort(key=lambda f: not (f / elfs.get(version_of(f), "?")).exists())
+        version = version_of(folders[0])
         # (a refresh: the dump of the first time is still there, unless it was deleted)
         dumped = any(next(folder.glob("textures/*/*.png"), None) is not None
                      for folder in (ROOT / "decompiler_out").glob(f"{game}*"))
