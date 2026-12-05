@@ -41,10 +41,10 @@ from PIL import Image, ImageFilter
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "out/enhanced-upscale-cache"
 # Our own models (custom_assets/upscale-models, see its README): Jak 3 is upscaled with 4x-GameAI, made for
-# PS2 textures (keeps grain and detail where realesrgan-x4plus made them waxy); Jak 2 too since v0.17.1;
-# the rest with x4plus.
+# PS2 textures (keeps grain and detail where realesrgan-x4plus made them waxy); Jak 1 and 2 too since v0.17.1;
+# the HUD with x4plus.
 OWN_MODELS = ROOT / "custom_assets/upscale-models"
-DEFAULT_MODEL = {"jak2": "realesrgan-gameai", "jak3": "realesrgan-gameai"}
+DEFAULT_MODEL = {"jak1": "realesrgan-gameai", "jak2": "realesrgan-gameai", "jak3": "realesrgan-gameai"}
 
 
 def default_model(game, hud=False):
