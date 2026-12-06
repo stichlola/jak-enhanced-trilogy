@@ -261,6 +261,9 @@ class EnhancedPost {
     // the costliest passes (mist volume, indirect light, god rays, soft shadows) set aside while the
     // graphics card can't keep 60 fps, back when there is room again
     bool auto_quality = true;
+    // variable rate shading in the composite: flat, plain parts of the picture shaded once per
+    // 2x2 (or 4x4) pixels; off = every pixel shaded (post.vrs 0 turns it off too)
+    bool vrs = true;
     float shadow_softness = 0.02f;  // penumbra per meter between caster and receiver
     bool clouds = true;            // a drifting cloud layer in the sky, lit by the sun
     float cloud_amount = 1.0f;

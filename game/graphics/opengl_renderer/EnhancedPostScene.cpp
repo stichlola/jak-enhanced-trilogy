@@ -1042,7 +1042,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       vrs_tex = std::max(vrs_tex, t_auto_vrs[1]);
     }
     vrs::g.active = false;
-    if ((float)t_vrs > 0.5f && have_scene && taa && taa_mode == 1 && m_taa_history && reproject &&
+    if ((float)t_vrs > 0.5f && m_settings.vrs && have_scene && taa && taa_mode == 1 && m_taa_history && reproject &&
         m_taa_w == w && m_taa_h == h) {
       ENH_TIMED("enh-vrs", vrs::make(w, h, (float)t_vrs_log > 0.5f, m_taa_tex[1 - m_taa_cur], m_scene_tex, m_depth_tex,
                                      m_last_proj.data(), vrs_edge, vrs_tex, (float)t_vrs_depth,

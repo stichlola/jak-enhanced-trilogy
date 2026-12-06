@@ -497,6 +497,13 @@ void EnhancedPost::draw_menu() {
           : m_auto_level == 4 ? "those off, and 85% resolution"
                               : "those off, and 72% resolution");
     }
+    menu_toggle("VRS (faster, same look)", &s.vrs);
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(
+          "Variable rate shading: the flat, plain parts of the picture are shaded once for 2x2 or\n"
+          "4x4 pixels, edges and detailed textures at full rate. Much faster at high resolutions\n"
+          "(Haven at night at 2560x1600: about 40 -> 60 fps). Off: every pixel shaded.");
+    }
     ImGui::BeginDisabled(!s.enabled);
     // the switches in groups (closed until opened: ImGui remembers which), two columns in each
     int n = 0;
@@ -999,6 +1006,7 @@ std::string EnhancedPost::menu_settings_json() const {
   j["area_grading"] = s.area_grading;
   j["soft_shadows"] = s.soft_shadows;
   j["auto_quality"] = s.auto_quality;
+  j["vrs"] = s.vrs;
   j["clouds"] = s.clouds;
   j["cine_dof"] = s.cine_dof;
   j["blast_sparks"] = s.blast_sparks;
@@ -1111,6 +1119,7 @@ void EnhancedPost::apply_menu_settings(const std::string& text) {
   get("area_grading", s.area_grading);
   get("soft_shadows", s.soft_shadows);
   get("auto_quality", s.auto_quality);
+  get("vrs", s.vrs);
   get("clouds", s.clouds);
   get("cine_dof", s.cine_dof);
   get("blast_sparks", s.blast_sparks);
