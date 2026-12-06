@@ -1025,15 +1025,17 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     static const EnhancedTune t_vrs_log("post.vrs_log", 0.f);
     static const EnhancedTune t_vrs_force("post.vrs_force", -1.f);
     static const EnhancedTune t_vrs_show("post.vrs_show", 0.f);
-    static const EnhancedTune t_vrs_edge("post.vrs_edge", 0.1f);
-    static const EnhancedTune t_vrs_tex("post.vrs_tex", 0.02f);
+    // (0.15 / 0.03, the auto quality's old level-3 values, since 2026-12: Jak 2 forest at
+    // 2560x1600, composite 8.85 -> 7.06 ms; rocks, grass and leaves at 1:1 look the same)
+    static const EnhancedTune t_vrs_edge("post.vrs_edge", 0.15f);
+    static const EnhancedTune t_vrs_tex("post.vrs_tex", 0.03f);
     static const EnhancedTune t_vrs_depth("post.vrs_depth", 0.f);
     // (last frame's edges and texture: 2 from where the tile's pixels were last frame, the camera's
     // move reprojected (still: the tile alone), 1 the 3x3 tiles around as before, 0 the tile alone)
     static const EnhancedTune t_vrs_dilate("post.vrs_dilate", 2.f);
     // (the auto quality's level 3 and up, before it lowers the resolution: the coarse rates reach
     // a little further, edges and texture a step stronger before they keep a tile at full rate)
-    static const EnhancedTune t_auto_vrs("auto.vrs", {0.15f, 0.03f});
+    static const EnhancedTune t_auto_vrs("auto.vrs", {0.2f, 0.04f});
     float vrs_edge = (float)t_vrs_edge, vrs_tex = (float)t_vrs_tex;
     if (m_auto_level >= 3 && t_auto_vrs.size() >= 2) {
       vrs_edge = std::max(vrs_edge, t_auto_vrs[0]);
