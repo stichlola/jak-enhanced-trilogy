@@ -515,6 +515,16 @@ float luma(vec3 c) {
   return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
+// the pixel a per-pixel noise is keyed to. Under variable rate shading (post.vrs) a coarse
+// fragment's gl_FragCoord is the centre of the 2 (or 4) pixels it shades, a whole number, and
+// interleaved gradient noise read at every other pixel along x is a slow ramp (0.11 a step, not
+// 0.55): the dither and every jittered tap turned into wavy bands on smooth dark surfaces. A coarse
+// fragment takes its own cell of the coarse grid instead (full rate: gl_FragCoord as before).
+vec2 noise_px() {
+  vec2 fc = gl_FragCoord.xy;
+  return mix(fc, fc * 0.5, step(fract(fc), vec2(0.25)));
+}
+
 // the share of [x - w/2, x + w/2] that falls in [lo, hi) of each unit cell (a pulse train box-filtered
 // over a pixel's footprint w: no sparkle where a cell is a pixel or less)
 float pulse_cover(float x, float w, float lo, float hi) {
@@ -1016,7 +1026,7 @@ vec3 trace_reflection(vec3 p, vec3 r, float z, out float hit) {
   }
   vec3 ssr = env;
   float step_len = 0.15 * 4096.0 + z * 0.01;
-  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) +
+  float jit = fract(52.9829189 * fract(dot(noise_px(), vec2(0.06711056, 0.00583715))) +
                     haze.w * 7.13);
   vec3 q = p + r * (0.05 * 4096.0 + z * 0.002 + step_len * jit);
   // (post.hiz + tune_hiz_surf: rays going away walk the depth pyramid, out to tune_hiz_surf_len_m
@@ -1092,7 +1102,7 @@ vec3 trace_reflection(vec3 p, vec3 r, float z, out float hit) {
 
 // a per-pixel angle that changes every frame (interleaved gradient noise; the TAA averages it)
 float pixel_angle() {
-  return 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) +
+  return 6.2832 * fract(52.9829189 * fract(dot(noise_px(), vec2(0.06711056, 0.00583715))) +
                         haze.w * 7.13);
 }
 
@@ -3154,7 +3164,7 @@ float cloud_rays_lit(vec2 at) {
   vec2 suv = vec2(sky_sun.x * proj.z, sky_sun.y * proj.w) / sky_sun.z * 0.5 + 0.5;
   vec2 to_sun = suv - at;
   ivec2 csize = textureSize(tex_T15, 0);
-  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float jit = fract(52.9829189 * fract(dot(noise_px(), vec2(0.06711056, 0.00583715))));
   float lit = 0.0;
   for (int i = 0; i < 10; i++) {
     vec2 q = at + to_sun * (float(i) + jit) / 10.0;
@@ -4044,7 +4054,7 @@ void composite_unused() {
       // (post.hiz: a tile at a time through the depth pyramid, 5x the old march's reach)
       vec2 huv;
       if (hiz_trace(p, r, z, tune_hiz_len_m * 4096.0,
-                    hash1(gl_FragCoord.xy + fract(haze.w * 7.0) * 61.0), huv) > 0.5 &&
+                    hash1(noise_px() + fract(haze.w * 7.0) * 61.0), huv) > 0.5 &&
           !refl_backface(huv, r)) {
         // (a hit on a surface's back, a dock's or a crate's top seen from below, mirrored the top
         // the screen shows there: rejected as for metal and glass, the march below looks on)
@@ -4062,7 +4072,7 @@ void composite_unused() {
       float step_len = 0.25 * 4096.0 + z * 0.01;
       // start each pixel's march a little further along (the TAA averages the steps away: no
       // staircase where the reflection meets what it reflects)
-      vec3 q = p + rs * step_len * hash1(gl_FragCoord.xy + fract(haze.w * 7.0) * 61.0);
+      vec3 q = p + rs * step_len * hash1(noise_px() + fract(haze.w * 7.0) * 61.0);
       for (int i = 0; i < 32; i++) {
         q += rs * step_len;
         step_len *= 1.12;
@@ -5108,7 +5118,7 @@ void composite_unused() {
     vec3 nn = surf_n;
     vec3 added = vec3(0.0);
     // per-pixel jitter of the shadow steps (the TAA averages it)
-    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) +
+    float jitter = fract(52.9829189 * fract(dot(noise_px(), vec2(0.06711056, 0.00583715))) +
                          haze.w * 7.13);
     vec3 from = p + nn * (0.05 * 4096.0 + z * 0.003);
     // headlights: a cone of warm white down the road out to 100 m, and a dim spill around it
@@ -6249,7 +6259,7 @@ void composite_unused() {
                   0.35 * night_dark.x;
     float tmax = min(z > 0.0 ? length(p) : 1e9, 70.0 * 4096.0);
     float beam = 0.0;
-    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float jit = fract(52.9829189 * fract(dot(noise_px(), vec2(0.06711056, 0.00583715))));
     for (int i = 0; i < spot_count; i++) {
       for (int k = 0; k < 10; k++) {
         float t = tmax * (float(k) + jit) / 10.0;
@@ -7567,7 +7577,7 @@ void composite_unused() {
     if (tune_shaft_spill > 0.0 && shaft_m < 0.99) {
       // (a spiral of 8 taps turned per pixel and frame, the TAA averages it: a smooth falloff)
       float near_m = 0.0;
-      float sj = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + haze.w * 7.13);
+      float sj = fract(52.9829189 * fract(dot(noise_px(), vec2(0.06711056, 0.00583715))) + haze.w * 7.13);
       for (int k = 0; k < 8; k++) {
         float f = (float(k) + sj) / 8.0;
         float a = float(k) * 2.39996 + sj * 6.2832;
@@ -7951,7 +7961,7 @@ void composite_unused() {
   // dither to the 8-bit target: a triangular +-1 step of interleaved gradient noise, turned every
   // frame (the TAA then averages it into finer steps): no bands in the sky and the dark shade
   if (tune_dither > 0.0) {
-    vec2 fp = gl_FragCoord.xy + 5.588238 * mod(floor(haze.w * 60.0), 64.0);
+    vec2 fp = noise_px() + 5.588238 * mod(floor(haze.w * 60.0), 64.0);
     float n1 = fract(52.9829189 * fract(dot(fp, vec2(0.06711056, 0.00583715))));
     float n2 = fract(52.9829189 * fract(dot(fp + vec2(47.0, 17.0), vec2(0.06711056, 0.00583715))));
     color.rgb += (n1 + n2 - 1.0) * tune_dither / 255.0;
