@@ -263,7 +263,9 @@ class EnhancedPost {
     bool auto_quality = true;
     // variable rate shading in the composite: flat, plain parts of the picture shaded once per
     // 2x2 (or 4x4) pixels; off = every pixel shaded (post.vrs 0 turns it off too)
-    bool vrs = true;
+    // (off by default since 2026-12-07: coarse blocks on Haven's paving, worse with the auto
+    // quality's lower resolution; saved as "vrs_on", so v0.17.1's saved "vrs": true is ignored)
+    bool vrs = false;
     float shadow_softness = 0.02f;  // penumbra per meter between caster and receiver
     bool clouds = true;            // a drifting cloud layer in the sky, lit by the sun
     float cloud_amount = 1.0f;
