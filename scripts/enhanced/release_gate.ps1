@@ -137,7 +137,8 @@ function Run-Expect([string]$who, $bodyMax) {
   if ($who -eq 'ashelin') { $x += E '\[enhanced-move\] ashelin-front-kick' 'her front kick' }
   if ($who -eq 'sig') { $x += E '\[enhanced-move\] sig-(elbow|boxer)' 'his elbow' }
   $x += @((E '\[player-test\] circle' 'circle'), (E '\[player-test\] state target-attack' 'spin kick state'))
-  if ($who -eq 'sig') { $x += E '\[enhanced-move\] sig-spin-punch' 'his spinning backfist' }
+  # Sig's circle is Jak's spin kick in his pose (87f47e177); the old backfist only with JAK_ENHANCED_SIG_BACKFIST=1
+  if ($who -eq 'sig' -and $env:JAK_ENHANCED_SIG_BACKFIST -eq '1') { $x += E '\[enhanced-move\] sig-spin-punch' 'his spinning backfist' }
   $x += E '\[player-test\] body-jump "?attacks"? max (?<v>[\d.]+)' 'body-jump attacks m' -MaxV $bodyMax
   $x
 }
