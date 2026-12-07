@@ -1025,10 +1025,11 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     static const EnhancedTune t_vrs_log("post.vrs_log", 0.f);
     static const EnhancedTune t_vrs_force("post.vrs_force", -1.f);
     static const EnhancedTune t_vrs_show("post.vrs_show", 0.f);
-    // (0.15 / 0.03, the auto quality's old level-3 values, since 2026-12: Jak 2 forest at
-    // 2560x1600, composite 8.85 -> 7.06 ms; rocks, grass and leaves at 1:1 look the same)
-    static const EnhancedTune t_vrs_edge("post.vrs_edge", 0.15f);
-    static const EnhancedTune t_vrs_tex("post.vrs_tex", 0.03f);
+    // (0.08 / 0.012 since 2026-12-07: at 0.15 / 0.03 the flat, fine sand in front of Jak 2's Hip Hog
+    // showed the coarse cells (grain). Stricter than the first 0.1 / 0.02; the auto quality's level 3
+    // still loosens them to 0.2 / 0.04 when the card can't keep 60 fps)
+    static const EnhancedTune t_vrs_edge("post.vrs_edge", 0.08f);
+    static const EnhancedTune t_vrs_tex("post.vrs_tex", 0.012f);
     static const EnhancedTune t_vrs_depth("post.vrs_depth", 0.f);
     // (last frame's edges and texture: 2 from where the tile's pixels were last frame, the camera's
     // move reprojected (still: the tile alone), 1 the 3x3 tiles around as before, 0 the tile alone)
