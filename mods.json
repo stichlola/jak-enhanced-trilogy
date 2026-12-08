@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
   "sourceName": "Jak Enhanced",
-  "lastUpdated": "2026-12-07T03:32:05Z",
+  "lastUpdated": "2026-12-08T17:00:16Z",
   "mods": {
     "jak-enhanced-light": {
       "displayName": "Jak Enhanced Light",
@@ -23,6 +23,20 @@
       "coverArtUrl": "https://raw.githubusercontent.com/stichlola/jak-enhanced-trilogy/main/game/assets/enhanced/art/cover.jpg",
       "thumbnailArtUrl": "https://raw.githubusercontent.com/stichlola/jak-enhanced-trilogy/main/game/assets/enhanced/art/banner-1280x640.png",
       "versions": [
+        {
+          "version": "0.17.2",
+          "publishedDate": "2026-12-08T17:00:16Z",
+          "assets": {
+            "windows": "https://github.com/stichlola/jak-enhanced-trilogy/releases/download/v0.17.2/windows-jak-enhanced-light-v0.17.2.zip",
+            "linux": null,
+            "macos": null
+          },
+          "supportedGames": [
+            "jak1",
+            "jak2",
+            "jak3"
+          ]
+        },
         {
           "version": "0.17.1",
           "publishedDate": "2026-12-07T03:32:05Z",
