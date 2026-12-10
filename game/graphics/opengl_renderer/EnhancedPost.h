@@ -612,6 +612,7 @@ class EnhancedPost {
     int kind;       // 0 left foot, 1 right foot, 2 ruts
     double time;
     float seg = 0.f;  // ruts: how far back the piece reaches (to the one before), game units
+    bool snow = false;  // left only because snow lay there: goes when the snow melts
   };
   std::vector<Print> m_prints;
   float m_last_print[3] = {};

@@ -6286,7 +6286,9 @@ void composite_unused() {
   // (at night the air always holds some haze: the lamps glow in it, and light the air along the
   // view between them and the scene)
   // (and the desert's sand haze: a torch or a town's lamps glow in it)
-  float air = weather.x * 0.8 + weather2.y + weather.y * 0.5 + weather2.x * 0.3 + clouds.w * 0.35 +
+  // (rain 0.5, was 0.8: with the grey sky's share on top the halos of Haven's lamps and the
+  // vehicles' lights in the rain grew into big glaring balls; the user found them too strong)
+  float air = weather.x * 0.5 + weather2.y + weather.y * 0.5 + weather2.x * 0.3 + clouds.w * 0.35 +
               sun_haze * 0.45;
   if (air > 0.02 && light_count > 0) {
     vec3 halo = vec3(0.0);
@@ -6342,7 +6344,7 @@ void composite_unused() {
       float hidden = mix(0.05, 1.0, smoothstep(ld - light_pos[i].w * 1.5, ld, scene_dist));
       halo += light_color[i].rgb * g * hidden;
     }
-    c += halo * min(air, 1.5) * 0.25 * (0.25 + 0.75 * clouds.w);
+    c += halo * min(air, 1.5) * 0.25 * (0.25 + 0.75 * clouds.w) * (1.0 - 0.45 * clamp(weather.x, 0.0, 1.0));
   }
 
   // the drops Jak's steps throw up from the puddles, lit like the rain

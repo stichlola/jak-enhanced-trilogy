@@ -8,6 +8,7 @@
 #include "game/graphics/opengl_renderer/EnhancedFrameProbe.h"
 #include "game/graphics/opengl_renderer/Shader.h"
 
+#include <algorithm>
 #include <SDL3/SDL_video.h>
 
 #include <chrono>
@@ -2828,7 +2829,12 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
               std::lock_guard<std::mutex> lock(g_enhanced_scene.mutex);
               city = g_enhanced_scene.level.rfind("cty", 0) == 0;
             }
-            if ((soft || m_snow_cover > 0.15f) && !city && m_settings.prints > 0.f) {
+            // (snow prints only while the snow really lies (half its cover or more, and the menu lets it
+            // lie): from 15% the melting cover, gone white long before, still printed dark soles on
+            // Haven's paving in the rain after a snow spell, scattered round Jak's feet)
+            const bool snowy = m_snow_cover > 0.5f && m_settings.snow_cover > 0.05f;
+            if (((soft && !city) || snowy) && m_settings.prints > 0.f) {
+              p.snow = !soft || city;
               m_prints.push_back(p);
             } else if (city && m_settings.prints > 0.f) {
               static double city_log_t = -1e9;
@@ -2853,6 +2859,12 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       while (!m_prints.empty() &&
              (m_time - m_prints.front().time > 90.0 || m_prints.size() > (size_t)kPrints)) {
         m_prints.erase(m_prints.begin());
+      }
+      // (prints the snow allowed go with it: they'd stay as dark soles on bare stone)
+      if (m_snow_cover < 0.35f || m_settings.snow_cover <= 0.05f) {
+        m_prints.erase(std::remove_if(m_prints.begin(), m_prints.end(),
+                                      [](const Print& q) { return q.snow; }),
+                       m_prints.end());
       }
       float prints[kPrints * 4] = {};
       float print_info[kPrints * 2] = {};
