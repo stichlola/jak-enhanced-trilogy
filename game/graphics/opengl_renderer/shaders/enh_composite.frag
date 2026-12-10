@@ -6276,7 +6276,7 @@ void composite_unused() {
     // dust hanging in the beams: always a little, a lot in the desert's dust, some in the rain
     if (spot_pos[0].w > 0.0) {
       float motes = beam_motes(ray, z, pixel_rad);
-      c += vec3(1.0, 0.93, 0.8) * min(motes, 1.5) * (0.5 + 2.0 * weather.y + 0.4 * weather.x) * 2.6 *
+      c += vec3(1.0, 0.93, 0.8) * min(motes, 1.5) * (0.5 + 2.0 * weather.y + 0.1 * weather.x) * 2.6 *
            min(spot_pos[0].w, 1.0);
     }
   }
@@ -6288,7 +6288,7 @@ void composite_unused() {
   // (and the desert's sand haze: a torch or a town's lamps glow in it)
   // (rain 0.5, was 0.8: with the grey sky's share on top the halos of Haven's lamps and the
   // vehicles' lights in the rain grew into big glaring balls; the user found them too strong)
-  float air = weather.x * 0.5 + weather2.y + weather.y * 0.5 + weather2.x * 0.3 + clouds.w * 0.35 +
+  float air = weather.x * 0.35 + weather2.y + weather.y * 0.5 + weather2.x * 0.3 + clouds.w * 0.35 +
               sun_haze * 0.45;
   if (air > 0.02 && light_count > 0) {
     vec3 halo = vec3(0.0);
@@ -6321,7 +6321,7 @@ void composite_unused() {
       shine += light_color[i].rgb * inte * (1.0 - smoothstep(lr * 0.5, lr * 1.5, h)) *
                smoothstep(10.0 * 4096.0, 25.0 * 4096.0, length(lp));
     }
-    shine *= min(air, 1.0) * 0.008;
+    shine *= min(air, 1.0) * 0.008 * (1.0 - 0.6 * clamp(weather.x, 0.0, 1.0));
     // all of them together at most a soft glow (scaled down, its hue kept)
     float shine_max = max(shine.r, max(shine.g, shine.b));
     c += shine * min(1.0, 0.15 / max(shine_max, 1e-4));
@@ -6344,7 +6344,7 @@ void composite_unused() {
       float hidden = mix(0.05, 1.0, smoothstep(ld - light_pos[i].w * 1.5, ld, scene_dist));
       halo += light_color[i].rgb * g * hidden;
     }
-    c += halo * min(air, 1.5) * 0.25 * (0.25 + 0.75 * clouds.w) * (1.0 - 0.45 * clamp(weather.x, 0.0, 1.0));
+    c += halo * min(air, 1.5) * 0.25 * (0.25 + 0.75 * clouds.w) * (1.0 - 0.75 * clamp(weather.x, 0.0, 1.0));
   }
 
   // the drops Jak's steps throw up from the puddles, lit like the rain
