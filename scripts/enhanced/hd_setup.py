@@ -46,6 +46,16 @@ HD_VERSIONS = {"jak1": "3", "jak2": "3", "jak3": "3"}
 def hd_version(game):
     return HD_VERSIONS.get(game, HD_VERSION)
 
+# Jak 1's discs (decompiler/extractor/extractor_util.cpp): serial and ELF hash -> --version
+JAK1_DISCS = {
+    ("SCUS-97124", 7280758013604870207): "ntsc_v1",  # black label
+    ("SCUS-97124", 744661860962747854): "ntsc_v2",
+    "SCUS-97124": "ntsc_v1",
+    "SCES-50361": "pal",
+    "SCPS-15021": "jp",
+    "SCPS-56003": "ntsc_v1",
+}
+
 UPSCALED = re.compile(r"(?:upscaled|pbr) (\d+)/(\d+)")
 _shown = -1
 
@@ -144,16 +154,32 @@ def main():
             elfs[v] = elf
 
         def version_of(folder):
+            # (Jak 1: every disc, NTSC, PAL or Japanese, is extracted into "jak1": the folder's name said
+            # ntsc_v1 and a PAL disc stopped the decompiler, "does not contain the expected ELF", so
+            # its HD textures never got made. The extractor's buildinfo.json names the disc)
+            known = JAK1_DISCS if game == "jak1" else {}
+            try:
+                info = json.loads((folder / "buildinfo.json").read_text(encoding="utf-8"))
+                info = info[0] if isinstance(info, list) else info
+                found = known.get((info.get("serial"), info.get("elf_hash"))) or known.get(info.get("serial"))
+                if found:
+                    return found
+            except (OSError, ValueError, AttributeError, IndexError):
+                pass
             return folder.name[len(game) + 1:] or "ntsc_v1"
         folders.sort(key=lambda f: not (f / elfs.get(version_of(f), "?")).exists())
         version = version_of(folders[0])
+        # (the decompiler reads iso_data/<game_name> and writes decompiler_out/<game_name>: the version's
+        # own name, jak1_pal for a PAL Jak 1, but the extractor put that disc in "jak1": its folder)
+        folder_name = folders[0].name
         # (a refresh: the dump of the first time is still there, unless it was deleted)
         dumped = any(next(folder.glob("textures/*/*.png"), None) is not None
                      for folder in (ROOT / "decompiler_out").glob(f"{game}*"))
         if not (args.refresh and dumped):
             print(f"[{game}] dumping the textures...", flush=True)
             run(decompiler, config, "iso_data", "decompiler_out", "--version", version, "--config-override",
-                json.dumps({"decompile_code": False, "levels_extract": False, "save_texture_pngs": True}),
+                json.dumps({"decompile_code": False, "levels_extract": False, "save_texture_pngs": True,
+                           "game_name": folder_name}),
                 span=(at(0), at(0.1)))
         print(f"[{game}] redrawing the textures 4x (the long part)...", flush=True)
         run(sys.executable, HERE / "hd_textures.py", "--game", game, span=(at(0.1), at(0.76)))
@@ -164,7 +190,8 @@ def main():
         print(f"[{game}] extracting the levels again with the HD textures...", flush=True)
         # (Jak 3: the levels' models ripped too, *-lod0.glb: the editor makes the game's own models from them)
         run(decompiler, config, "iso_data", "decompiler_out", "--version", version, "--config-override",
-            json.dumps({"decompile_code": False, "levels_extract": True, "rip_levels": game == "jak3"}),
+            json.dumps({"decompile_code": False, "levels_extract": True, "rip_levels": game == "jak3",
+                       "game_name": folder_name}),
             span=(at(0.85), at(1)))
         stamp(game).write_text(hd_version(game))
     if not args.refresh:
