@@ -124,8 +124,9 @@ The button pictures and names in the games are an Xbox pad's (A B X Y, LB RB LT 
 ## Credits
 
 - **Jak Enhanced Trilogy** by [stichlola](https://github.com/stichlola), made with
-  [Claude Code](https://claude.com/claude-code). If you make a video, a mod or a fork from it, please
-  credit "Jak Enhanced Trilogy by stichlola" with a link to this repository.
+  [Claude Code](https://claude.com/claude-code). Mods, forks and ports that use its code **must**
+  credit "Jak Enhanced Trilogy by stichlola" with a link to this repository (see [LICENSE](LICENSE));
+  for videos it's appreciated.
 - **[OpenGOAL](https://opengoal.dev)** and its team, everything here is built on their work. Not
   affiliated with them: please don't report Enhanced bugs to them.
 - **Naughty Dog**, for the trilogy; **Ratchet & Clank Enhanced**, the inspiration.
@@ -138,7 +139,8 @@ The button pictures and names in the games are an Xbox pad's (A B X Y, LB RB LT 
 Use your own legally owned copies of the games. Jak and Daxter: The Precursor Legacy, Jak II and
 Jak 3 are © Sony Interactive Entertainment / Naughty Dog. This project is unofficial and contains no
 game assets; the HD textures are made on your computer from your discs. OpenGOAL's license applies
-to the code ([LICENSE](LICENSE)).
+to its code; Jak Enhanced's additions are under the same license plus a credit requirement
+([LICENSE](LICENSE)).
 
 The project is free and stays free. Optional donations support the author's own time and code only:
 they don't pay for or unlock any game content.

@@ -1,6 +1,7 @@
 ISC License
 
 Copyright (c) 2020-2026 OpenGOAL Team
+Copyright (c) 2026 stichlola (Jak Enhanced Trilogy, https://github.com/stichlola/jak-enhanced-trilogy)
 
 Permission to use, copy, modify, and/or distribute this software for any
 purpose with or without fee is hereby granted, provided that the above
@@ -13,3 +14,14 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+-------------------------------------------------------------------------------
+
+Jak Enhanced Trilogy additions
+
+The changes and additions made by Jak Enhanced Trilogy (the Enhanced renderer, its shaders, tools,
+scripts, menus and game changes) are Copyright (c) 2026 stichlola and are licensed under the ISC
+license above with one more condition: any project, mod, fork or port that uses or is derived from
+them, in whole or in part, must credit "Jak Enhanced Trilogy by stichlola" with a link to
+https://github.com/stichlola/jak-enhanced-trilogy in a visible place (its README or credits, and
+its release notes or store page if it has them). The OpenGOAL code keeps OpenGOAL's license alone.
