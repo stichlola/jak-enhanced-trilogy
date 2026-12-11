@@ -5204,8 +5204,11 @@ void composite_unused() {
         // draws every triangle of the terrain and leaves the steps black)
         bool flash = light_color[i].a > 1.5 && tune_flash > 0.0;
         bool lamp = light_color[i].a < 0.5 || light_color[i].a > 1.5;  // (2: a flash, lit as a lamp)
+        // (1.25: a glowing surface's light (lava, eco, crystals, neon): an area more than a point,
+        // half wrapped, no shadow)
+        bool glowl = abs(light_color[i].a - 1.25) < 0.1;
         float lit = lamp ? clamp(ndl * 0.85 + 0.15, 0.0, 1.0)
-                                 : clamp(ndl * 0.3 + 0.7, 0.0, 1.0);
+                         : (glowl ? clamp(ndl * 0.6 + 0.4, 0.0, 1.0) : clamp(ndl * 0.3 + 0.7, 0.0, 1.0));
         // the strongest lights (sorted first) cast shadows where they still matter
         // (not a light Jak carries: alpha 1, his own shadow from it is a blur across the screen)
         // (not in full daylight: a torch's shadow doesn't show under the sun)
@@ -6303,8 +6306,9 @@ void composite_unused() {
       float lr = light_pos[i].w;
       float tc = dot(lp, ray);
       float h = sqrt(max(dot(lp, lp) - tc * tc, 1.0));
-      // (lamps, not the big area lights: those would fill the whole view)
-      if (h > lr * 1.5 || lr > 20.0 * 4096.0) {
+      // (lamps, not the big area lights: those would fill the whole view; nor a glowing surface's
+      // light, alpha 1.25: no bulb in the air above the lava)
+      if (h > lr * 1.5 || lr > 20.0 * 4096.0 || abs(light_color[i].a - 1.25) < 0.1) {
         continue;
       }
       float t1 = min(scene_dist, tc + lr * 3.0);
@@ -6329,7 +6333,7 @@ void composite_unused() {
       int i = findLSB(hb);
       vec3 lp = light_pos[i].xyz;
       float ld = length(lp);
-      if (lp.z <= 0.0 || ld < 1.0) {
+      if (lp.z <= 0.0 || ld < 1.0 || abs(light_color[i].a - 1.25) < 0.1) {
         continue;
       }
       float cosang = dot(ray, lp / ld);

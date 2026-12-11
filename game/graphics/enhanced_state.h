@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <array>
 #include <cstring>
@@ -207,6 +208,62 @@ struct EnhancedLights {
   }
 };
 extern EnhancedLights g_enhanced_lights;
+
+// Jak 1's glowing particles (eco vents, clusters, valves' sparks: additive sprites of the eco
+// pictures, saturated), recorded by the sprite renderer this frame, merged by place (2 m), for
+// the post pass's glow lights. World positions in game units; color the summed vertex colors.
+struct EnhancedGlowSprites {
+  static constexpr int kMax = 48;
+  float pos[kMax][3];  // sum of the positions
+  float color[kMax][3];
+  int n[kMax];
+  int count = 0;
+  bool enabled = true;  // set by the post pass (its glow lights on)
+  // (Jak 1 runs the post pass before the sprite buckets: it reads the last frame's, kept here)
+  float last_pos[kMax][3];
+  float last_color[kMax][3];
+  int last_n[kMax];
+  int last_count = 0;
+  void next_frame() {
+    std::memcpy(last_pos, pos, sizeof(float) * 3 * count);
+    std::memcpy(last_color, color, sizeof(float) * 3 * count);
+    std::memcpy(last_n, n, sizeof(int) * count);
+    last_count = count;
+    count = 0;
+  }
+  void add(const float* p, const float* rgba) {
+    const float hi = std::max(rgba[0], std::max(rgba[1], rgba[2]));
+    const float lo = std::min(rgba[0], std::min(rgba[1], rgba[2]));
+    // (white dust and the fires' orange: not eco; eco is blue, yellow, red or green, saturated)
+    // (nor a fire's orange: red eco is red, yellow eco yellow, a flame in between)
+    const bool flame = rgba[0] >= hi && rgba[1] > 0.3f * rgba[0] && rgba[1] < 0.8f * rgba[0] &&
+                       rgba[2] < 0.3f * rgba[0];
+    if (flame || hi <= 0.03f || (hi - lo) < 0.5f * hi || rgba[3] <= 0.015f) {
+      return;
+    }
+    const float a = std::min(rgba[3] * 2.f, 1.f);  // (0..255 / 255: 128 is opaque)
+    for (int i = 0; i < count; i++) {
+      const float dx = pos[i][0] / n[i] - p[0], dy = pos[i][1] / n[i] - p[1],
+                  dz = pos[i][2] / n[i] - p[2];
+      if (dx * dx + dy * dy + dz * dz < 2.f * 4096.f * 2.f * 4096.f) {
+        for (int k = 0; k < 3; k++) {
+          pos[i][k] += p[k];
+          color[i][k] += rgba[k] * 2.f * a;
+        }
+        n[i]++;
+        return;
+      }
+    }
+    if (count < kMax) {
+      for (int k = 0; k < 3; k++) {
+        pos[count][k] = p[k];
+        color[count][k] = rgba[k] * 2.f * a;
+      }
+      n[count++] = 1;
+    }
+  }
+};
+extern EnhancedGlowSprites g_enhanced_glow_sprites;
 
 // The levels' own lamps (light-sphere): sent by the game each frame (pc-enhanced-set-lights),
 // read by the renderer thread, hence the lock. Positions world, game units; w = radius.

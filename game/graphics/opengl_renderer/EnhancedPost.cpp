@@ -66,6 +66,7 @@ float g_enhanced_parallax = 0.f;  // (see EnhancedMaterials.h)
 bool g_enhanced_wall_notile = false;
 EnhancedCasters g_enhanced_casters;
 EnhancedLights g_enhanced_lights;
+EnhancedGlowSprites g_enhanced_glow_sprites;
 EnhancedGameLights g_enhanced_game_lights;
 EnhancedExplosions g_enhanced_explosions;
 EnhancedStrike g_enhanced_strike;
@@ -248,6 +249,10 @@ EnhancedPost::EnhancedPost() {
   if (const char* blast = std::getenv("JAK_ENHANCED_BLAST")) {
     // explosions' flash and shockwave strength, 0 = off
     m_settings.blast = (float)std::atof(blast);
+  }
+  if (const char* glow = std::getenv("JAK_ENHANCED_GLOW_LIGHTS")) {
+    // 0 = only the real lights light the scene, not the glowing surfaces (EnhancedGlowLights.h)
+    m_settings.glow_lights = std::atoi(glow) != 0;
   }
   if (const char* fire = std::getenv("JAK_ENHANCED_FIRE")) {
     // 0 = the game's fires as they are; else a scale for the hot air and the embers
@@ -762,6 +767,8 @@ void EnhancedPost::begin_frame(ShaderLibrary& shaders, int w, int h) {
     g_enhanced_fx.dusk = g_enhanced_sun.valid ? std::clamp(m_dusk, 0.f, 1.f) : 0.f;
   }
   g_enhanced_lights.count = 0;  // the glows of this frame add themselves
+  g_enhanced_glow_sprites.next_frame();
+  g_enhanced_glow_sprites.enabled = m_settings.enabled && m_settings.lights && m_settings.glow_lights;
   // the characters of this frame add themselves (Merc2), for the sun shadow map
   g_enhanced_casters.bones.clear();
   g_enhanced_casters.draws.clear();
@@ -1205,6 +1212,7 @@ void EnhancedPost::draw_debug_window() {
     ImGui::SliderFloat("Dynamic light shadows", &m_settings.light_shadow, 0.f, 1.f);
     ImGui::SliderFloat("Explosions (flash, shockwave)", &m_settings.blast, 0.f, 3.f);
     ImGui::SliderFloat("Wake rings on the water", &m_settings.wake, 0.f, 3.f);
+    ImGui::Checkbox("Glow lights (lava, eco, crystals, neon)", &m_settings.glow_lights);
     ImGui::Checkbox("Fires (flicker, hot air, embers)", &m_settings.fire);
     ImGui::SliderFloat("Fire hot air", &m_settings.fire_haze, 0.f, 0.05f, "%.3f");
     ImGui::SliderFloat("Fire embers", &m_settings.fire_embers, 0.f, 3.f);

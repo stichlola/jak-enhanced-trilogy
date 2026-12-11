@@ -3,6 +3,7 @@
 #include "common/log/log.h"
 
 #include "game/graphics/enhanced_state.h"
+#include "game/runtime.h"
 #include "game/graphics/opengl_renderer/background/background_common.h"
 #include "game/graphics/opengl_renderer/dma_helpers.h"
 
@@ -694,6 +695,38 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
           break;
         default:
           break;
+      }
+    }
+
+    // Enhanced: Jak 1's eco (vents, clusters, the eco valves' sparks) has no glow sprites to light the
+    // scene with: its additive particles of the eco pictures, the saturated ones (the same pictures
+    // are also white dust and fire), recorded by place for the glow lights (EnhancedGlowLights.h)
+    if (!double_draw && g_game_version == GameVersion::Jak1 && g_enhanced_glow_sprites.enabled &&
+        (mode.get_alpha_blend() == DrawMode::AlphaBlend::SRC_0_SRC_DST ||
+         mode.get_alpha_blend() == DrawMode::AlphaBlend::SRC_0_FIX_DST)) {
+      static std::unordered_map<u32, bool> eco_tex;
+      auto it = eco_tex.find(tbp);
+      if (it == eco_tex.end()) {
+        std::string name = render_state->texture_pool->get_debug_texture_name_from_tbp(tbp);
+        const auto slash = name.rfind('/');
+        name = slash == std::string::npos ? name : name.substr(slash + 1);
+        const bool eco = name == "hotdot" || name == "bigpuff" || name == "middot" ||
+                         name == "starflash" || name == "bigpuff2" || name == "starflash2";
+        it = eco_tex.emplace(tbp, eco).first;
+        static const bool dump = std::getenv("JAK_ENHANCED_GLOW_DUMP") != nullptr;
+        if (dump) {
+          lg::info("[enhanced] glowdump additive sprite {}: eco {}", name, eco);
+        }
+      }
+      if (it->second) {
+        for (size_t k = 0; k < bucket->ids.size(); k += 5) {
+          const u32 v = bucket->ids[k];
+          if (v >= m_vertices_3d.size()) {
+            continue;
+          }
+          const auto& sv = m_vertices_3d[v];
+          g_enhanced_glow_sprites.add(sv.xyz_sx.data(), sv.rgba.data());
+        }
       }
     }
 

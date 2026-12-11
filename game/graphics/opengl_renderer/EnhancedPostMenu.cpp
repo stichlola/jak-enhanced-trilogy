@@ -556,6 +556,7 @@ void EnhancedPost::draw_menu() {
       check("Dynamic lights", &s.lights);
       check_amount("Light shadows", &s.light_shadow, 0.85f);
       ImGui::BeginDisabled(!s.lights);
+      check("Glow lights", &s.glow_lights);
       ImGui::SetNextItemWidth(200);
       menu_slider_float("Lamp strength", &s.lamp_strength, 0.f, 3.f, "%.2f");
       if (ImGui::TreeNode("Place a light")) {
@@ -978,6 +979,7 @@ std::string EnhancedPost::menu_settings_json() const {
   j["motion_blur"] = s.motion_blur;
   j["lights"] = s.lights;
   j["lamp_strength"] = s.lamp_strength;
+  j["glow_lights"] = s.glow_lights;
   j["fire"] = s.fire;
   j["light_shadow"] = s.light_shadow;
   j["geometry_normals"] = s.geometry_normals;
@@ -1083,6 +1085,7 @@ void EnhancedPost::apply_menu_settings(const std::string& text) {
   get("motion_blur", s.motion_blur);
   get("lights", s.lights);
   get("lamp_strength", s.lamp_strength);
+  get("glow_lights", s.glow_lights);
   get("fire", s.fire);
   get("light_shadow", s.light_shadow);
   get("geometry_normals", s.geometry_normals);
@@ -1254,6 +1257,7 @@ void EnhancedPost::apply_preset(int preset) {
   s.bloom = d.bloom;
   s.lights = d.lights;
   s.lamp_strength = d.lamp_strength;
+  s.glow_lights = d.glow_lights;
   s.fire = d.fire;
   s.geometry_normals = d.geometry_normals;
   s.prints = d.prints;

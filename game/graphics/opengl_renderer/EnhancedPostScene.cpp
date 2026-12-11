@@ -1884,6 +1884,142 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       candidates.push_back(c);
     }
     ENH_CPU_SPLIT("manual");
+    // the glowing surfaces (lava, eco, crystals, lamp and neon textures; EnhancedGlowLights.h): their
+    // lights from the levels' geometry, scanned once per level load. Flagged (alpha 1.25): lit softly
+    // all around, no shadow, no halo in the air. The nearest few only (glow.max), the steady tracks
+    // below fade them in and out.
+    // (tuning.json "glow": {"on" 0/1, "max", "strength", "reach", "day", "range_m"})
+    {
+      static const EnhancedTune t_glow_on("glow.on", 1.f);
+      static const EnhancedTune t_glow_max("glow.max", 10.f);
+      static const EnhancedTune t_glow_k("glow.strength", 1.f);
+      static const EnhancedTune t_glow_reach("glow.reach", 1.f);
+      static const EnhancedTune t_glow_day("glow.day", 0.6f);
+      static const EnhancedTune t_glow_range("glow.range_m", 70.f);
+      const bool glow_on = on && m_settings.glow_lights && (float)t_glow_on > 0.5f;
+      auto levels = render_state->loader->get_in_use_levels();
+      std::vector<u64> live;
+      for (auto* lev : levels) {
+        live.push_back(lev->load_id);
+        if (glow_on && !m_glow.count(lev->load_id)) {
+          m_glow[lev->load_id] = enhanced_glow_scan(lev, game_index());
+        }
+      }
+      for (auto it = m_glow.begin(); it != m_glow.end();) {
+        it = std::find(live.begin(), live.end(), it->first) == live.end() ? m_glow.erase(it) : std::next(it);
+      }
+      std::vector<Candidate> glows;
+      // (lost in full daylight as the lamps' glows are, less: lava and eco still glow at noon)
+      const float day_k = 1.f - std::clamp((float)t_glow_day, 0.f, 1.f) * glow_day;
+      const float range = std::max((float)t_glow_range, 5.f) * kMeter;
+      for (const auto& [id, srcs] : m_glow) {
+        for (const auto& s : srcs) {
+          if (!glow_on) {
+            break;
+          }
+          const float dx = s.pos[0] - cam.trans[0], dy = s.pos[1] - cam.trans[1],
+                      dz = s.pos[2] - cam.trans[2];
+          const float d2 = dx * dx + dy * dy + dz * dz;
+          const float r = s.radius * (float)t_glow_reach;
+          if (d2 > (range + r) * (range + r)) {
+            continue;
+          }
+          Candidate c;
+          for (int col = 0; col < 3; col++) {
+            c.pos[col] = dx * cam.rot[0][col] + dy * cam.rot[1][col] + dz * cam.rot[2][col];
+          }
+          if (c.pos[2] < -r) {
+            continue;
+          }
+          c.pos[3] = r;
+          const float dist = std::sqrt(d2);
+          const float far_fade = 1.f - std::clamp((dist - range) / std::max(r, kMeter), 0.f, 1.f);
+          // (lamp and neon textures: lost in daylight as the lamps are; lava, eco, crystals less)
+          const float kd = s.kind >= kGlowLamp ? 1.f - 0.9f * glow_day : day_k;
+          const float k = s.strength * (float)t_glow_k * m_settings.light_strength * kd * far_fade;
+          if (k <= 0.f) {
+            continue;
+          }
+          for (int i = 0; i < 3; i++) {
+            c.color[i] = s.color[i] * k;
+          }
+          c.color[3] = 1.25f;
+          c.score = (s.color[0] + s.color[1] + s.color[2]) * s.strength * r / (dist + r);
+          glows.push_back(c);
+        }
+      }
+      // Jak 1's eco particles (vents, clusters: enhanced_state.h EnhancedGlowSprites), each patch of
+      // them a light in their hue, stronger the more there are (a vent's column more than one orb)
+      // (tuning.json "glow": {"eco", "eco_m"})
+      static const EnhancedTune t_glow_eco("glow.eco", 1.f);
+      static const EnhancedTune t_glow_eco_m("glow.eco_m", 7.f);
+      for (int i = 0; glow_on && (float)t_glow_eco > 0.f && i < g_enhanced_glow_sprites.last_count; i++) {
+        const auto& gs = g_enhanced_glow_sprites;
+        const float inv = 1.f / (float)gs.last_n[i];
+        float wpos[3], col[3];
+        for (int k = 0; k < 3; k++) {
+          wpos[k] = gs.last_pos[i][k] * inv;
+          col[k] = gs.last_color[i][k];
+        }
+        const float peak = std::max(col[0], std::max(col[1], col[2]));
+        if (peak <= 0.f) {
+          continue;
+        }
+        Candidate c;
+        float d2 = 0.f;
+        for (int col_i = 0; col_i < 3; col_i++) {
+          c.pos[col_i] = 0.f;
+          for (int row = 0; row < 3; row++) {
+            c.pos[col_i] += (wpos[row] - cam.trans[row]) * cam.rot[row][col_i];
+          }
+          d2 += c.pos[col_i] * c.pos[col_i];
+        }
+        // (a cluster's few sparks: a small light; a vent's column of dozens: the full one)
+        const float amount = std::clamp(peak / 1.5f, 0.25f, 1.f);
+        const float r = std::max((float)t_glow_eco_m, 1.f) * kMeter * (0.6f + 0.4f * amount) *
+                        (float)t_glow_reach;
+        if (c.pos[2] < -r || d2 > (range + r) * (range + r)) {
+          continue;
+        }
+        c.pos[3] = r;
+        const float dist = std::sqrt(d2);
+        const float k = 1.2f * amount * (float)t_glow_eco * (float)t_glow_k * m_settings.light_strength *
+                        day_k;
+        for (int k3 = 0; k3 < 3; k3++) {
+          c.color[k3] = col[k3] / peak * k;
+        }
+        c.color[3] = 1.25f;
+        c.score = 2.f * amount * r / (dist + r);
+        glows.push_back(c);
+      }
+      const size_t gmax = (size_t)std::clamp((float)t_glow_max, 0.f, 24.f);
+      if (glows.size() > gmax) {
+        std::partial_sort(glows.begin(), glows.begin() + gmax, glows.end(),
+                          [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+        glows.resize(gmax);
+      }
+      {  // (tuning.json "glow": {"log": 1}: every 2 s the glow lights given, nearest first)
+        static const EnhancedTune t_glow_log("glow.log", 0.f);
+        static double glow_log_t = 0.0;
+        if ((float)t_glow_log > 0.f && m_time - glow_log_t > 2.0) {
+          glow_log_t = m_time;
+          size_t n_src = 0;
+          for (const auto& [id, srcs] : m_glow) {
+            n_src += srcs.size();
+          }
+          lg::info("[enhanced] glow: {} sources, {} eco patches, {} lights", n_src,
+                   g_enhanced_glow_sprites.last_count, glows.size());
+          for (size_t i = 0; i < glows.size() && i < 6; i++) {
+            const auto& g = glows[i];
+            lg::info("[enhanced] glow   d {:.1f} r {:.1f} color {:.2f} {:.2f} {:.2f}",
+                     std::sqrt(g.pos[0] * g.pos[0] + g.pos[1] * g.pos[1] + g.pos[2] * g.pos[2]) / kMeter,
+                     g.pos[3] / kMeter, g.color[0], g.color[1], g.color[2]);
+          }
+        }
+      }
+      candidates.insert(candidates.end(), glows.begin(), glows.end());
+    }
+    ENH_CPU_SPLIT("glow");
     std::sort(candidates.begin(), candidates.end(),
               [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
     g_light_stab.cand = std::max(g_light_stab.cand, (int)candidates.size());

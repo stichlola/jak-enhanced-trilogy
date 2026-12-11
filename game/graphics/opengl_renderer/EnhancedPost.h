@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "game/graphics/opengl_renderer/BucketRenderer.h"
+#include "game/graphics/opengl_renderer/EnhancedGlowLights.h"
 #include "game/graphics/opengl_renderer/EnhancedParticles.h"
 
 struct EnhancedRtLevel;
@@ -223,6 +224,7 @@ class EnhancedPost {
     float rt_ao_length = 3.0f;     // meters
     float rt_ao_strength = 1.0f;
     float rt_ao_distance = 80.f;   // meters from the camera
+    bool glow_lights = true;  // glowing surfaces (lava, eco, crystals, neon) light around them
     bool fire = true;       // fires: their light flickers, hot air wobbles over them, embers rise
     float fire_haze = 0.012f;    // how far the hot air bends what's behind it (flame sizes)
     float fire_embers = 1.0f;
@@ -683,6 +685,8 @@ class EnhancedPost {
     bool blinking(double now) const { return blinks >= 3 && now - blink_t < 6.0; }
   };
   std::vector<LampMemory> m_lamps;
+  // the glowing surfaces of the levels in use (EnhancedGlowLights.h), per level load
+  std::unordered_map<u64, std::vector<EnhancedGlowSource>> m_glow;
   const LampMemory* remember_lamp(const float* pos, float size, const float* color, float fade);
 
   // god rays, half resolution
