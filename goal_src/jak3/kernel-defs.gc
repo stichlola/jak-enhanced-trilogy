@@ -314,6 +314,7 @@
 (define-extern pc-enhanced-desert-hellcat? (function symbol))
 (define-extern pc-enhanced-foot-ik? (function symbol))
 (define-extern pc-enhanced-smooth-anim? (function symbol))
+(define-extern pc-enhanced-ragdoll? (function symbol))
 (define-extern pc-enhanced-balance? (function symbol))
 (define-extern pc-enhanced-menu-state (function int))
 (define-extern pc-enhanced-level-ready (function string int))
