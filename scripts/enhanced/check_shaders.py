@@ -9,7 +9,7 @@ https://github.com/KhronosGroup/glslang/releases, default local/tools/glslang/x/
 byte that isn't ASCII (AMD refuses those, glslang doesn't). Prints the errors, exit code 1 if any.
 
 Also the limits a compiler doesn't look at: Mesa (AMD and Intel on Linux) links at most 32 samplers
-a fragment shader, where NVIDIA takes more without a word (enh_composite had 35: the game didn't
+a fragment shader, where NVIDIA takes more without a word (enh_composite had 36: the game didn't
 start there). What counts is what the file declares, not what a driver's compiler happens to drop.
 The slim variants Shader.cpp builds from enh_composite (a #define after its first line) are compiled
 as their own programs. -v names every program checked.

@@ -2,7 +2,7 @@ name: Enhanced shaders
 
 # Every shader compiled by Khronos' reference compiler (as strict as AMD's driver) and checked for
 # bytes that aren't ASCII (a UTF-8 byte order mark once kept the game from starting on AMD cards), and
-# the samplers each declares counted (Mesa links at most 32 a fragment shader: 35 kept the game from
+# the samplers each declares counted (Mesa links at most 32 a fragment shader: 36 kept the game from
 # starting on AMD cards under Linux)
 on:
   push:
