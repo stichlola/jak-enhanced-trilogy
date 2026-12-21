@@ -1498,7 +1498,23 @@
     (let ((j (-> b joints i))
           (r (-> this ragdoll-joints i))
           )
-      (vector-copy! (-> r position) (-> j pos))
+      ;; a hard landing may pull a bone for a step: draw it (and what hangs from it) at most 5 cm off
+      (cond
+        ((>= (-> j parent) 0)
+         (let* ((bone (vector-! (new 'stack-no-clear 'vector) (-> j pos) (-> b joints (-> j parent) pos)))
+                (len (vector-length bone))
+                (shown (rd-clamp len (- (-> j local w) (meters 0.05)) (+ (-> j local w) (meters 0.05))))
+                )
+           (if (< 1.0 len)
+               (vector-float*! bone bone (/ shown len))
+               )
+           (vector+! (-> r position) (-> this ragdoll-joints (-> j parent) position) bone)
+           )
+         )
+        (else
+          (vector-copy! (-> r position) (-> j pos))
+          )
+        )
       (set! (-> r position w) 1.0)
       (matrix->quaternion (-> r quat) (-> j frame))
       (vector-float*! (-> r velocity) (-> j vel) frame-time)
@@ -1512,7 +1528,7 @@
       (if (>= (-> j parent) 0)
           (set! (-> b worst-stretch)
                 (fmax (-> b worst-stretch)
-                      (fabs (- (vector-vector-distance (-> j pos) (-> b joints (-> j parent) pos)) (-> j local w)))
+                      (fabs (- (vector-vector-distance (-> r position) (-> this ragdoll-joints (-> j parent) position)) (-> j local w)))
                       )
                 )
           )
@@ -1626,7 +1642,7 @@
 
 (defun rd-auto-type? ((this process))
   (case (-> this type symbol)
-    (('crimson-guard 'metalhead-predator 'neo-grenadier 'monster-frog 'kg-grunt)
+    (('crimson-guard 'metalhead-predator 'monster-frog)
      #t
      )
     (else

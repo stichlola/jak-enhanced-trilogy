@@ -36,6 +36,7 @@ Run each script with `& ([scriptblock]::Create([IO.File]::ReadAllText('<repo>\sc
   marker form that fails on purpose, whose error print flushes goalc's block-buffered stdout, so the
   answer is the text in between. goalc sits in a job object (dies with the daemon) and its stdin is an
   open pipe (no 100% core spin). Log: `local\run\goalc_i<n>.log`.
+  `JAK_DEV_OWN_TREE=1` makes a worktree's goalc compile that worktree's own goal_src (it needs its own `out\jak3`).
 - `dev_reload.ps1 -Instance n [-Files <.gc>...] [-All] [-Force] [-Mi] [-Lt]`: `(ml "<file>")` into the
   running game for each file that differs from HEAD (or untracked) and changed since the last
   `(mi)`/`(ml)`, reverted files included. Prints `OK <file> <ms>ms loaded`, `ERROR <file>:<line> <msg>`,
@@ -277,6 +278,21 @@ also writes a markdown report and a zip (logs, dumps unless `-NoDumps`). `-Watch
 crash. Read-only: it never starts or stops a game. gk keeps only ~10 logs per name, so collect soon.
 
 ## Gameplay (GOAL, live from the REPL)
+
+### Physical ragdolls (Jak 3, `engine/physics/enhanced-ragdoll.gc`)
+
+Menu "Physical ragdolls" (on), `JAK_ENHANCED_RAGDOLL=0|1` wins over it. The game's ragdolls (`ragdoll.gc`: a chain
+walked from the hips, no masses, limits as springs) are simulated by a position based solver instead, with the game's own
+`ragdoll-setup`s; damage, hit points, states and missions are the game's. Off = the game's code, unchanged.
+
+- Steps of at most 1/60 s; bones have masses, elbows and knees are hinges, the rest cones with a twist limit (from the
+  joints' names). Every bone's sphere is swept through the background, then held off the plane it touched, with friction.
+- The blow lands on the bones near the hit point and turns the body about it. Inner damping grows once it lies down; at
+  rest it sleeps. A living character starts to get up only after landing (the game's test could pass in mid air).
+- Killed crimson guards, metal head predators and monster frogs only had a death animation: their setup is made from
+  their skeleton (`rd-auto-*`); the gun stays in the hand. Never while alive (no animation to get up with).
+- 12 bodies at once; more, and ragdolls hung on animated bones, use the game's solver. About 0.05 ms a body a frame.
+- `*rd-force*` 0 menu, 1 on, 2 off, live from the REPL.
 
 | Change | Global | Default |
 | --- | --- | --- |
