@@ -7,6 +7,7 @@
 #include "common/util/Assert.h"
 
 #include "game/graphics/enhanced_state.h"
+#include "game/graphics/opengl_renderer/EnhancedGpuSpan.h"
 #include "game/graphics/opengl_renderer/EnhancedPost.h"
 #include "game/graphics/opengl_renderer/EnhancedTune.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedMaterials.h"
@@ -588,6 +589,9 @@ void Tie3::draw_matching_draws_for_tree(int idx,
   }
   bool use_envmap = tfrag3::is_envmap_first_draw_category(category);
   auto shader_id = use_envmap ? ShaderId::ETIE_BASE : ShaderId::TFRAG3;
+  // (the level's TIE and all that's drawn with it: wind ties and the scenery's own span inside)
+  static EnhancedGpuSpan span("tie-all");
+  EnhancedGpuSpan::Scope span_scope(span, render_state->frame_idx);
   EnhancedNormalTarget normals;
 
   // setup OpenGL shader
@@ -630,6 +634,9 @@ void Tie3::draw_matching_draws_for_tree(int idx,
     auto fade = enhanced_scenery_fade(*tree.source);
     glUniform2f(glGetUniformLocation(render_state->shaders[ShaderId::TFRAG3].id(), "enh_lod"),
                 fade.x(), fade.y());
+    auto tree_band = enhanced_scenery_fade_far(*tree.source);
+    glUniform2f(glGetUniformLocation(render_state->shaders[ShaderId::TFRAG3].id(), "enh_lod_far"),
+                tree_band.x(), tree_band.y());
   }
 
   int last_texture = -1;
@@ -706,6 +713,8 @@ void Tie3::draw_matching_draws_for_tree(int idx,
   if (scenery_fade) {
     glUniform2f(glGetUniformLocation(render_state->shaders[ShaderId::TFRAG3].id(), "enh_lod"), 0.f,
                 0.f);
+    glUniform2f(glGetUniformLocation(render_state->shaders[ShaderId::TFRAG3].id(), "enh_lod_far"),
+                0.f, 0.f);
   }
 
   if (!m_hide_wind && category == tfrag3::TieCategory::NORMAL) {
@@ -1064,6 +1073,8 @@ void Tie3::render_tree_wind(int idx,
   }
 
   auto shader_id = ShaderId::TIE_WIND;
+  static EnhancedGpuSpan span("tie-wind");
+  EnhancedGpuSpan::Scope span_scope(span, render_state->frame_idx);
   EnhancedNormalTarget normals;  // wind ties write "no normal" over what they cover
   g_enhanced_bg_level = m_level_name;
   first_tfrag_draw_setup(settings.camera, render_state, shader_id);
@@ -1087,6 +1098,12 @@ void Tie3::render_tree_wind(int idx,
   const GLint paint_loc = glGetUniformLocation(wind_prog, "enh_tie_paint");
   glUniform1f(glGetUniformLocation(wind_prog, "enh_tie_time"), enh_t);
   glUniform4f(paint_loc, 0.f, 0.f, 0.f, 0.f);
+  // Enhanced: the instances a detailed model stands in for, and how far those are drawn
+  const std::vector<math::Vector4f>* wind_replaced =
+      tree.source ? &tree.source->enh_wind_replaced : nullptr;
+  const float replaced_reach =
+      wind_replaced && !wind_replaced->empty() ? enhanced_scenery_reach(*tree.source) : 0.f;
+  const auto& cam_pos = settings.camera.trans;
 
   for (size_t draw_idx = 0; draw_idx < tree.wind_draws->size(); draw_idx++) {
     const auto& draw = tree.wind_draws->operator[](draw_idx);
@@ -1112,6 +1129,18 @@ void Tie3::render_tree_wind(int idx,
       if (!m_debug_all_visible && !tree.vis_temp.at(grp.vis_idx)) {
         off += grp.num;
         continue;  // invisible, skip.
+      }
+      // Enhanced: a detailed model stands in for this instance here (EnhancedScenery)
+      if (replaced_reach > 0.f && grp.instance_idx < wind_replaced->size()) {
+        const auto& s = (*wind_replaced)[grp.instance_idx];
+        if (s.w() > 0.f) {
+          const float dx = s.x() - cam_pos.x(), dy = s.y() - cam_pos.y(), dz = s.z() - cam_pos.z();
+          const float reach = replaced_reach + s.w();
+          if (dx * dx + dy * dy + dz * dz <= reach * reach) {
+            off += grp.num;
+            continue;
+          }
+        }
       }
 
       glUniformMatrix4fv(glGetUniformLocation(render_state->shaders[shader_id].id(), "camera"), 1,

@@ -356,6 +356,7 @@ vec2 enh_parallax_shift(vec2 uv, vec2 dx, vec2 dy, vec3 px, vec3 py) {
 // band: the same pixels as shrub.frag leaves the model (EnhancedScenery)
 flat in int enh_lod_kind;
 uniform vec2 enh_lod;  // distance from the camera (0, 0 = off)
+uniform vec2 enh_lod_far;  // (kind 2, a tree's proto: where its model's far pictures end)
 float enh_dither() {
   ivec2 p = ivec2(gl_FragCoord.xy) & 3;
   int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
@@ -375,9 +376,11 @@ void main() {
   if (enh_fade_in < 1.0 && enh_fade_in <= enh_dither()) {
     discard;
   }
-  if (enh_lod_kind != 0 && enh_lod.y > 0.0 &&
-      smoothstep(enh_lod.x, enh_lod.y, length(enh_pos)) <= enh_dither()) {
-    discard;
+  if (enh_lod_kind != 0) {
+    vec2 band = enh_lod_kind == 2 ? enh_lod_far : enh_lod;
+    if (band.y > 0.0 && smoothstep(band.x, band.y, length(enh_pos)) <= enh_dither()) {
+      discard;
+    }
   }
   vec2 uv_used = tex_coord.xy;  // (where the picture was read: the PBR map is read there too)
   if (gfx_hack_no_tex == 0) {

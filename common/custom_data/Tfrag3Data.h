@@ -448,6 +448,9 @@ struct TieTree {
 
   // Enhanced (not saved): the detailed models standing in for this tree's protos (EnhancedScenery)
   std::shared_ptr<void> enh_scenery;
+  // (and, per wind instance, the sphere of the model that stands in for it: its middle, its radius,
+  // game units; radius 0: none. Tie3 doesn't draw the instance where the model is drawn)
+  std::vector<math::Vector4f> enh_wind_replaced;
 
   void serialize(Serializer& ser);
   void memory_usage(MemoryUsageTracker* tracker) const;

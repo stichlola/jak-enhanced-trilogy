@@ -22,8 +22,18 @@ struct SharedRenderState;
  * fitted into the proto's own height, its foot on the proto's foot, and turned at random.
  *
  * TIE protos (crates, barrels, lamps, small rocks) go in the same json: fitted the same way but in
- * the proto's own turn, so the model should face as the proto does (+y up). Not for protos in the
- * wind or with an environment map. The collision and the sun's shadows stay the game's proto's.
+ * the proto's own turn, so the model should face as the proto does (+y up). Not for protos with an
+ * environment map. The collision and the sun's shadows stay the game's proto's.
+ *
+ * Trees and palms: the protos in the wind (tie-wind instances) have no name in the levels, they are
+ * listed by their texture, "wind:<texture>" (local/scripts/proto_counts.py prints them); their own
+ * sway is the game's, the model's is the scenery's (its wind weights). A tree is several protos (a
+ * trunk, limbs, leaves in the wind): "with": {"<proto>": {"parts": ["<proto>", "wind:<texture>"],
+ * "radius": 30}} hides, with each copy of the proto that has the model, the parts' copies that
+ * reach it through touching boxes (the head on the trunk, the leaves on the head) within the
+ * radius (m, from above); the model then stands upright on the trunk's foot, as tall as they all
+ * reached.
+ * JAK_ENHANCED_SCENERY_EXTRA=<file>: a test's own list read over scenery.json.
  */
 
 // called by the loader on its thread, after the vegetation: finds the copies of the listed protos
@@ -47,6 +57,12 @@ void enhanced_draw_scenery(const tfrag3::TieTree& tree,
 math::Vector2f enhanced_scenery_fade(const tfrag3::ShrubTree& tree);
 // (tfrag3's enh_lod for a TIE tree)
 math::Vector2f enhanced_scenery_fade(const tfrag3::TieTree& tree);
+// how far from the camera a TIE tree's models are drawn, game units (0: none): a wind instance
+// with a model (TieTree::enh_wind_replaced, its sphere) isn't drawn within this plus its radius
+float enhanced_scenery_reach(const tfrag3::TieTree& tree);
+// (the same band for a tree's protos whose model has a far picture: out to the pictures' reach,
+// whatever the level's other models have. Flagged 11 in the normal's spare bits, the others 01)
+math::Vector2f enhanced_scenery_fade_far(const tfrag3::TieTree& tree);
 
 // the crush map (where the grass still lies after someone went through), updated once a frame:
 // its texture (0: none), and in out its corner x, z, its size (game units), on
