@@ -279,21 +279,6 @@ crash. Read-only: it never starts or stops a game. gk keeps only ~10 logs per na
 
 ## Gameplay (GOAL, live from the REPL)
 
-### Physical ragdolls (Jak 3, `engine/physics/enhanced-ragdoll.gc`)
-
-Menu "Physical ragdolls" (on), `JAK_ENHANCED_RAGDOLL=0|1` wins over it. The game's ragdolls (`ragdoll.gc`: a chain
-walked from the hips, no masses, limits as springs) are simulated by a position based solver instead, with the game's own
-`ragdoll-setup`s; damage, hit points, states and missions are the game's. Off = the game's code, unchanged.
-
-- Steps of at most 1/60 s; bones have masses, elbows and knees are hinges, the rest cones with a twist limit (from the
-  joints' names). Every bone's sphere is swept through the background, then held off the plane it touched, with friction.
-- The blow lands on the bones near the hit point and turns the body about it. Inner damping grows once it lies down; at
-  rest it sleeps. A living character starts to get up only after landing (the game's test could pass in mid air).
-- Killed crimson guards, metal head predators and monster frogs only had a death animation: their setup is made from
-  their skeleton (`rd-auto-*`); the gun stays in the hand. Never while alive (no animation to get up with).
-- 12 bodies at once; more, and ragdolls hung on animated bones, use the game's solver. About 0.05 ms a body a frame.
-- `*rd-force*` 0 menu, 1 on, 2 off, live from the REPL.
-
 | Change | Global | Default |
 | --- | --- | --- |
 | Jetboard top speed and acceleration everywhere | `*enhanced-board-speed*` | 1.35 |
@@ -452,6 +437,21 @@ circle: Jak's own spin kick, in Jak's pose (`JAK_ENHANCED_SIG_BACKFIST=1`: a spi
 Hit and dying, Ashelin plays her own clips (thrown back and kip-up, dying on the spot). In vehicles and
 on ledges the characters' hands and feet are put where Jak's are (two-bone IK).
 `scripts/enhanced/chars_review` measures their animations against Jak's in a running test game.
+
+### Physical ragdolls (Jak 3, `engine/physics/enhanced-ragdoll.gc`)
+
+Menu "Physical ragdolls" (on), `JAK_ENHANCED_RAGDOLL=0|1` wins over it. The game's ragdolls (`ragdoll.gc`: a chain
+walked from the hips, no masses, limits as springs) are simulated by a position based solver instead, with the game's own
+`ragdoll-setup`s; damage, hit points, states and missions are the game's. Off = the game's code, unchanged.
+
+- Steps of at most 1/60 s; bones have masses, elbows and knees are hinges, the rest cones with a twist limit (from the
+  joints' names). Every bone's sphere is swept through the background, then held off the plane it touched, with friction.
+- The blow lands on the bones near the hit point and turns the body about it. Inner damping grows once it lies down; at
+  rest it sleeps. A living character starts to get up only after landing (the game's test could pass in mid air).
+- Killed crimson guards, metal head predators and monster frogs only had a death animation: their setup is made from
+  their skeleton (`rd-auto-*`); the gun stays in the hand. Never while alive (no animation to get up with).
+- 12 bodies at once; more, and ragdolls hung on animated bones, use the game's solver. About 0.05 ms a body a frame.
+- `*rd-force*` 0 menu, 1 on, 2 off, live from the REPL.
 
 ## Known issues
 
