@@ -59,6 +59,20 @@
 
 (define-extern ragdoll-other-joint-callback (function cspace transformq none :behavior ragdoll-proc))
 
+;; Enhanced: the more physical ragdolls (enhanced-ragdoll.gc)
+(declare-type rd-body structure)
+(declare-type ragdoll-setup structure)
+(define-extern enhanced-ragdoll? (function symbol))
+(define-extern rd-body-of (function ragdoll rd-body))
+(define-extern rd-start! (function ragdoll process-drawable symbol symbol))
+(define-extern rd-hit! (function ragdoll vector symbol))
+(define-extern rd-update! (function ragdoll process-drawable symbol))
+(define-extern rd-calm? (function ragdoll symbol))
+(define-extern rd-flying? (function ragdoll symbol))
+(define-extern rd-info-of (function process-drawable ragdoll-setup))
+(define-extern rd-free! (function ragdoll none))
+(define-extern rd-moved! (function ragdoll int none))
+
 ;; DECOMP BEGINS
 
 (deftype ragdoll-edit-info (structure)

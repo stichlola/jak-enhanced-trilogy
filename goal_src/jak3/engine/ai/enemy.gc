@@ -2937,7 +2937,8 @@
   "If possible, spawn ragdoll and start using it."
   (local-vars (s2-0 process))
   (with-pp
-    (when (and (allow-ragdoll? this) (-> this enemy-info ragdoll-info))
+    ;; Enhanced: rd-info-of, not only the enemy-info's: killed guards and others without one get one too
+    (when (and (allow-ragdoll? this) (rd-info-of this))
       (let ((s3-0 (handle->process (-> this ragdoll-proc))))
         (cond
           (s3-0
@@ -2948,7 +2949,7 @@
                   (ppointer->handle
                     (process-spawn
                       ragdoll-proc
-                      (-> this enemy-info ragdoll-info)
+                      (rd-info-of this)
                       :name "ragdoll-proc"
                       :to this
                       :stack-size #x5000
@@ -2956,6 +2957,10 @@
                     )
                   )
             (set! s2-0 (handle->process (-> this ragdoll-proc)))
+            ;; Enhanced: these still have their death animation
+            (if (and (not s2-0) (not (-> this enemy-info ragdoll-info)))
+                (return (the-as vector #f))
+                )
             (when (not s2-0)
               (format 0 "deactivated ~A because a ragdoll allocate failed~%" (-> this name))
               (deactivate this)
@@ -3002,7 +3007,7 @@
 
 (defmethod deactivate-ragdoll! ((this enemy))
   "Deactivate the ragdoll process."
-  (when (and (allow-ragdoll? this) (-> this enemy-info ragdoll-info))
+  (when (and (allow-ragdoll? this) (or (-> this enemy-info ragdoll-info) (handle->process (-> this ragdoll-proc))))
     (let ((a0-3 (handle->process (-> this ragdoll-proc))))
       (when a0-3
         (when (and (-> this draw) (-> this draw shadow-ctrl))
@@ -3026,6 +3031,7 @@
     (or (not s5-0)
         (or (ragdoll-proc-method-19 (the-as ragdoll-proc s5-0))
             (and (time-elapsed? (-> this state-time) (seconds 0.1))
+                 (not (rd-flying? (-> (the-as ragdoll-proc s5-0) ragdoll)))
                  (let ((f0-1 (if (= (-> this hit-points) 0.0)
                                  4096.0
                                  49152.0
