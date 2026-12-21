@@ -4907,11 +4907,15 @@ void composite_unused() {
       // (a character inside a pool of the game's own light, the arena's shaft at dusk: the map knows
       // only the sun, the game lights the body in full, and the shade made Jak a dark silhouette on
       // the bright floor. The bloom on the floor beside and below him says how strong that light is;
-      // his own pixel's bloom stays low, he is the dark thing in it)
+      // his own pixel's bloom stays low, he is the dark thing in it. The wide glow only, tex_T1's
+      // alpha: the color is sharp, and drew every bright thing near a character, a beard, a shirt,
+      // three more times over the shade)
       if (tune_chr_pool > 0.0) {
-        float bl = max(max(luma(texture(tex_T1, tex_coord + vec2(0.07, -0.05)).rgb),
-                           luma(texture(tex_T1, tex_coord + vec2(-0.07, -0.05)).rgb)),
-                       luma(texture(tex_T1, tex_coord + vec2(0.0, -0.1)).rgb));
+        float bl = max(max(texture(tex_T1, tex_coord + vec2(0.07, -0.05)).a,
+                           texture(tex_T1, tex_coord + vec2(-0.07, -0.05)).a),
+                       texture(tex_T1, tex_coord + vec2(0.0, -0.1)).a);
+        // (only where that far to the side is past a body, 25-45 cm: in a close-up it is still on him)
+        bl *= smoothstep(0.25, 0.45, 0.14 * z / (abs(proj.z) * 4096.0));
         sh *= 1.0 - smoothstep(tune_chr_pool, tune_chr_pool * 2.5, bl) * (1.0 - chr_bounce);
       }
     }

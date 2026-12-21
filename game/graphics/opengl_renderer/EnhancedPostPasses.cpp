@@ -758,6 +758,14 @@ void EnhancedPost::prepare(GLuint scene_tex,
   glUniform1i(glGetUniformLocation(up.id(), "tex_T0"), 0);
   GLint u_up_texel = glGetUniformLocation(up.id(), "texel");
   glUniform1f(glGetUniformLocation(up.id(), "radius"), m_settings.bloom_radius);
+  // the alpha: the luma of the wide levels alone, from the first one about 1/40 of the picture high
+  // a texel (so as wide at 4K as at 1080p). Scaled so that a big bright area reads as it does in the
+  // color, where all the levels add up
+  GLint u_wide = glGetUniformLocation(up.id(), "wide_gain");
+  int wide_level = 1;
+  while (wide_level < kLevels - 1 && m_levels[wide_level].h > 48) {
+    wide_level++;
+  }
   glEnable(GL_BLEND);
   glBlendFunc(GL_ONE, GL_ONE);
   glBlendEquation(GL_FUNC_ADD);
@@ -769,6 +777,7 @@ void EnhancedPost::prepare(GLuint scene_tex,
       glViewport(0, 0, to.w, to.h);
       glBindTexture(GL_TEXTURE_2D, from.tex);
       glUniform2f(u_up_texel, 1.f / from.w, 1.f / from.h);
+      glUniform1f(u_wide, i == wide_level ? float(kLevels) / float(kLevels - wide_level) : 0.f);
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
       prof.add_draw_call();
     }

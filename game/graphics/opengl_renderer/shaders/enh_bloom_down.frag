@@ -80,5 +80,5 @@ void main() {
       sum += fx * smoothstep(0.02, 0.08, fm) * compact * (1.0 - dust) * fx_bloom * tune_fx_bloom_gain;
     }
   }
-  color = vec4(sum, 1.0);
+  color = vec4(sum, 0.0);  // (the alpha is enh_bloom_up's: the wide glow's luma)
 }
