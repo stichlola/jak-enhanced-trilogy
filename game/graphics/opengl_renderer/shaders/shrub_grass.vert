@@ -35,7 +35,7 @@ uniform vec4 enh_pushers[8];    // the others near him (enemies, passers-by, veh
 uniform int enh_pusher_count;
 uniform sampler2D tex_T4;       // the crush map (EnhancedScenery): where the grass still lies
 uniform vec4 enh_crush;         // its corner (world x, z), its size (game units), on
-uniform vec4 enh_style;         // the painted grass's look: its height, its blades' width, the wind's bend (times the usual)
+uniform vec4 enh_style;         // the painted grass's look: its height, its blades' width, the wind's bend (times the usual); w: the shore (game units of height above the water's line over which the grass thins and shortens; 0: a hard line)
 uniform vec3 enh_grass_color;   // its green
 uniform vec3 enh_grass_dry;     // its drier tips
 uniform float tune_grass_ground_sat = 1.2;  // (tuning: the floor color's saturation for the blades)
@@ -233,6 +233,10 @@ void main() {
   // ragged border, and in patches
   vec2 wm = xz / m;
   float lush, patchy, dense;
+  // (toward the zone's water line it thins and shortens as at a painted edge: the line is a height,
+  // and on a slope the full tall grass ended along it as a carpet cut with a knife. A noise moves
+  // the line up the bank by as much again: ragged, not a contour of the map)
+  float shore = 1.0;
   float big_h = 1.0, big_tone = 1.0, dryness;
   if (v2) {
     // (rotated, at scales that aren't the 4 m tiles' or each other's: no square patches)
@@ -240,7 +244,10 @@ void main() {
     vec4 nB = nz(kRotB * wm / 5.3 + vec2(11.3, 2.9));   // patches
     vec4 nC = nz(kRotA * wm / 1.7 + vec2(5.9, 13.1));   // their finer octave
     vec4 nD = nz(kRotB * wm / 11.0 + vec2(1.7, 9.4));  // the ragged border
-    lush = texture(tex_T3, (xz - enh_field.xy) / enh_field.z).g + (nD.r * 0.7 + nC.b * 0.3 - 0.5) * 0.35;
+    if (enh_style.w > 0.0) {
+      shore = smoothstep(0.0, enh_style.w, y - enh_field.w - 0.12 * m - (nD.g * 0.7 + nC.a * 0.3) * enh_style.w);
+    }
+    lush = texture(tex_T3, (xz - enh_field.xy) / enh_field.z).g * shore + (nD.r * 0.7 + nC.b * 0.3 - 0.5) * 0.35;
     patchy = nB.r * 0.65 + nC.r * 0.35;
     dryness = nB.g * 0.65 + nC.g * 0.35;
     big_h = mix(0.75, 1.25, smoothstep(0.2, 0.8, nA.r));
@@ -248,7 +255,10 @@ void main() {
     dense = smoothstep(0.05, 0.4, lush) * smoothstep(0.0, 0.25, patchy + 0.2) *
             mix(0.7, 1.0, smoothstep(0.25, 0.75, nA.g)) * enh_zone.w;
   } else {
-    lush = texture(tex_T3, (xz - enh_field.xy) / enh_field.z).g + (vnoise(wm / 9.0) - 0.5) * 0.3;
+    if (enh_style.w > 0.0) {
+      shore = smoothstep(0.0, enh_style.w, y - enh_field.w - 0.12 * m - vnoise(wm / 11.0 + 31.0) * enh_style.w);
+    }
+    lush = texture(tex_T3, (xz - enh_field.xy) / enh_field.z).g * shore + (vnoise(wm / 9.0) - 0.5) * 0.3;
     patchy = vnoise(wm / 4.0 + 17.0);
     dryness = vnoise(wm / 7.0 + 3.0);
     dense = smoothstep(0.05, 0.4, lush) * smoothstep(0.0, 0.25, patchy + 0.2) * enh_zone.w;

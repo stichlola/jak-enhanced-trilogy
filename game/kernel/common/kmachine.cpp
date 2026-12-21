@@ -1216,7 +1216,10 @@ static void enhanced_test_switches(const std::string& level) {
   static const char* const kTravel[] = {"desert-start",   "desert-facing-wasdoors", "wascitya-start",
                                         "ctyport-start",  "ctysluma-alley",         "ctygenb-start",
                                         "ctyinda-start",  "mhcitya-near-ctyport",   "ctyport-hiphog",
-                                        "wasstada-start", "wascityb-start",         "ctyslumb-start"};
+                                        "wasstada-start", "wascityb-start",         "ctyslumb-start",
+                                        // (12-16: the green places, for the grass and the trees)
+                                        "desert-bbush-dese", "foresta-start",       "volcanoa-start",
+                                        "stadium-start",  "rubblea2-start"};
   // (the requests below wait until a level has been up for 6 s: a debug.tp left in the tuning file
   // from the last run crashed gk (0xC0000005) while Spargus was loading. They are kept, not dropped,
   // and fire once the level is ready)

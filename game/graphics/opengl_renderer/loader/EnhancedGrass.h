@@ -72,8 +72,11 @@ void enhanced_grass_ground_fields(tfrag3::Level& level,
                                   const float bounds[4],
                                   const GrassGround& ground);
 // and keeps the level's floor (the last few levels'), for the fields painted anywhere: the zones made
-// by the editor's brush are baked (again) from these
-void enhanced_grass_keep_floor(const std::string& level, GrassFloorNear floor);
+// by the editor's brush are baked (again) from these. ground: the same without the TIEs (the
+// level's ground and the height field), what may lie over a meadow's floor: sand drifted over it
+void enhanced_grass_keep_floor(const std::string& level,
+                               GrassFloorNear floor,
+                               GrassFloorNear ground = {});
 
 // called by the shrub renderer after a tree's draws (its time of day texture still bound)
 void enhanced_draw_grass(const tfrag3::ShrubTree& tree,

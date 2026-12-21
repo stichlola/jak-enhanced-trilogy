@@ -1413,9 +1413,15 @@ void enhanced_add_vegetation(tfrag3::Level& level, const std::string& name) {
   });
   // (kept for the fields the editor's brush makes anywhere: the floor nearest a height)
   if (ground.size() > 0 || ground.hfrag) {
-    enhanced_grass_keep_floor(name, [ground_kept](float x, float z, float y_ref, float* y) {
-      return ground_kept->height(x, z, y_ref, 1e9f, 1e9f, y);
-    });
+    enhanced_grass_keep_floor(
+        name,
+        [ground_kept](float x, float z, float y_ref, float* y) {
+          return ground_kept->height(x, z, y_ref, 1e9f, 1e9f, y);
+        },
+        // (the ground only, not the TIEs: what may cover a meadow's floor)
+        [ground_kept](float x, float z, float y_ref, float* y) {
+          return ground_kept->height(x, z, y_ref, 1e9f, 1e9f, y, nullptr, true);
+        });
   }
   if (level.shrub_trees.empty()) {
     return;
