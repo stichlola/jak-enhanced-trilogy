@@ -22,6 +22,12 @@
 // In order: heat haze, camera motion blur or FXAA, light depth of field, contrast-adaptive
 // sharpen, ambient occlusion and sun shadows, distance/height fog, bloom and god rays, highlight
 // roll-off, grading and vignette.
+//
+// Samplers: at most 32 a fragment shader on Mesa (AMD and Intel on Linux) and on most drivers, and
+// this file must not lean on the compiler to drop the ones a variant doesn't use. NVIDIA links more
+// without a word: scripts/enhanced/check_shaders.py counts them (CI), and it stops at 32. A new
+// picture of a size and format already here goes in an array (tex_T5, tex_T16, tex_T23). Units
+// free: 14, 17, 18, 19, 24.
 
 uniform sampler2D tex_T0;  // scene
 uniform sampler2D tex_T1;  // bloom
@@ -142,13 +148,12 @@ uniform float rock_detail_avg;  // that picture's average brightness
 uniform sampler2D tex_T10;      // the rock picture (tiling, mipmapped)
 uniform float ground_detail;    // 1: a picture of rocky ground (stone, gravel) for the rocky ground
 uniform vec3 ground_detail_avg; // its average color
-uniform sampler2D tex_T16;      // that picture (tiling, mipmapped)
+// that picture (layer 0) and the sand's: fine (1), coarse with gravel (2), a cracked crust (3); one
+// array of tiling, mipmapped pictures instead of four samplers (see the samplers' limit at the top)
+uniform sampler2DArray tex_T16;
 uniform float sand;             // the area's olive and dull greens pushed toward golden sand (0..1)
 uniform float sand_set;         // 1: the sand's pictures (fine rippled, coarse gravel, cracked crust)
 uniform vec3 sand_set_avg[3];   // their average colors
-uniform sampler2D tex_T17;      // fine sand (tiling, mipmapped)
-uniform sampler2D tex_T18;      // coarse sand with gravel
-uniform sampler2D tex_T19;      // a cracked crust
 uniform vec4 grass_ground;      // a dense grass field drawn: its middle x, z, radius (m), density
 uniform float grass_water;      // and its water's height (m): no grass, no darkening, below
 uniform sampler2D tex_T21;      // and how lush it is (g), lying at grass_field: corner x, z, side (m)
@@ -168,9 +173,8 @@ uniform vec3 to_prev_offset;
 uniform vec4 motion;    // previous fx, fy, strength (0 = off), max length (uv)
 uniform vec2 motion_keep;  // sharp until, full blur from (game units)
 
-uniform sampler2D tex_T5;  // depth with the near ocean's surface (black when none)
+uniform sampler2DArray tex_T5;  // depth right before the near ocean (0) and with its surface (1); black when none
 uniform sampler2D tex_T6;  // depth right after the mid/far ocean (black when none)
-uniform sampler2D tex_T14; // depth right before the near ocean (black when none)
 uniform float water_strength;
 uniform vec3 right_view;  // world axes in view space
 uniform vec3 fwd_view;
@@ -262,11 +266,10 @@ uniform vec4 jak_fx;            // Jak in view space; w: how wet he is (0..1)
 uniform float eye_adapt;        // the eye's adaptation: the picture lifted in the dark, lowered in glare
 uniform vec4 brightness;        // the player's: exposure - 1 (by the hour), shadow lift, night fill; w: the desert's midday (0..1, Jak 3: the key light held to the side at 48 degrees)
 // the light effects (Jak 3: sprites, glows, generic shots, trails): the scene right before the
-// sprite buckets (T23) and right after them (T24). What they added is kept out of the day's grade
+// sprite buckets (T23's layer 0) and right after them (layer 1). What they added is kept out of the day's grade
 // (the desert's stop-down, the shoulders, the eye's adaptation squeezed it into the bright ground)
 // and added back after it with a gain. fx_day: 0 at night (the night's own look, unchanged)
-uniform sampler2D tex_T23;
-uniform sampler2D tex_T24;
+uniform sampler2DArray tex_T23;
 uniform float fx_day;
 uniform float tune_fx_gain = 2.2;    // the effects' light by day, over the scene graded without them
 uniform float tune_fx_bright = 0.8;  // more over bright ground (by the scene's brightness under them)
@@ -345,7 +348,7 @@ uniform float tune_shaft_spill_r = 3.0;
 uniform float tune_spec_occ = 1.0;  // reflections taken away by the AO (specular occlusion; 0: off)
 uniform float tune_ao_view = 0.0;   // test: 1 = the SSAO debug view (as JAK_ENHANCED_AO_DEBUG=1)
 uniform float tune_chr_dark = 0.5;   // and how much darker they get after the grade, in full shade
-uniform float fx_mark;  // 1: tex_T24's alpha is 1 - the blended dust's coverage (capture_fx)
+uniform float fx_mark;  // 1: the alpha of tex_T23's layer 1 is 1 - the blended dust's coverage (capture_fx)
 // (a thin puff's coverage is small: from 0.03 to 0.25 the soft edges and thin parts of Spargus' dust
 // still counted as light, added back ungraded with the effects' gain: glowing yellow sheets on the
 // shaded ground and a glow around the citizens at dusk)
@@ -3113,6 +3116,18 @@ vec4 notile(sampler2D s, vec2 uv, float lod) {
   vec4 c = mix(a, b, smoothstep(0.2, 0.8, f - 0.1 * dot(a.rgb - b.rgb, vec3(1.0))));
   return anti_tile >= 0.999 ? c : mix(textureLod(s, uv, lod), c, anti_tile);
 }
+// (the same for one of tex_T16's pictures)
+vec4 notile_l(float layer, vec2 uv, float lod) {
+  if (anti_tile <= 0.0) {
+    return textureLod(tex_T16, vec3(uv, layer), lod);
+  }
+  float l = notile_noise(uv * 0.37) * 8.0;
+  float ia = floor(l), f = fract(l);
+  vec2 offa = sin(vec2(3.0, 7.0) * ia), offb = sin(vec2(3.0, 7.0) * (ia + 1.0));
+  vec4 a = textureLod(tex_T16, vec3(uv + offa, layer), lod), b = textureLod(tex_T16, vec3(uv + offb, layer), lod);
+  vec4 c = mix(a, b, smoothstep(0.2, 0.8, f - 0.1 * dot(a.rgb - b.rgb, vec3(1.0))));
+  return anti_tile >= 0.999 ? c : mix(textureLod(tex_T16, vec3(uv, layer), lod), c, anti_tile);
+}
 
 // the rocky ground's made-up relief (m): rounded lumps of stone (smooth noise, a half meter and
 // more); the rock picture's brightness a faint crust on them (as the main height its cracks
@@ -3122,7 +3137,7 @@ float ground_height(vec2 xz, float glod, float plod) {
   if (ground_detail > 0.0) {
     vec2 gq = mat2(0.87, 0.5, -0.5, 0.87) * xz / 2.2;
     vec2 pq = mat2(0.6, -0.8, 0.8, 0.6) * xz / 8.5 + 0.29;
-    return luma(notile(tex_T16, gq, glod).rgb) * 0.035 + luma(notile(tex_T16, pq, plod).rgb) * 0.04 +
+    return luma(notile_l(0.0, gq, glod).rgb) * 0.035 + luma(notile_l(0.0, pq, plod).rgb) * 0.04 +
            gnoise(xz / 1.4 + 3.3) * 0.1;
   }
   vec2 gq = mat2(0.87, 0.5, -0.5, 0.87) * xz / 0.7;
@@ -3155,7 +3170,7 @@ float chr_bounce = 0.0;  // (a character's shade lit back by the ground: the sun
 // what the levels drew over the game's sky here (tex_T25: the sky as the sky bucket drew it; the
 // scene compared before the sprites when that copy is there)
 vec3 sky_over(vec2 q) {
-  vec3 g = sky_copy > 1.5 ? textureLod(tex_T23, q, 0.0).rgb : textureLod(tex_T0, q, 0.0).rgb;
+  vec3 g = sky_copy > 1.5 ? textureLod(tex_T23, vec3(q, 0.0), 0.0).rgb : textureLod(tex_T0, q, 0.0).rgb;
   return g - textureLod(tex_T25, q, 0.0).rgb;
 }
 // the rays through the gaps in the clouds: how much open sky (sky pixels with little cloud) lies
@@ -3254,19 +3269,19 @@ void composite_unused() {
   float water_tq = 0.0;      // the water's turquoise share (near the shore), for its day look after the grade
   float water_fres = 0.0;    // ...and its fresnel (the sky it mirrors keeps its own color)
   if (water_strength > 0.0) {
-    float wd = texture(tex_T5, uv).r;
+    float wd = texture(tex_T5, vec3(uv, 1.0)).r;
     float fd = texture(tex_T6, uv).r;
     bool under_is_sea = fd > 1e-7 && abs(fd - d) < 1e-7 && dot(up_view, view_pos(uv, fd)) < -4096.0;
     // (where the scene's depth changed after the sea was drawn, something drawn later covers it,
     // as the game shows it: Spargus palace's floor, under the sea's level)
-    float pre_d = texture(tex_T14, uv).r;
+    float pre_d = texture(tex_T5, vec3(uv, 0.0)).r;
     bool covered = abs(pre_d - d) > 1e-7;
     // (a splash's ripple mesh is drawn after the sprites' copy (the warp bucket, depth written, the
     // sea's surface no longer in the depth buffer): where the picture changed since that copy, near
     // the water, it is the mesh, not something solid over the sea. tune_water_dbg 35: off)
     bool warped = false;
     if (fx_mark > 0.5 && abs(tune_water_dbg - 35.0) > 0.5) {
-      vec3 dw = abs(textureLod(tex_T0, uv, 0.0).rgb - textureLod(tex_T24, uv, 0.0).rgb);
+      vec3 dw = abs(textureLod(tex_T0, uv, 0.0).rgb - textureLod(tex_T23, vec3(uv, 1.0), 0.0).rgb);
       warped = max(dw.r, max(dw.g, dw.b)) > 0.004;
     }
     if (wd > d + 1e-7 && covered && warped && wd > pre_d + 1e-7 &&
@@ -3303,7 +3318,7 @@ void composite_unused() {
           // (under the ripple mesh: what is under the water there (Jak swimming) as the bed, seen
           // through the water as anywhere else, and the picture before the mesh bent it, not the
           // mesh's own depth and picture: a flat tan slab over him)
-          float bd = texture(tex_T14, uv).r;
+          float bd = texture(tex_T5, vec3(uv, 0.0)).r;
           if (warped && bd > 1e-7 && bd < ws - 1e-7 && abs(bd - fd) > 1e-7) {
             seabed_d = bd;
             water_deep = false;
@@ -3429,14 +3444,14 @@ void composite_unused() {
     }
   }
 
-  // the light effects (tex_T23/T24): what the sprite buckets added here, by day
+  // the light effects (tex_T23): what the sprite buckets added here, by day
   vec3 fx_d = vec3(0.0);
   float fx_w = 0.0;
   float fx_under = 0.0;  // the scene's brightness under them
   vec3 fx_all = vec3(0.0);  // all the sprites did here (fx_rest below)
   if (fx_day > 0.0) {
-    vec3 f0 = textureLod(tex_T23, uv, 0.0).rgb;
-    vec3 f1 = textureLod(tex_T24, uv, 0.0).rgb;
+    vec3 f0 = textureLod(tex_T23, vec3(uv, 0.0), 0.0).rgb;
+    vec3 f1 = textureLod(tex_T23, vec3(uv, 1.0), 0.0).rgb;
     fx_all = f1 - f0;
     fx_d = max(f1 - f0, 0.0);
     float fm = max(fx_d.r, max(fx_d.g, fx_d.b));
@@ -3452,16 +3467,16 @@ void composite_unused() {
     // light over a whole room (the arena's sun pool) has about as much all around, and stays in
     // the scene's grade as before. The mean around this pixel, over a sixth of the screen's height)
     float lod = log2(max(1.0, 1.0 / (texel.y * tune_fx_area_frac)));
-    float wide = max(luma(max(textureLod(tex_T24, uv, lod).rgb - textureLod(tex_T23, uv, lod).rgb, 0.0)), 0.0);
+    float wide = max(luma(max(textureLod(tex_T23, vec3(uv, 1.0), lod).rgb - textureLod(tex_T23, vec3(uv, 0.0), lod).rgb, 0.0)), 0.0);
     // (by the ratio, and by the amount itself: the edges of a wash stand out from its middle)
-    float wider = max(luma(textureLod(tex_T24, uv, lod + tune_fx_wash_lod).rgb -
-                           textureLod(tex_T23, uv, lod + tune_fx_wash_lod).rgb), 0.0);
+    float wider = max(luma(textureLod(tex_T23, vec3(uv, 1.0), lod + tune_fx_wash_lod).rgb -
+                           textureLod(tex_T23, vec3(uv, 0.0), lod + tune_fx_wash_lod).rgb), 0.0);
     float compact = (1.0 - smoothstep(tune_fx_area0, tune_fx_area1, wide / max(luma(fx_d), 0.02))) *
                     (1.0 - smoothstep(tune_fx_wash0, tune_fx_wash1, max(wide, wider)));
     // (blended dust and smoke are no light: a tan puff over darker ground made a warm difference, and
     // with the gain and the evening's grade it glowed as an orange orb. The sprite renderer takes
     // their coverage out of the copy's alpha (EnhancedSpriteFx::mark_blended): they stay in the scene)
-    float dust = fx_mark > 0.5 ? smoothstep(tune_fx_dust0, tune_fx_dust1, 1.0 - textureLod(tex_T24, uv, 0.0).a) : 0.0;
+    float dust = fx_mark > 0.5 ? smoothstep(tune_fx_dust0, tune_fx_dust1, 1.0 - textureLod(tex_T23, vec3(uv, 1.0), 0.0).a) : 0.0;
     fx_w = fx_day * smoothstep(tune_fx_min, tune_fx_min * 4.0, fm) * compact * (1.0 - dust);
     fx_under = luma(f0);
     }
@@ -3646,7 +3661,7 @@ void composite_unused() {
     c = fxaa != 0 ? fxaa_at(uv) : texture(tex_T0, uv).rgb;
   }
   if (warp_undo) {
-    c = textureLod(tex_T24, uv, 0.0).rgb;
+    c = textureLod(tex_T23, vec3(uv, 1.0), 0.0).rgb;
   }
   // a hit (and, faintly, Dark Jak): the colors part toward the screen's edges
   if (chroma > 0.002 && WS_DRY) {
@@ -3906,10 +3921,10 @@ void composite_unused() {
     // under water (not on something above the surface); lit by caustics where the sun gets in
     if (!water_deep && clear_water > 0.02) {
       vec2 ruv = uv + slope * water_refraction * min(depth_m, 2.0) * far;
-      float rwd = texture(tex_T5, ruv).r;
+      float rwd = texture(tex_T5, vec3(ruv, 1.0)).r;
       if (rwd > texture(tex_T3, ruv).r + 1e-7) {
         // (under a splash's ripple mesh: the picture before it, not its bent copy)
-        c = warp_undo ? textureLod(tex_T24, ruv, 0.0).rgb : texture(tex_T0, ruv).rgb;
+        c = warp_undo ? textureLod(tex_T23, vec3(ruv, 1.0), 0.0).rgb : texture(tex_T0, ruv).rgb;
       }
       if (sun_dir.w > 0.0 && seabed_level && water_caustics > 0.0 && !pond_here) {
         vec2 bed = vec2(dot(right_view, seabed_p) + cam_pos.x, dot(fwd_view, seabed_p) + cam_pos.z) / 4096.0;
@@ -4005,7 +4020,7 @@ void composite_unused() {
       // (where that lands on the water, the sky's color there instead)
       float ed = texture(tex_T3, env_uv).r;
       float efd = texture(tex_T6, env_uv).r;
-      bool env_near = texture(tex_T5, env_uv).r > ed + 1e-7;
+      bool env_near = texture(tex_T5, vec3(env_uv, 1.0)).r > ed + 1e-7;
       if ((env_near || (efd > 1e-7 && abs(efd - ed) < 1e-7)) && abs(tune_water_dbg - 12.0) > 0.5) {
         // (landed on the game's far ocean only, and no sky over it below: its own fogged picture
         // stays, close to the haze around it. The flat fog color there drew light/olive blocks the
@@ -4029,7 +4044,7 @@ void composite_unused() {
           vec2 kuv = clamp(0.5 * vec2(proj.z * rk.x, proj.w * rk.y) / rk.z + 0.5, vec2(0.002), vec2(0.998));
           float kd = textureLod(tex_T3, kuv, 0.0).r;
           float kfd = textureLod(tex_T6, kuv, 0.0).r;
-          if (!(textureLod(tex_T5, kuv, 0.0).r > kd + 1e-7 || (kfd > 1e-7 && abs(kfd - kd) < 1e-7))) {
+          if (!(textureLod(tex_T5, vec3(kuv, 1.0), 0.0).r > kd + 1e-7 || (kfd > 1e-7 && abs(kfd - kd) < 1e-7))) {
             refl = textureLod(tex_T0, kuv, 0.0).rgb;
             refl_uv = kuv;
             env_dbg.r = 0.5;
@@ -4356,7 +4371,7 @@ void composite_unused() {
       for (int i = 0; i < 8; i++) {
         float a = float(i) * 0.7854 + 0.3;
         vec2 tuv = uv + vec2(cos(a) * texel.x / texel.y, sin(a)) * r_uv * (i % 2 == 0 ? 1.0 : 0.55);
-        if (textureLod(tex_T5, tuv, 0.0).r <= textureLod(tex_T3, tuv, 0.0).r + 1e-7) {
+        if (textureLod(tex_T5, vec3(tuv, 1.0), 0.0).r <= textureLod(tex_T3, tuv, 0.0).r + 1e-7) {
           shore_sum += textureLod(tex_T0, tuv, 0.0).rgb;
           shore_n += 1.0;
         }
@@ -4381,7 +4396,7 @@ void composite_unused() {
         vec2 tuv = uv + vec2(cos(a) * texel.x / texel.y, sin(a)) * r_uv * (i % 2 == 0 ? 1.0 : 0.5);
         float td = textureLod(tex_T3, tuv, 0.0).r;
         if (td > 1e-7 && abs(textureLod(tex_T6, tuv, 0.0).r - td) > 1e-7 &&
-            textureLod(tex_T5, tuv, 0.0).r <= td + 1e-7) {
+            textureLod(tex_T5, vec3(tuv, 1.0), 0.0).r <= td + 1e-7) {
           land_sum += textureLod(tex_T0, tuv, 0.0).rgb;
           land_n += 1.0;
         }
@@ -4408,8 +4423,8 @@ void composite_unused() {
       // (towards full night the copies stop (EnhancedPost::capture_fx at night 0.999): the old rule
       // takes over by then, no jump mid-splash)
       float nb = smoothstep(0.0, 0.08, fx_day);
-      vec4 sf1 = textureLod(tex_T24, uv, 0.0);
-      vec3 sf0 = textureLod(tex_T23, uv, 0.0).rgb;
+      vec4 sf1 = textureLod(tex_T23, vec3(uv, 1.0), 0.0);
+      vec3 sf0 = textureLod(tex_T23, vec3(uv, 0.0), 0.0).rgb;
       // (not more coverage than the color change allows: some sprites write an alpha that isn't
       // their coverage, and a quad that barely changed the picture let the game's pale water
       // through as a hard-edged rectangle)
@@ -4457,7 +4472,7 @@ void composite_unused() {
     for (int i = 0; i < 12; i++) {
       float a = float(i) * 1.0472 + (i >= 6 ? 0.5236 : 0.0);
       vec2 tuv = uv + vec2(cos(a) * texel.x / texel.y, sin(a)) * r_uv * (i >= 6 ? 1.0 : 0.45);
-      float twd = textureLod(tex_T5, tuv, 0.0).r;
+      float twd = textureLod(tex_T5, vec3(tuv, 1.0), 0.0).r;
       if (twd > textureLod(tex_T3, tuv, 0.0).r + 1e-7) {
         above_water = dot(up_view, p - view_pos(tuv, twd)) / 4096.0;
         break;
@@ -5734,7 +5749,7 @@ void composite_unused() {
                      : fr_pos * smoothstep(vec3(0.5 * fx_edge), vec3(1.5 * fx_edge + 1e-6), fr_pos));
       c = max(c + fr * clouds.x * (1.0 - game_w), 0.0);
       if (fx_day > 0.0 && z == 0.0 && tune_fx_sky_core > 0.0) {
-        vec3 f1s = textureLod(tex_T24, uv, 0.0).rgb;
+        vec3 f1s = textureLod(tex_T23, vec3(uv, 1.0), 0.0).rgb;
         float core = smoothstep(0.93, 0.99, min(f1s.r, min(f1s.g, f1s.b))) * smoothstep(0.01, 0.04, luma(fx_all));
         c = max(c, vec3(tune_fx_sky_core * core * clouds.x * (1.0 - game_w)));
       }
@@ -6022,7 +6037,7 @@ void composite_unused() {
     for (int j = 0; j < 2; j++) {
       for (int i = 0; i < 2; i++) {
         vec2 tuv = base + vec2(i, j) * vol_texel;
-        float tz = view_z(max(texture(tex_T3, tuv).r, texture(tex_T5, tuv).r));  // near sea too
+        float tz = view_z(max(texture(tex_T3, tuv).r, texture(tex_T5, vec3(tuv, 1.0)).r));  // near sea too
         float bw = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
         float dz = (z > 0.0 && tz > 0.0) ? abs(tz - z) / max(z, 1.0) : (z == tz ? 0.0 : 1.0);
         float w = bw * exp(-dz * 20.0) + 1e-4;
@@ -6724,8 +6739,8 @@ void composite_unused() {
           pq = mat2(0.6, -0.8, 0.8, 0.6) * wp.xz / 8.5 + 0.29;
           plod = max(log2(foot * 2048.0 / 8.5), 0.0);
           float ga = luma(ground_detail_avg);
-          vec3 gc = notile(tex_T16, gq, glod).rgb;
-          vec3 pc = notile(tex_T16, pq, plod).rgb;
+          vec3 gc = notile_l(0.0, gq, glod).rgb;
+          vec3 pc = notile_l(0.0, pq, plod).rgb;
           float gn = 1.0 - smoothstep(6.0, 9.0, glod);
           if (tune_ground_fine >= 0.0) {
             // (near and far the same ground: the plates (8.5 m) reach out to GROUND_PLATES_FAR, only
@@ -6882,10 +6897,10 @@ void composite_unused() {
         // (each at two sizes turned against each other for the fine, so no repeat shows; mip levels
         // from the pixel's footprint: 2048 texels a tile)
         vec2 q1 = xz / 3.0, q2 = mat2(0.8, -0.6, 0.6, 0.8) * xz / 1.1 + 0.37;
-        vec3 fine_c = notile(tex_T17, q1, max(log2(foot * 2048.0 / 3.0), 0.0)).rgb * 0.6 +
-                      notile(tex_T17, q2, max(log2(foot * 2048.0 / 1.1), 0.0)).rgb * 0.4;
-        vec3 coarse_c = notile(tex_T18, mat2(0.6, 0.8, -0.8, 0.6) * xz / 2.0, max(log2(foot * 2048.0 / 2.0), 0.0)).rgb;
-        vec3 crust_c = notile(tex_T19, xz / 6.0 + 0.61, max(log2(foot * 2048.0 / 6.0), 0.0)).rgb;
+        vec3 fine_c = notile_l(1.0, q1, max(log2(foot * 2048.0 / 3.0), 0.0)).rgb * 0.6 +
+                      notile_l(1.0, q2, max(log2(foot * 2048.0 / 1.1), 0.0)).rgb * 0.4;
+        vec3 coarse_c = notile_l(2.0, mat2(0.6, 0.8, -0.8, 0.6) * xz / 2.0, max(log2(foot * 2048.0 / 2.0), 0.0)).rgb;
+        vec3 crust_c = notile_l(3.0, xz / 6.0 + 0.61, max(log2(foot * 2048.0 / 6.0), 0.0)).rgb;
         vec3 ratio = w_fine * fine_c / max(sand_set_avg[0], vec3(0.02)) +
                      w_coarse * coarse_c / max(sand_set_avg[1], vec3(0.02)) +
                      w_crust * crust_c / max(sand_set_avg[2], vec3(0.02));
@@ -7814,8 +7829,8 @@ void composite_unused() {
   }
   if (tune_fx_debug > 0.5) {
     c = tune_fx_debug < 1.5 ? fx_d * 4.0 : tune_fx_debug < 2.5 ? vec3(fx_w) :
-        tune_fx_debug < 3.5 ? texture(tex_T24, uv).rgb : tune_fx_debug < 4.5 ? vec3(fx_day, 0.5, 0.0) :
-        tune_fx_debug < 5.5 ? texture(tex_T0, tex_coord).rgb : tune_fx_debug < 6.5 ? texture(tex_T23, uv).rgb :
+        tune_fx_debug < 3.5 ? texture(tex_T23, vec3(uv, 1.0)).rgb : tune_fx_debug < 4.5 ? vec3(fx_day, 0.5, 0.0) :
+        tune_fx_debug < 5.5 ? texture(tex_T0, tex_coord).rgb : tune_fx_debug < 6.5 ? texture(tex_T23, vec3(uv, 0.0)).rgb :
         tune_fx_debug > 8.5 ? vec3(flame_keep, fx_w, max(fx_day, flame_warm)) :
         tune_fx_debug > 7.5 ? vec3(shaft_m, fx_w, 0.0) :
         vec3(z / (40.0 * 4096.0), (pix_tag - 0.9) * 5.0, pix_normal.a);
@@ -7826,7 +7841,7 @@ void composite_unused() {
   if (abs(tune_water_dbg - 37.0) < 0.5) {
     // (test: r what was drawn after the sprites' copy (the warp bucket), g water, b a disc lying on
     // it (water_decal), half: the picture before the warp where it isn't water)
-    vec3 dw = abs(texture(tex_T0, tex_coord).rgb - texture(tex_T24, tex_coord).rgb);
+    vec3 dw = abs(texture(tex_T0, tex_coord).rgb - texture(tex_T23, vec3(tex_coord, 1.0)).rgb);
     c = vec3(clamp(max(dw.r, max(dw.g, dw.b)) * 8.0, 0.0, 1.0), WS_WET ? 0.6 : 0.0,
              water_decal ? 1.0 : warp_undo ? 0.5 : 0.0);
   }
@@ -7839,7 +7854,7 @@ void composite_unused() {
     float d3 = texture(tex_T3, tex_coord).r, d6 = texture(tex_T6, tex_coord).r;
     c = vec3(d6 > 1e-7 && abs(d6 - d3) < 1e-7 ? 1.0 : 0.0,
              texelFetch(tex_T29, ivec2(tex_coord * hiz_size), 0).r > 1e29 ? 1.0 : 0.0,
-             texture(tex_T5, tex_coord).r > d3 + 1e-7 ? 1.0 : 0.0);
+             texture(tex_T5, vec3(tex_coord, 1.0)).r > d3 + 1e-7 ? 1.0 : 0.0);
   }
   // (test 9 / 10: the world normal, this pixel's / the meter-wide one the sun's light uses)
   if (abs(tune_shadow_dbg - 9.0) < 0.5 || abs(tune_shadow_dbg - 10.0) < 0.5) {

@@ -469,7 +469,7 @@ void enhanced_draw_terrain_water(const TfragRenderSettings& settings,
                                  SharedRenderState* render_state,
                                  ScopedProfilerNode& prof) {
   std::lock_guard<std::mutex> lock(g_t.mutex);
-  if (!g_t.on) {
+  if (!g_t.on || !render_state->shaders[ShaderId::ENH_TERRAIN].okay()) {
     return;
   }
   if (g_t.water_dirty) {
@@ -580,7 +580,8 @@ void enhanced_draw_terrain(const tfrag3::ShrubTree& tree,
                            SharedRenderState* render_state,
                            ScopedProfilerNode& prof) {
   std::lock_guard<std::mutex> lock(g_t.mutex);
-  if (!g_t.on || g_t.drawn_frame == render_state->frame_idx || tree.unpacked.vertices.empty()) {
+  if (!g_t.on || g_t.drawn_frame == render_state->frame_idx || tree.unpacked.vertices.empty() ||
+      !render_state->shaders[ShaderId::ENH_TERRAIN].okay()) {
     return;
   }
   g_t.drawn_frame = render_state->frame_idx;

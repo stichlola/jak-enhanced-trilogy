@@ -146,8 +146,13 @@ class ShaderLibrary {
   // F5 (with the switch on) or the REPL's (pc-enhanced-getenv "JAK_ENHANCED_DO_RELOAD_SHADERS"
   // "" 0) rebuild them at once, switch or not. Called once a frame (EnhancedPost::begin_frame).
   void hot_reload();
+  // Enhanced: every shader its post pass needs was built. False: EnhancedPost keeps itself off and
+  // the game draws its own picture (a driver's limit no longer stops the game at start)
+  bool enhanced_ok() const { return m_enhanced_ok; }
 
  private:
+  void check_enhanced();
+  bool m_enhanced_ok = true;
   Shader m_shaders[(int)ShaderId::MAX_SHADERS];
   GameVersion m_version;
 };

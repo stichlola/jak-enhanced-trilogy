@@ -1100,15 +1100,12 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   const bool far_water = have_scene && m_far_ocean_ready && m_settings.water_reflections;
   const bool water = near_water || far_water;
   glActiveTexture(GL_TEXTURE5);
-  glBindTexture(GL_TEXTURE_2D, near_water ? m_ocean_depth[1] : m_black_tex);
+  glBindTexture(GL_TEXTURE_2D_ARRAY, near_water ? m_ocean_array : m_black_array);
   glActiveTexture(GL_TEXTURE6);
   glBindTexture(GL_TEXTURE_2D, far_water ? m_ocean_depth[2] : m_black_tex);
-  glActiveTexture(GL_TEXTURE14);
-  glBindTexture(GL_TEXTURE_2D, near_water ? m_ocean_depth[0] : m_black_tex);
   glActiveTexture(GL_TEXTURE0);
   glUniform1i(glGetUniformLocation(id, "tex_T5"), 5);
   glUniform1i(glGetUniformLocation(id, "tex_T6"), 6);
-  glUniform1i(glGetUniformLocation(id, "tex_T14"), 14);
   m_far_ocean_ready = false;
   glUniform1f(glGetUniformLocation(id, "water_strength"),
               water ? m_settings.water_reflection_strength : 0.f);

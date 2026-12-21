@@ -1147,6 +1147,38 @@ inline GLuint make_1x1(u32 rgba) {
   return tex;
 }
 
+inline GLuint make_black_array() {
+  GLuint tex;
+  const u32 zeros[4] = {};
+  glGenTextures(1, &tex);
+  glBindTexture(GL_TEXTURE_2D_ARRAY, tex);
+  glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 1, 1, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, zeros);
+  glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+  return tex;
+}
+
+// an array texture, and `views` (names just generated, never bound) made the 2D textures of its
+// layers: the same memory, drawn to and read as before, and one sampler reads them all
+// (glTextureView: GL 4.3, as the shaders)
+inline GLuint make_array_views(GLuint* views, int layers, int levels, GLenum format, int w, int h,
+                               GLenum min_filter, GLenum mag_filter) {
+  GLuint tex;
+  glGenTextures(1, &tex);
+  glBindTexture(GL_TEXTURE_2D_ARRAY, tex);
+  glTexStorage3D(GL_TEXTURE_2D_ARRAY, levels, format, w, h, layers);
+  glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, min_filter);
+  glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, mag_filter);
+  glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+  for (int i = 0; i < layers; i++) {
+    glTextureView(views[i], GL_TEXTURE_2D, tex, format, 0, levels, i, 1);
+  }
+  return tex;
+}
+
 // the game's vertex shaders scale y by SCISSOR_ADJUST * HEIGHT_SCALE (jak 2/3 values, Shader.cpp)
 constexpr float kScissorHeightScale = (512.f / 416.f) * 0.5f;
 // GOAL distance units per meter

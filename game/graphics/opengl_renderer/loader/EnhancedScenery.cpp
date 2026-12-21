@@ -1628,7 +1628,8 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
       }
     }
   }
-  if (!any) {
+  if (!any || !render_state->shaders[ShaderId::SHRUB_INST].okay() ||
+      !render_state->shaders[ShaderId::SHRUB_IMP].okay()) {
     return;
   }
 
@@ -2715,7 +2716,8 @@ void enhanced_draw_placed(const tfrag3::ShrubTree& tree,
   p.groups.erase(std::remove_if(p.groups.begin(), p.groups.end(),
                                 [](const PlacedSet::Group& g) { return g.copies.empty(); }),
                  p.groups.end());
-  if (!any) {
+  if (!any || !render_state->shaders[ShaderId::SHRUB_INST].okay() ||
+      !render_state->shaders[ShaderId::SHRUB_IMP].okay()) {
     return;
   }
 

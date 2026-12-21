@@ -5,13 +5,15 @@
 
 using namespace enh_post;
 
-static GLuint load_tiling_picture(const char* name, float avg[3]) {
+// a picture of custom_assets/<game>/scenery (stbi_image_free it; null when the file isn't there) and
+// its average color
+static unsigned char* read_tiling_picture(const char* name, int& w, int& h, float avg[3]) {
   const auto path = file_util::get_jak_project_dir() / "custom_assets" /
                     game_version_names[g_game_version] / "scenery" / name;
-  int w = 0, h = 0, n = 0;
+  int n = 0;
   unsigned char* px = stbi_load(path.string().c_str(), &w, &h, &n, 4);
   if (!px) {
-    return 0;
+    return nullptr;
   }
   double sum[3] = {0.0, 0.0, 0.0};
   for (int i = 0; i < w * h; i++) {
@@ -21,6 +23,15 @@ static GLuint load_tiling_picture(const char* name, float avg[3]) {
   }
   for (int k = 0; k < 3; k++) {
     avg[k] = (float)(sum[k] / (255.0 * w * h));
+  }
+  return px;
+}
+
+static GLuint load_tiling_picture(const char* name, float avg[3]) {
+  int w = 0, h = 0;
+  unsigned char* px = read_tiling_picture(name, w, h, avg);
+  if (!px) {
+    return 0;
   }
   GLuint tex = 0;
   glGenTextures(1, &tex);
@@ -33,6 +44,67 @@ static GLuint load_tiling_picture(const char* name, float avg[3]) {
   glGenerateMipmap(GL_TEXTURE_2D);
   glBindTexture(GL_TEXTURE_2D, 0);
   stbi_image_free(px);
+  return tex;
+}
+
+// several of them as the layers of one array (one sampler of the composite's 32 instead of one
+// each), filtered like the single ones. A layer has the first picture's size: one of another size
+// is resampled to it, one that isn't there stays black (have false). 0 when none is there
+static GLuint load_tiling_array(const char* const* names, int count, float (*avg)[3], bool* have) {
+  GLuint tex = 0;
+  int lw = 0, lh = 0;
+  std::vector<unsigned char> layer;
+  for (int i = 0; i < count; i++) {
+    int w = 0, h = 0;
+    unsigned char* px = read_tiling_picture(names[i], w, h, avg[i]);
+    have[i] = px != nullptr;
+    if (!px) {
+      continue;
+    }
+    if (!tex) {
+      lw = w;
+      lh = h;
+      glGenTextures(1, &tex);
+      glBindTexture(GL_TEXTURE_2D_ARRAY, tex);
+      layer.assign((size_t)lw * lh * 4 * count, 0);
+      glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, lw, lh, count, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                   layer.data());
+      layer.clear();
+    }
+    const unsigned char* from = px;
+    if (w != lw || h != lh) {
+      lg::info("[enhanced] {} is {}x{}, resampled to {}x{} like {}", names[i], w, h, lw, lh, names[0]);
+      layer.resize((size_t)lw * lh * 4);
+      for (int y = 0; y < lh; y++) {
+        const float fy = (y + 0.5f) * h / lh - 0.5f;
+        const int y0 = (int)std::floor(fy);
+        for (int x = 0; x < lw; x++) {
+          const float fx = (x + 0.5f) * w / lw - 0.5f;
+          const int x0 = (int)std::floor(fx);
+          for (int k = 0; k < 4; k++) {
+            auto at = [&](int xx, int yy) {
+              return (float)px[((size_t)((yy + h) % h) * w + (xx + w) % w) * 4 + k];
+            };
+            const float tx = fx - x0, ty = fy - y0;
+            const float a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx;
+            const float b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx;
+            layer[((size_t)y * lw + x) * 4 + k] = (unsigned char)(a + (b - a) * ty + 0.5f);
+          }
+        }
+      }
+      from = layer.data();
+    }
+    glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, i, lw, lh, 1, GL_RGBA, GL_UNSIGNED_BYTE, from);
+    stbi_image_free(px);
+  }
+  if (tex) {
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+  }
   return tex;
 }
 
@@ -1173,7 +1245,7 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
   // (one replaced in the editor: all of them read again)
   if (m_terrain_version != g_enhanced_terrain.version.load()) {
     m_terrain_version = g_enhanced_terrain.version.load();
-    for (GLuint* t : {&m_rock_tex, &m_ground_tex, &m_sand_tex[0], &m_sand_tex[1], &m_sand_tex[2]}) {
+    for (GLuint* t : {&m_rock_tex, &m_ground_array}) {
       if (*t) {
         glDeleteTextures(1, t);
         *t = 0;
@@ -1187,21 +1259,18 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
     float rgb[3];
     m_rock_tex = load_tiling_picture("rock_detail.png", rgb);
     m_rock_avg = 0.299f * rgb[0] + 0.587f * rgb[1] + 0.114f * rgb[2];
-    m_ground_tex = load_tiling_picture("ground_detail.png", m_ground_avg);
-    // (the sand's: fine rippled, coarse with gravel, a cracked crust)
-    const char* sands[3] = {"sand_fine.png", "sand_coarse.png", "sand_crust.png"};
-    for (int i = 0; i < 3; i++) {
-      m_sand_tex[i] = load_tiling_picture(sands[i], m_sand_avg[i]);
-    }
+    // (the ground's and the sand's: fine rippled, coarse with gravel, a cracked crust)
+    const char* const names[4] = {"ground_detail.png", "sand_fine.png", "sand_coarse.png",
+                                  "sand_crust.png"};
+    bool have[4];
+    m_ground_array = load_tiling_array(names, 4, m_ground_avg, have);
+    m_have_ground = have[0];
+    m_have_sand = have[1] && have[2] && have[3];
   }
   glActiveTexture(GL_TEXTURE10);
   glBindTexture(GL_TEXTURE_2D, m_rock_tex ? m_rock_tex : m_black_tex);
   glActiveTexture(GL_TEXTURE16);
-  glBindTexture(GL_TEXTURE_2D, m_ground_tex ? m_ground_tex : m_black_tex);
-  for (int i = 0; i < 3; i++) {
-    glActiveTexture(GL_TEXTURE17 + i);
-    glBindTexture(GL_TEXTURE_2D, m_sand_tex[i] ? m_sand_tex[i] : m_black_tex);
-  }
+  glBindTexture(GL_TEXTURE_2D_ARRAY, m_ground_array ? m_ground_array : m_black_array);
   // the composite's gradient noise (gnoise) as a picture: 64 of its cells a side, 16 texels a cell,
   // read bilinearly on unit 20 (noise_lut 1) instead of four hashes a call; the same noise for
   // world points 0-64 cells from the origin, repeating past them. Tuning "post.noise_lut" 0: hashed
@@ -1258,9 +1327,6 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
   glActiveTexture(GL_TEXTURE0);
   glUniform1i(glGetUniformLocation(id, "tex_T10"), 10);
   glUniform1i(glGetUniformLocation(id, "tex_T16"), 16);
-  glUniform1i(glGetUniformLocation(id, "tex_T17"), 17);
-  glUniform1i(glGetUniformLocation(id, "tex_T18"), 18);
-  glUniform1i(glGetUniformLocation(id, "tex_T19"), 19);
   {
     // the ground under a dense grass field drawn this frame (or the last)
     const auto& gg = g_enhanced_grass_ground;
@@ -1281,14 +1347,13 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
     glBindTexture(GL_TEXTURE_2D, on && gg.tex ? gg.tex : feet ? m_feet_tex : m_black_tex);
     glActiveTexture(GL_TEXTURE0);
   }
-  glUniform1f(glGetUniformLocation(id, "sand_set"),
-              m_sand_tex[0] && m_sand_tex[1] && m_sand_tex[2] ? 1.f : 0.f);
-  glUniform3fv(glGetUniformLocation(id, "sand_set_avg"), 3, &m_sand_avg[0][0]);
+  glUniform1f(glGetUniformLocation(id, "sand_set"), m_have_sand ? 1.f : 0.f);
+  glUniform3fv(glGetUniformLocation(id, "sand_set_avg"), 3, &m_ground_avg[1][0]);
   glUniform1f(glGetUniformLocation(id, "rock_detail"),
               m_rock_tex && m_normals_ready ? m_grade.rock_detail : 0.f);
   glUniform1f(glGetUniformLocation(id, "rock_detail_avg"), m_rock_avg);
-  glUniform1f(glGetUniformLocation(id, "ground_detail"), m_ground_tex ? 1.f : 0.f);
-  glUniform3fv(glGetUniformLocation(id, "ground_detail_avg"), 1, m_ground_avg);
+  glUniform1f(glGetUniformLocation(id, "ground_detail"), m_have_ground ? 1.f : 0.f);
+  glUniform3fv(glGetUniformLocation(id, "ground_detail_avg"), 1, m_ground_avg[0]);
   {
     // (Spargus at noon: the desert grade's warm cast taken toward grey in town, its brightness kept:
     // after the morning look and the tan it was the largest part of the orange left, sat 0.37 ->
@@ -1527,12 +1592,9 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
     // both), kept out of the day's grade and added back after it (fx_day: 0 at night, as before)
     const bool fx = fx_ready();
     glActiveTexture(GL_TEXTURE23);
-    glBindTexture(GL_TEXTURE_2D, fx ? m_fx_tex[0] : m_black_tex);
-    glActiveTexture(GL_TEXTURE24);
-    glBindTexture(GL_TEXTURE_2D, fx ? m_fx_tex[1] : m_black_tex);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, fx ? m_fx_array : m_black_array);
     glActiveTexture(GL_TEXTURE0);
     glUniform1i(glGetUniformLocation(id, "tex_T23"), 23);
-    glUniform1i(glGetUniformLocation(id, "tex_T24"), 24);
     glUniform1f(glGetUniformLocation(id, "fx_day"), fx ? std::clamp(1.f - m_night, 0.f, 1.f) : 0.f);
     // (and the copy after them carries 1 - the blended dust's coverage in its alpha)
     glUniform1f(glGetUniformLocation(id, "fx_mark"), fx && m_fx_marked ? 1.f : 0.f);

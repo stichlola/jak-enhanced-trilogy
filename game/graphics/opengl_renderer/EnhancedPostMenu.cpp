@@ -374,6 +374,11 @@ void EnhancedPost::draw_menu() {
   menu_glow();
   menu_title("\\, F1 or Select+R3 closes");
   auto& s = m_settings;
+  if (m_shaders_failed) {
+    ImGui::TextColored(ImVec4(1.f, 0.6f, 0.3f, 1.f),
+                       "Enhanced graphics are off: one of their shaders didn't build on this graphics "
+                       "driver.\nThe game's log says why.");
+  }
   // photo mode: in and out, and while it's on its filter
   if (!enhanced_light() &&
       ImGui::Button(g_enhanced_menu.photo ? "Leave photo mode  (F3, Start)" : "Photo mode  (F3)")) {
@@ -964,7 +969,7 @@ void EnhancedPost::draw_menu() {
 std::string EnhancedPost::menu_settings_json() const {
   const auto& s = m_settings;
   nlohmann::json j;
-  j["enabled"] = s.enabled;
+  j["enabled"] = s.enabled || m_enabled_wanted;  // (kept off by a shader: the player's choice)
   j["taa"] = s.taa;
   j["volume"] = s.volume;
   j["shadow_map"] = s.shadow_map;

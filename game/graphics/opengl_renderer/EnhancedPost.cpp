@@ -332,6 +332,7 @@ EnhancedPost::EnhancedPost() {
   // bound in place of the bloom / occlusion when they're off, so the composite always samples
   m_black_tex = make_1x1(0);
   m_white_tex = make_1x1(0xffffffff);
+  m_black_array = make_black_array();
   // stands in for the sun shadow map until it's drawn: a shadow sampler must always see a depth
   // texture with compare mode on (depth 1 = nothing in the way)
   glGenTextures(1, &m_no_shadow_tex);
@@ -383,6 +384,7 @@ EnhancedPost::~EnhancedPost() {
   if (m_ocean_fbo[0]) {
     glDeleteFramebuffers(3, m_ocean_fbo);
     glDeleteTextures(3, m_ocean_depth);
+    glDeleteTextures(1, &m_ocean_array);
   }
   if (m_gi_fbo[0]) {
     glDeleteFramebuffers(2, m_gi_fbo);
@@ -706,6 +708,16 @@ void EnhancedPost::begin_frame(ShaderLibrary& shaders, int w, int h) {
       lg::info("[enhanced] tune debug.classic = {}", want ? 1 : 0);
     }
   }
+  // a shader that didn't build here (a driver's limit, a stricter compiler): Enhanced off, the game
+  // draws its own picture; the player's choice kept for the saved settings and a repaired shader
+  m_shaders_failed = !shaders.enhanced_ok();
+  if (m_shaders_failed) {
+    m_enabled_wanted = m_enabled_wanted || m_settings.enabled;
+    m_settings.enabled = false;
+  } else if (m_enabled_wanted) {
+    m_settings.enabled = true;
+    m_enabled_wanted = false;
+  }
   {
     // (test switches "debug": {"hour": 0-23} holds that time of day while it is set (asked again
     // every 10 s: the game's clock runs on), {"blast_every": frames} sets off the test explosion in
@@ -935,6 +947,7 @@ void EnhancedPost::capture_fx(GLuint render_fbo, int w, int h, int which) {
     if (m_fx_fbo[0]) {
       glDeleteFramebuffers(2, m_fx_fbo);
       glDeleteTextures(2, m_fx_tex);
+      glDeleteTextures(1, &m_fx_array);
     }
     m_fx_w = w;
     m_fx_h = h;
@@ -947,9 +960,12 @@ void EnhancedPost::capture_fx(GLuint render_fbo, int w, int h, int which) {
     while ((std::max(w, h) >> levels) > 0) {
       levels++;
     }
+    // (both in one array, for the composite's single sampler; each layer a 2D texture of its own to
+    // the copies, their mips and the bloom)
+    m_fx_array = make_array_views(m_fx_tex, 2, levels, hdr_scene ? GL_RGBA16F : GL_RGBA8, w, h,
+                                  GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR);
     for (int i = 0; i < 2; i++) {
       glBindTexture(GL_TEXTURE_2D, m_fx_tex[i]);
-      glTexStorage2D(GL_TEXTURE_2D, levels, hdr_scene ? GL_RGBA16F : GL_RGBA8, w, h);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -1007,15 +1023,20 @@ void EnhancedPost::ensure_ocean_buffers(int w, int h) {
     if (m_ocean_fbo[0]) {
       glDeleteFramebuffers(3, m_ocean_fbo);
       glDeleteTextures(3, m_ocean_depth);
+      glDeleteTextures(1, &m_ocean_array);
     }
     m_ocean_w = w;
     m_ocean_h = h;
     glGenFramebuffers(3, m_ocean_fbo);
     glGenTextures(3, m_ocean_depth);
+    // (the near ocean's two in one array: see m_fx_tex)
+    m_ocean_array = make_array_views(m_ocean_depth, 2, 1, GL_DEPTH24_STENCIL8, w, h, GL_NEAREST, GL_NEAREST);
     for (int i = 0; i < 3; i++) {
       glBindTexture(GL_TEXTURE_2D, m_ocean_depth[i]);
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL,
-                   GL_UNSIGNED_INT_24_8, nullptr);
+      if (i == 2) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL,
+                     GL_UNSIGNED_INT_24_8, nullptr);
+      }
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);

@@ -342,6 +342,8 @@ class EnhancedPost {
   Shader& activate_composite(SharedRenderState* render_state, int w, int h);
 
   bool active() const { return m_settings.enabled; }
+  // one of its shaders didn't build on this driver (Shader.cpp): it stays off, whatever the menu says
+  bool shaders_failed() const { return m_shaders_failed; }
 
   /*!
    * At the start of a frame: the sub-pixel jitter of the 3D world's shaders for this frame (a
@@ -418,6 +420,7 @@ class EnhancedPost {
   int m_w = 0;
   int m_h = 0;
   GLuint m_black_tex = 0;
+  GLuint m_black_array = 0;  // the same for an array's sampler (4 layers)
   // the small plants' feet around the camera seen from above, for the lawns' shade at their foot
   // (EnhancedVegetation's feet, splatted on a worker): rg = shade, shade x floor height (m),
   // kFeetN x 0.5 m cells around m_feet_mid (game units)
@@ -433,10 +436,11 @@ class EnhancedPost {
   std::future<std::vector<float>> m_feet_job;
   GLuint m_rock_tex = 0;  // rock_detail.png: a tiling rock picture over rock surfaces
   float m_rock_avg = 0.5f;
-  GLuint m_ground_tex = 0;  // ground_detail.png: a tiling picture of rocky ground (stone, gravel)
-  float m_ground_avg[3] = {0.5f, 0.5f, 0.5f};
-  GLuint m_sand_tex[3] = {0, 0, 0};  // sand_fine/coarse/crust.png: the sand's tiling pictures
-  float m_sand_avg[3][3] = {};
+  // ground_detail.png, a tiling picture of rocky ground (stone, gravel), and the sand's
+  // sand_fine/coarse/crust.png, as the layers of one array
+  GLuint m_ground_array = 0;
+  bool m_have_ground = false, m_have_sand = false;
+  float m_ground_avg[4][3] = {{0.5f, 0.5f, 0.5f}};
   bool m_rock_loaded = false;
   int m_terrain_version = 0;  // g_enhanced_terrain.version read last
   // the start menu's portraits, the games set up, the one picked
@@ -536,7 +540,8 @@ class EnhancedPost {
 
   // the near ocean's surface depth, and the depth buffer from before it was drawn
   GLuint m_ocean_fbo[3] = {0, 0, 0};  // 0: before the near ocean, 1: with it, 2: far ocean
-  GLuint m_ocean_depth[3] = {0, 0, 0};
+  GLuint m_ocean_depth[3] = {0, 0, 0};  // (0 and 1: views of m_ocean_array's layers)
+  GLuint m_ocean_array = 0;             // the composite reads both with one sampler
   void ensure_ocean_buffers(int w, int h);
   bool m_far_ocean_ready = false;
   int m_ocean_w = 0;
@@ -545,12 +550,15 @@ class EnhancedPost {
 
   // the scene before (0) and after (1) the sprite buckets (capture_fx), and the frame of each copy
   GLuint m_fx_fbo[2] = {0, 0};
-  GLuint m_fx_tex[2] = {0, 0};
+  GLuint m_fx_tex[2] = {0, 0};  // (views of m_fx_array's layers)
+  GLuint m_fx_array = 0;        // the composite reads both with one sampler
   int m_fx_w = 0;
   int m_fx_h = 0;
   u64 m_fx_frame[2] = {0, 0};
   u64 m_fx_count = 0;  // begin_frame calls: a copy from this frame has m_fx_count + 1
   bool m_fx_marked = false;  // the copy after the sprites has the blended dust's mark in its alpha
+  bool m_shaders_failed = false;
+  bool m_enabled_wanted = false;  // the player's choice, while the shaders keep it off
   // both copies are from this frame
   bool fx_ready() const {
     return m_fx_fbo[0] && m_fx_frame[0] == m_fx_count + 1 && m_fx_frame[1] == m_fx_count + 1;

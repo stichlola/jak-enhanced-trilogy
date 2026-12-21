@@ -197,6 +197,12 @@ void set_uniform(GLint loc,
     }
   }
 }
+
+// Enhanced's own shaders: one that doesn't build must not stop the game
+bool is_enhanced_shader(const std::string& name) {
+  return name.rfind("enh_", 0) == 0 || name == "shrub_inst" || name == "shrub_imp" ||
+         name == "shrub_grass";
+}
 }  // namespace
 
 Shader::Shader(const std::string& shader_name, GameVersion version) : m_name(shader_name) {
@@ -357,7 +363,9 @@ Shader::Shader(const std::string& shader_name, GameVersion version) : m_name(sha
 
   // uniform samplers must be named matching the texture unit
   glUseProgram(m_program);
-  for (int i = 1; i < 30; ++i) {
+  // (Enhanced: up to the composite's highest, not 30. One left at unit 0 shares it with tex_T0, and
+  // two samplers of different kinds on one unit make every draw an error on Mesa)
+  for (int i = 1; i < 48; ++i) {
     std::string uniformName = "tex_T" + std::to_string(i);
     GLint texLoc = glGetUniformLocation(m_program, uniformName.c_str());
     if (texLoc != -1) {
@@ -588,6 +596,20 @@ void Shader::activate() const {
 }
 
 ShaderLibrary::ShaderLibrary(GameVersion version) : m_version(version) {
+  {
+    // (Enhanced: the limits a driver may refuse a shader for, before any is built)
+    auto get = [](GLenum what) {
+      GLint v = 0;
+      glGetIntegerv(what, &v);
+      return v;
+    };
+    lg::info("[enhanced] GPU limits: {} | samplers {} a fragment shader, {} a vertex shader, {} in all | "
+             "uniform components {} fragment, {} vertex | storage blocks {} fragment",
+             (const char*)glGetString(GL_RENDERER), get(GL_MAX_TEXTURE_IMAGE_UNITS),
+             get(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS), get(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS),
+             get(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS), get(GL_MAX_VERTEX_UNIFORM_COMPONENTS),
+             get(GL_MAX_FRAGMENT_SHADER_STORAGE_BLOCKS));
+  }
   at(ShaderId::SOLID_COLOR) = {"solid_color", version};
   at(ShaderId::DIRECT_BASIC) = {"direct_basic", version};
   at(ShaderId::DIRECT_BASIC_TEXTURED) = {"direct_basic_textured", version};
@@ -660,7 +682,31 @@ ShaderLibrary::ShaderLibrary(GameVersion version) : m_version(version) {
   at(ShaderId::ENH_COMPOSITE_WET) = {"enh_composite_wet", version};
 
   for (auto& shader : m_shaders) {
-    ASSERT_MSG(shader.okay(), "error compiling shader");
+    // (Enhanced: only the game's own shaders stop it, see check_enhanced)
+    ASSERT_MSG(shader.okay() || is_enhanced_shader(shader.name()), "error compiling shader");
+  }
+  check_enhanced();
+}
+
+void ShaderLibrary::check_enhanced() {
+  std::string failed;
+  m_enhanced_ok = true;
+  for (auto& shader : m_shaders) {
+    if (shader.okay()) {
+      continue;
+    }
+    const auto& name = shader.name();
+    failed += (failed.empty() ? "" : ", ") + name;
+    // (these have a stand-in: enh_composite itself for its slim variants; the others' own draws are
+    // left out)
+    const bool optional = name.rfind("enh_", 0) != 0 || name == "enh_terrain" ||
+                          (Shader::frag_file(name) == "enh_composite" && name != "enh_composite");
+    m_enhanced_ok = m_enhanced_ok && optional;
+  }
+  if (!failed.empty()) {
+    lg::error("[enhanced] shaders that did not build on this driver (reasons above): {}. {}", failed,
+              m_enhanced_ok ? "The game goes on without them."
+                            : "Enhanced graphics are off, the game draws its own picture.");
   }
 }
 
@@ -725,6 +771,9 @@ void ShaderLibrary::hot_reload() {
     lg::info("[enhanced] shader {} reloaded ({:.0f} ms)", name, ms_since(s0));
   }
   glUseProgram(0);
+  if (reloaded > 0) {
+    check_enhanced();
+  }
   if (forced) {
     lg::info("[enhanced] shaders reloaded: {} ok, {} failed ({:.0f} ms)", reloaded, failed,
              ms_since(t0));

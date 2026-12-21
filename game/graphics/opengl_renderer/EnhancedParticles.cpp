@@ -858,6 +858,9 @@ void enhanced_draw_shots(SharedRenderState* render_state,
     glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(ShotVertex),
                           (void*)offsetof(ShotVertex, color));
   }
+  if (!shader->okay()) {
+    return;  // (logged once, as it was made)
+  }
   shader->activate();
   const auto id = shader->id();
   glUniformMatrix4fv(glGetUniformLocation(id, "camera"), 1, GL_FALSE, camera);

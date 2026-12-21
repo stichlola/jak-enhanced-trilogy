@@ -1408,7 +1408,7 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
   for (const auto& t : g_gl.tiles) {
     g_gl.all.insert(g_gl.all.end(), t.begin(), t.end());
   }
-  if (g_gl.all.empty()) {
+  if (g_gl.all.empty() || !render_state->shaders[ShaderId::SHRUB_GRASS].okay()) {
     return;
   }
 
