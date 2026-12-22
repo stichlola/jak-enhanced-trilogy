@@ -4144,8 +4144,9 @@ void composite_unused() {
           vec2 suv = vec2(clamp(euv.x, 0.5 * sp, 1.0 - 0.5 * sp), euv.y);
           vec3 pic = vec3(0.0);
           if (fx_mip > 0.0) {
-            // (the copy before the sprites has mips: one read as wide as it takes, no noise)
-            pic = textureLod(tex_T23, suv, log2(max(sp / texel.x, 1.0))).rgb;
+            // (the copy before the sprites has mips: one read as wide as it takes, no noise. Twice
+            // the sample's own width: the wider, the less it changes as the camera turns)
+            pic = textureLod(tex_T23, suv, log2(max(2.0 * sp / texel.x, 1.0))).rgb;
           } else {
             float bj = hash1(noise_px() + fract(haze.w * 7.0) * 61.0 + 3.0);
             for (int k = 0; k < 4; k++) {
