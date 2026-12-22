@@ -215,6 +215,9 @@ struct ZoneWeather {
   // a little of it, all of it); the heavy fog is a weather spell
   float fog = 0.f;
   float fog_period = 0.f, fog_clear = 0.f, fog_light = 0.f, fog_light_amount = 0.5f;
+  // the streets damp at night without rain (Jak 3): the chance of a damp night, and how damp one
+  // is, from..to (as the composite's wet ground, 0..1: its patches grow with it)
+  float damp_chance = 0.f, damp_from = 0.35f, damp_to = 0.7f;
 };
 // the zone's ambient sound loops (0..1): crickets and wind_night at night, birds by day, frogs
 // mostly at night, wind, waves and city always
@@ -907,6 +910,16 @@ inline void load_world() {
             we.fog_clear = f.value("clear", 0.f);
             we.fog_light = f.value("light", 0.f);
             we.fog_light_amount = f.value("light_amount", 0.5f);
+          }
+        }
+        if (wj.contains("damp")) {
+          const auto& d = wj["damp"];
+          if (d.is_number()) {
+            we.damp_chance = d.get<float>();
+          } else {
+            we.damp_chance = d.value("chance", 0.f);
+            we.damp_from = d.value("from", 0.35f);
+            we.damp_to = d.value("to", 0.7f);
           }
         }
       }

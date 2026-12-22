@@ -965,6 +965,12 @@ class EnhancedPost {
   float m_dust = 0.f;
   float m_wet = 0.f;    // the ground: soaks fast in the rain, dries slowly after
   float m_puddle = 0.f; // the puddles' water: fills slower, outlasts the wet ground by minutes
+  // the streets damp at night without rain (Jak 3's Haven, world.json's weather "damp"): the level
+  // now (eased), and the evening's picks (pick_evening): the roll against the zone's chance, how
+  // damp between the zone's from and to, and which patches (0-7)
+  float m_damp = 0.f;
+  float m_damp_roll = 1.f, m_damp_amount = 0.5f;
+  int m_damp_seed = 0;
   float m_storm = 0.f;  // thunderstorm: lightning, wind
   float m_mist = 0.f;   // low fog on the ground (the heavy fog's, from fog_now)
   float m_clear = 0.f;  // the sun out after the rain: shafts, rainbow, steam

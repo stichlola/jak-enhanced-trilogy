@@ -116,6 +116,11 @@
   //     {"period": s, "clear": chance of none, "light": chance of a little of it, "light_amount":
   //     how much that is (0.5)}, the rest all of it. Default: 0. The heavy fog is the "fog" spell
   //     above; never under a roof ("outdoors": false, "enclosed", "no_fog")
+  //   damp: the streets damp at night without rain (Jak 3 only): {"chance": of a damp night (rolled
+  //     once an evening, the same for every zone), "from", "to": how damp one is (0..1, as the wet
+  //     ground: 0.35 a few faint patches, 0.7 most of the street)}, or the chance alone. Level
+  //     ground open to the sky, in patches that differ every night, from nightfall to dawn: darker,
+  //     a sheen at grazing angles, the lamps drawn out in long streaks. Default: never
   // "ambience": the zone's ambient sound loops (game/assets/enhanced/sounds), 0..1 each:
   //   crickets (at night, quiet in the rain), birds (by day, quiet in the rain), frogs (mostly at
   //   night and when wet), wind_night (at night), wind, waves, city (always). Rain, dripping after
@@ -135,7 +140,7 @@
       // (the evening, as the sun goes down: violet shade, amber light, a little more contrast)
       "evening": {"lift": [0.012, -0.004, 0.045], "gain": [1.15, 0.98, 0.8], "saturation": 1.1, "contrast": 0.1, "warmth": 0.05},
       "night": {"lift": [0, 0.006, 0.03], "gain": [1.06, 0.98, 1.02], "saturation": 1.12, "contrast": 0.08, "warmth": -0.02, "clouds": 0.65, "headlights": 0.4, "glows": 0.35, "lamps": 1.0},
-      "weather": {"fog": {"period": 480, "clear": 0.4, "light": 0.3},
+      "weather": {"fog": {"period": 480, "clear": 0.4, "light": 0.3}, "damp": {"chance": 0.4, "from": 0.35, "to": 0.7},
                   "spells": {"period": 300, "fair": 0.35, "windy": 0.10, "overcast": 0.12, "shower": 0.24, "thunder": 0.12, "fog": 0.06, "snow": 0.01}},
       "ambience": {"crickets": 0.15, "city": 0.6, "birds": 0.15},
       "reverb": {"preset": "street"}
@@ -147,7 +152,7 @@
       // (its evening as the rest of Haven's, kept a little less red: the district is rust already)
       "evening": {"lift": [0.008, -0.003, 0.045], "gain": [1.08, 0.97, 0.84], "saturation": 0.98, "contrast": 0.1, "warmth": 0.02},
       "night": {"lift": [-0.004, 0.006, 0.03], "gain": [0.97, 0.99, 1.04], "saturation": 0.95, "contrast": 0.08, "warmth": -0.05, "clouds": 0.65, "headlights": 0.4, "glows": 0.35, "lamps": 1.0},
-      "weather": {"fog": {"period": 480, "clear": 0.4, "light": 0.3},
+      "weather": {"fog": {"period": 480, "clear": 0.4, "light": 0.3}, "damp": {"chance": 0.4, "from": 0.35, "to": 0.7},
                   "spells": {"period": 300, "fair": 0.35, "windy": 0.10, "overcast": 0.12, "shower": 0.24, "thunder": 0.12, "fog": 0.06, "snow": 0.01}},
       "ambience": {"city": 0.75},
       "reverb": {"preset": "street", "wet": 1.2}
@@ -157,7 +162,7 @@
     "haven-slums": {
       "day": {"lift": [0.006, 0.003, -0.004], "gain": [1.1, 1.06, 0.98], "saturation": 1.04, "contrast": 0.03, "warmth": 0.05, "clouds": 0.5, "day_sky": 1, "sun_max_elev": 32, "light_max_elev": 40, "rock_sun": 0.6, "wall_sun": 0.6, "headlights": 0.4, "glows": 0.35, "lamps": 1.0},
       "night": {"lift": [0, 0.006, 0.03], "gain": [1.06, 0.98, 1.02], "saturation": 1.12, "contrast": 0.08, "warmth": -0.02, "clouds": 0.65, "headlights": 0.4, "glows": 0.35, "lamps": 1.0},
-      "weather": {"fog": {"period": 480, "clear": 0.4, "light": 0.3},
+      "weather": {"fog": {"period": 480, "clear": 0.4, "light": 0.3}, "damp": {"chance": 0.4, "from": 0.35, "to": 0.7},
                   "spells": {"period": 300, "fair": 0.35, "windy": 0.10, "overcast": 0.12, "shower": 0.24, "thunder": 0.12, "fog": 0.06, "snow": 0.01}},
       "ambience": {"crickets": 0.15, "city": 0.6, "birds": 0.15},
       "reverb": {"preset": "street", "wet": 0.9}

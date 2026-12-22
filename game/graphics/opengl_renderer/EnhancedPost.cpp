@@ -1262,6 +1262,8 @@ void EnhancedPost::draw_debug_window() {
                 m_dust, m_focus / kMeter);
     ImGui::Text("wet %.2f, storm %.2f, mist %.2f, sun after rain %.2f, state %d, wind %.1f m/s, amount %.2f",
                 m_wet, m_storm, m_mist, m_clear, m_weather_state, m_wind_speed, m_wind_amount);
+    ImGui::Text("damp streets %.2f (tonight's roll %.2f, amount %.2f, patches %d)", m_damp, m_damp_roll,
+                m_damp_amount, m_damp_seed);
     ImGui::Text("season %s, spell %s, roof over Jak %.2f", kSeasonNames[m_season], kSpellNames[m_spell], m_cover);
     ImGui::Checkbox("Soft shadows", &m_settings.soft_shadows);
     ImGui::SliderFloat("Shadow softness (/m)", &m_settings.shadow_softness, 0.f, 0.08f, "%.3f");

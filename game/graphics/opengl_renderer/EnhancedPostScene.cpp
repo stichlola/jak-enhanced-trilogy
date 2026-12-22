@@ -3655,7 +3655,15 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
                           ? dark * std::clamp((dist_m - 350.f) / 400.f, 0.f, 1.f) *
                                 std::exp(-dist_m / 4000.f) * m_settings.light_strength
                           : 0.f;
-      glUniform4f(glGetUniformLocation(id, "town_glow"), sx, sz, k, 0.f);
+      // (w: the streets damp at night without rain, update_scene: the night's patches, a whole
+      // number, plus how damp, under 1; 0: dry. Rain takes over as it soaks the street: its own
+      // wet ground then, the same everywhere, and the damp back as it dries)
+      static const EnhancedTune t_damp_seed("damp.seed", -1.f);
+      const int seed = (float)t_damp_seed >= 0.f ? std::min((int)(float)t_damp_seed, 7) : m_damp_seed;
+      const float soaked = std::clamp((m_wet - 0.05f) / 0.55f, 0.f, 1.f);
+      const float damp = m_ssao_ready ? m_damp * (1.f - soaked * soaked * (3.f - 2.f * soaked)) : 0.f;
+      glUniform4f(glGetUniformLocation(id, "town_glow"), sx, sz, k,
+                  damp > 0.004f ? (float)seed + std::min(damp, 0.996f) : 0.f);
     }
     glUniform1f(glGetUniformLocation(id, "cloud_shadows"), m_settings.cloud_shadows ? 1.f : 0.f);
     glUniform1f(glGetUniformLocation(id, "lens_flare"),
@@ -3747,9 +3755,11 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // the screen tiles' masks, uploaded after the beacons: per 32x18 tile r = the lights 0-31 that may
     // reach it, a = 32-63, g/b = the beacons 0-31/32-63 whose point and halo may show in it; below
     // them, rows 18-35, rgb = the lights 64-159, a = the lit signs' quads that may show in it; below
-    // those the lights by depth (rows 36-37, a slice a column)
+    // those the lights by depth (rows 36-37, a slice a column); and last, row 38, the lamps whose
+    // streak on damp ground may cross each of 64 columns of the screen (two a texel: r/g the even
+    // column's lights 0-31/32-63, b/a the odd one's)
     constexpr int kTx = 32, kTy = 18;
-    constexpr int kZRow = 2 * kTy, kTilesH = kZRow + 2;
+    constexpr int kZRow = 2 * kTy, kStreakRow = kZRow + 2, kTilesH = kZRow + 3;
     constexpr int kSigns = 32, kZBins = kTx;
     static uint32_t tile_bits[kTx * kTilesH * 4];
     std::memset(tile_bits, 0, sizeof(tile_bits));
@@ -3865,6 +3875,77 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           if (lp[2] + r > 0.f) {
             for (int b = zbin(lp[2] - r); b <= zbin(lp[2] + r); b++) {
               tile_bits[((kZRow + word / 4) * kTx + b) * 4 + word % 4] |= 1u << (i % 32);
+            }
+          }
+        }
+      }
+      // the damp streets' lamp streaks (the composite's wet ground): a lamp's streak lies on the
+      // ground along the upright plane through the eye and the lamp, on the screen the line under
+      // the lamp. Per column of the screen (64) the main lamps and glowing surfaces whose bearing
+      // from the eye lies within the streak's width of the column's own: a pixel goes through the
+      // two or three lamps ahead of it, not all forty (40 lights a damp pixel took the composite
+      // 1.3 ms at 2560x1600, Haven's slums at 22h). The width is the composite's own window on the
+      // streak (its tune_streak_w.y, the light's size, wider for a lamp close by): nothing is cut
+      // that it shows. Bearings: around the world's up, so the camera may look down or roll
+      {
+        static const EnhancedTune t_streak_w("shaders.tune_streak_w", {0.22f, 0.025f});
+        const float across = t_streak_w.size() >= 2 ? std::clamp(t_streak_w[1], 0.005f, 0.3f) : 0.025f;
+        constexpr int kCols = 2 * kTx;
+        const float up[3] = {cam.rot[1][0], cam.rot[1][1], cam.rot[1][2]};
+        // (level directions in view space: ahead, the view's own axis laid flat, and to the side)
+        float ahead[3] = {-up[0] * up[2], -up[1] * up[2], 1.f - up[2] * up[2]};
+        const float al = std::sqrt(ahead[0] * ahead[0] + ahead[1] * ahead[1] + ahead[2] * ahead[2]);
+        // (looking straight down or up there is no ahead: every column takes every lamp)
+        const bool level = al > 0.08f;
+        for (float& v : ahead) {
+          v /= std::max(al, 1e-6f);
+        }
+        const float side[3] = {up[1] * ahead[2] - up[2] * ahead[1], up[2] * ahead[0] - up[0] * ahead[2],
+                               up[0] * ahead[1] - up[1] * ahead[0]};
+        // each column's range of bearings: those of its four corners (a ray's bearing is a ratio of
+        // two planes' heights over the screen, so over a rectangle it peaks at a corner); a column
+        // with a ray that points back takes every lamp
+        float lo[kCols], hi[kCols];
+        bool every[kCols];
+        {
+          float edge[kCols + 1][2];
+          bool back[kCols + 1];
+          for (int e = 0; e <= kCols; e++) {
+            back[e] = !level;
+            for (int k = 0; k < 2; k++) {
+              // (the composite's tex_coord.x = 0.5 * fx * x / z + 0.5; top and bottom of the screen)
+              const float r[3] = {(2.f * e / kCols - 1.f) / (std::abs(fx) > 1e-3f ? fx : 1e-3f),
+                                  (k == 0 ? -1.f : 1.f) / std::max(std::abs(fy), 1e-3f), 1.f};
+              const float a = r[0] * side[0] + r[1] * side[1] + r[2] * side[2];
+              const float b = r[0] * ahead[0] + r[1] * ahead[1] + r[2] * ahead[2];
+              back[e] = back[e] || b < 0.05f;
+              edge[e][k] = std::atan2(a, std::max(b, 1e-4f));
+            }
+          }
+          for (int c = 0; c < kCols; c++) {
+            every[c] = back[c] || back[c + 1];
+            lo[c] = std::min(std::min(edge[c][0], edge[c][1]), std::min(edge[c + 1][0], edge[c + 1][1]));
+            hi[c] = std::max(std::max(edge[c][0], edge[c][1]), std::max(edge[c + 1][0], edge[c + 1][1]));
+          }
+        }
+        for (int i = 0; i < std::min(n, 64); i++) {
+          const float kind = color[i * 4 + 3];
+          const bool glow = std::abs(kind - 1.25f) < 0.1f;
+          // (as the composite: the main lights; not a light Jak carries, nor a flash)
+          if (light_mainw[i] <= 0.f || !(kind < 0.5f || glow)) {
+            continue;
+          }
+          const float* lp = pos + i * 4;
+          const float a = lp[0] * side[0] + lp[1] * side[1] + lp[2] * side[2];
+          const float b = lp[0] * ahead[0] + lp[1] * ahead[1] + lp[2] * ahead[2];
+          const float dist = std::max(std::sqrt(a * a + b * b), kMeter);
+          // (the composite's streak_window, the same numbers)
+          const float w = 2.2f * (across * (1.f + 4.f * kMeter / dist) + (glow ? 0.6f : 0.125f) * kMeter / dist);
+          const float bearing = std::atan2(a, b);
+          const float half = w >= 1.f ? 4.f : std::asin(w) + 0.01f;
+          for (int c = 0; c < kCols; c++) {
+            if (every[c] || (bearing > lo[c] - half && bearing < hi[c] + half)) {
+              tile_bits[(kStreakRow * kTx + c / 2) * 4 + (c & 1) * 2 + i / 32] |= 1u << (i % 32);
             }
           }
         }
@@ -4394,7 +4475,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     }
     ENH_CPU_SPLIT("b2003");
     {
-      // (as a 32x38 integer texture on unit 28: as uniforms the masks took the composite past NVIDIA's
+      // (as a 32x39 integer texture on unit 28: as uniforms the masks took the composite past NVIDIA's
       // 1024 constant registers)
       {
         static GLuint tiles_tex = 0;

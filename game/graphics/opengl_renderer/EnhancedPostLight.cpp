@@ -36,11 +36,16 @@ void EnhancedPost::pick_evening() {
     r -= kWeights[i];
   }
   m_red_sunset = u(rng) < 0.25f;
+  // (and the night's streets: damp or dry by this roll against the zone's chance, how damp, and
+  // where the patches lie, update_scene)
+  m_damp_roll = u(rng);
+  m_damp_amount = u(rng);
+  m_damp_seed = std::min((int)(u(rng) * 8.f), 7);
   // (the menu's pick lasts one evening)
   m_sky_force_night = -1;
   m_sky_force_red = -1;
-  lg::info("[enhanced] this evening: {} sunset, night {}", m_red_sunset ? "red" : "normal",
-           m_night_kind);
+  lg::info("[enhanced] this evening: {} sunset, night {}, the streets' damp roll {:.2f}",
+           m_red_sunset ? "red" : "normal", m_night_kind, m_damp_roll);
 }
 
 // Enhanced's fog in numbers, from its level: up to kFogLight the light fog fades in (a thin haze
@@ -557,6 +562,29 @@ void EnhancedPost::update_scene() {
   if (wet < 0.f) {
     wet = rain;
   }
+  // the streets damp at night without rain (Jak 3; world.json's weather "damp"): on some nights (the
+  // evening's roll under the zone's chance) a town's level ground is damp in patches from nightfall
+  // to dawn, the dew and the day's washing: darker, with a sheen, the lamps drawn out on it in long
+  // streaks (the composite's town_glow.w). Only with the automatic weather (a preset is the same
+  // everywhere and has its own wet ground), outdoors, not over snow or under blown sand.
+  // Tuning "damp": {"on": 0 never; "test": 0..1 held at that, anywhere outdoors (-1: the night's
+  // own); "seed": its patches (0-7, -1: the night's); "log": 1 a line every 2 s}
+  float damp = 0.f;
+  bool damp_zone = false;
+  static const EnhancedTune t_damp_test("damp.test", -1.f);
+  {
+    static const EnhancedTune t_damp_on("damp.on", 1.f);
+    const auto& w = zone.weather;
+    if (g_game_version == GameVersion::Jak3 && outdoors && (float)t_damp_on > 0.5f) {
+      damp_zone = w.damp_chance > 0.f || (float)t_damp_test >= 0.f;
+      if ((float)t_damp_test >= 0.f) {
+        damp = std::min((float)t_damp_test, 1.f);
+      } else if (weather_mode == kWeatherAuto && m_damp_roll < w.damp_chance) {
+        damp = (w.damp_from + (w.damp_to - w.damp_from) * m_damp_amount) * m_night;
+      }
+      damp *= (1.f - std::min(1.f, 4.f * m_snow_cover)) * (1.f - std::min(1.f, 2.f * dust));
+    }
+  }
   // sunny: Jak 1's Sandover. Saturated greens and blues, warm highlights, shadows lifted toward
   // blue (the sky fills them), a few white clouds
   // (tuning.json: "grade": {"sunny": {"gain", "lift", "saturation", ...}})
@@ -744,6 +772,27 @@ void EnhancedPost::update_scene() {
   ease(m_heat, heat, k_grade);
   // the ground soaks in a few seconds and takes a minute and a half to dry
   ease(m_wet, wet, 1.f - std::exp(-dt / (wet > m_wet ? 5.f : 40.f)));
+  {
+    // (the damp comes and goes over a minute; into a town and out of it at once, a level change:
+    // its patches aren't the desert's)
+    static bool was_damp_zone = false;
+    if (damp_zone != was_damp_zone) {
+      m_damp = damp;
+      was_damp_zone = damp_zone;
+    } else {
+      ease(m_damp, damp, 1.f - std::exp(-dt / ((float)t_damp_test >= 0.f ? 1.5f : 20.f)));
+    }
+    static const EnhancedTune t_damp_log("damp.log", 0.f);
+    static int logged = -1, frames = 0;
+    const int now = (int)std::lround(m_damp * 10.f);
+    if (now != logged || ((float)t_damp_log > 0.5f && ++frames >= 120)) {
+      lg::info("[enhanced] damp streets {:.2f} (wants {:.2f}; tonight's roll {:.2f}, amount {:.2f}, patches {}) in {}, zone {}",
+               m_damp, damp, m_damp_roll, m_damp_amount, m_damp_seed, level.empty() ? "none" : level,
+               zone.name);
+      logged = now;
+      frames = 0;
+    }
+  }
   g_enhanced_wind.wet = m_settings.enabled ? m_wet : 0.f;
   g_enhanced_parallax = m_settings.enabled ? m_settings.parallax : 0.f;
   g_enhanced_wall_notile = m_settings.enabled && m_settings.wall_notile;
