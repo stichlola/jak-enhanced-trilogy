@@ -44,9 +44,23 @@ uniform mat4 light_mvp_mid;
 uniform float shadow_mid_on;
 uniform float shadow_mid_span;
 uniform mat3 view_to_world;
-uniform int light_count;        // dynamic lights (the game's glows), view space
-uniform vec4 light_pos[32];     // xyz, radius (game units)
-uniform vec4 light_color[32];
+uniform int light_count;        // dynamic lights (the game's glows), view space: the main ones, first in
+                                // the list (at most 64); the lights past them only by the tiles (tex_T28)
+// the lights themselves (lights.max: up to 160) and the lit signs' quads, in a uniform block: as
+// uniforms 32 lights held 64 of a program's 1024 constant registers, and from a texture a pixel's
+// loops paid a fetch for every light of its tile (the composite 12.3 -> 13.2 ms at 2560x1600 with 21
+// lights, Haven's slums at 22h)
+layout(std140, binding = 3) uniform EnhLights {
+  vec4 light_pos[160];    // xyz (view), radius (game units)
+  vec4 light_color[160];  // rgb; a its kind: 0 a lamp, 0.25 a fire under a roof, 1 carried by Jak,
+                          // 1.25 a glowing surface, 2 a flash
+  vec4 light_share[160];  // x its share of the main lights' effects (the glow in the air, its image
+                          // on the water), y of the halos: eased in and out as the lights' order changes
+  vec4 sign_quad[96];     // the lit signs' quads, three a sign: its middle (view) and how much of the
+                          // glow lights its picture keeps out; its two half sides, each over its length squared
+  uvec4 light_fx_bits;    // of the first 64 lights, xy: those with a glow in the air (the main lamps: not the
+                          // area lights past 20 m of radius, nor the glowing surfaces'), zw: those with a halo
+};
 uniform float light_shadow;     // how dark what blocks a dynamic light makes it (0 = no shadows)
 uniform int wake_count;         // Jak's recent path: world xyz (game units), age (s)
 uniform vec4 wake[16];
@@ -307,6 +321,7 @@ uniform float tune_lawn_foot_split = 0.0;  // (test: 1 = only on the right half 
 uniform float tune_night_win = 0.0;       // lit window panes at night: their light (0 = off)
 uniform float tune_night_win_share = 0.4;  // how many of the panes' cells are lit
 uniform float tune_night_win_cell = 2.5;   // a lit cell's size, m (its height 1.25x)
+uniform float tune_glow_self = 1.0;        // 1: a lit sign's picture keeps its own colors under the glow lights (0: lit by them)
 uniform float tune_night_facade = 0.0;       // far buildings' low-res walls at night: lit windows' light (0 = off, >= 10 shows the tag)
 uniform float tune_night_facade_share = 0.22; // how many of their windows are lit
 uniform float tune_night_facade_floor = 3.5;  // a storey's height, m (a bay 0.85x as wide)
@@ -371,17 +386,20 @@ uniform float tune_spec_clamp = 4.0;  // a lamp's highlight never past this many
 // integer texture: as 144 uniform vectors they pushed the composite past NVIDIA's 1024 constant
 // registers ("C6020"), and the earlier "0.00 ms gained" was read off the composite's own timer, which
 // stops before its fragment work: the tail-span after it holds that)
-#define ENH_LIGHT_TILES
-#ifdef ENH_LIGHT_TILES
-uniform highp usampler2D tex_T28;  // 32x18, RGBA32UI: r bit i = light i may reach the tile, g/b beacons 0-31/32-63
-uniform float light_tiles_on;      // bits: 1 r is filled (lights.tiles), 2 g/b are (beacons.tiles)
-#endif
+// 32x38, RGBA32UI. Rows 0-17, a tile each: r the lights 0-31 that may reach the tile, a 32-63, g/b the
+// beacons 0-31/32-63. Rows 18-35: rgb the lights 64-159, a the lit signs' quads that may show in the
+// tile. Rows 36-37 the lights by depth, a slice of the view's depth a column: rgba the lights 0-127
+// whose reach touches it, and r 128-159
+uniform highp usampler2D tex_T28;
+uniform float light_tiles_on;      // bits: 2 the beacons' masks are filled (beacons.tiles), 4 the depth slices are
+                                   // (lights.zbins), 8 rows 18-35 hold something, 16 there are lights past 127
 uniform float tune_flash = 2.5;  // explosions' and shots' flash light (light_color.a 2), past the lamps' ceiling (0: as a lamp)
 uniform float tune_flash_night = 0.5;  // ...at night x this, gain and ceiling (a blast lit the dark ground near white: 1 as before)
 uniform float tune_flash_day = 1.0;    // ...by day x this (desert noon: 1-3 changed the frame by <1%: not what holds the day flash back)
 uniform float tune_flash_day_late = 0.7;  // ...by day this share again after the highlights' squeeze (sunlit sand had no room left: a noon blast lit nothing; 0: off)
 uniform float tune_flash_dbg = 0.0;    // test: 1 = the flash's light alone (magenta), 2 = it added again at the very end
 vec3 g_flash = vec3(0.0);  // the flash's light added in the lights' pass (for the day's late share)
+float g_glow_keep = 1.0;  // how much of the glow lights this pixel takes (0 on a lit sign's own picture)
 vec3 g_lamp_dbg = vec3(0.0);  // (test tune_lamp_map_dbg 3: the lamps' shadow terms, shown alone)
 uniform float tune_dry_glints = 0.5;   // the lights' highlights on dry polished floors and metal (0: off)
 uniform float tune_glint_stone = 0.15;  // ...and how much plain stone gets of them
@@ -677,16 +695,47 @@ float light_blocked_by(vec3 from, vec3 lp, float jitter, float reach, int steps)
 
 // the lights that may touch this pixel (light tiles, lights.tiles): each light's sphere grown to
 // what any loop over the lights reaches (1.6 x its radius: the highlights on metal, the glow in the
-// air along the ray; and its halo's angle), lowest index first; every light with the tiles off
-uint light_tile_bits() {
-  uint bits = light_count >= 32 ? 0xffffffffu : (1u << uint(max(light_count, 0))) - 1u;
-#ifdef ENH_LIGHT_TILES
-  if ((int(light_tiles_on + 0.5) & 1) != 0) {
-    ivec2 lt = clamp(ivec2(tex_coord * vec2(32.0, 18.0)), ivec2(0), ivec2(31, 17));
-    bits &= texelFetch(tex_T28, lt, 0).r;
+// air along the ray; and its halo's angle), lowest index first, as five words of 32 lights
+// (lights.tiles 0: every tile has every light); the sixth word the lit signs' quads
+uint g_light_bits[6];
+bool g_light_bits_read = false;
+void light_tile_read() {
+  if (g_light_bits_read) {
+    return;
   }
-#endif
-  return bits;
+  g_light_bits_read = true;
+  ivec2 lt = clamp(ivec2(tex_coord * vec2(32.0, 18.0)), ivec2(0), ivec2(31, 17));
+  uvec4 a = texelFetch(tex_T28, lt, 0);
+  uvec4 b = uvec4(0u);
+  if ((int(light_tiles_on + 0.5) & 8) != 0) {
+    b = texelFetch(tex_T28, lt + ivec2(0, 18), 0);
+  }
+  g_light_bits = uint[6](a.r, a.a, b.r, b.g, b.b, b.a);
+}
+// the lights that may reach a surface at this depth (view z): the tile's that also touch its slice of
+// the view's depth (4 slices an octave from 1 m: lights.zbins). A street's lamps stand in a row behind
+// one another on the same tiles; for the loops at a surface (the glow in the air runs along the whole
+// ray and takes the tile's)
+uint g_light_near[5];
+bool g_light_near_read = false;
+void light_near_read(float view_z) {
+  if (g_light_near_read) {
+    return;
+  }
+  g_light_near_read = true;
+  light_tile_read();
+  g_light_near = uint[5](g_light_bits[0], g_light_bits[1], g_light_bits[2], g_light_bits[3], g_light_bits[4]);
+  if ((int(light_tiles_on + 0.5) & 4) != 0) {
+    int zb = clamp(int(floor(log2(max(view_z, 4096.0) / 4096.0) * 4.0)), 0, 31);
+    uvec4 za = texelFetch(tex_T28, ivec2(zb, 36), 0);
+    g_light_near[0] &= za.r;
+    g_light_near[1] &= za.g;
+    g_light_near[2] &= za.b;
+    g_light_near[3] &= za.a;
+    if ((int(light_tiles_on + 0.5) & 16) != 0) {
+      g_light_near[4] &= texelFetch(tex_T28, ivec2(zb, 37), 0).r;
+    }
+  }
 }
 
 // the same, soft: the steps a little packed near the surface (t between u and u^2: a leg standing
@@ -1664,7 +1713,7 @@ vec4 ride_puffs(vec3 ray_view, float scene_dist, vec3 sand, vec3 spray, vec3 sun
         vec3 lw = o + view_to_world * (light_pos[k].xyz / 4096.0);
         float lr = max(light_pos[k].w / 4096.0, 0.5);
         vec3 ld = c - lw;
-        glow += light_color[k].rgb * max(1.0 - dot(ld, ld) / (lr * lr), 0.0) * 0.5;
+        glow += light_color[k].rgb * light_share[k].x * max(1.0 - dot(ld, ld) / (lr * lr), 0.0) * 0.5;
       }
       pc += vec3(luma(sand)) * glow;
     } else if (kind == 2) {
@@ -4209,7 +4258,7 @@ void composite_unused() {
           sp *= 1.0 - tune_water_lamp_map * wsh.x * wsh.z *
                           (1.0 - lamp_map_lit(i, ls, view_to_world * p + cam_pos, view_to_world * up_view, 0.5));
         }
-        lsum += light_color[i].rgb * sp / (1.0 + 0.04 * rr * rr);
+        lsum += light_color[i].rgb * light_share[i].x * sp / (1.0 + 0.04 * rr * rr);
       }
       for (int i = 0; i < spot_count; i++) {
         vec3 tl = spot_pos[i].xyz - p;
@@ -5178,11 +5227,44 @@ void composite_unused() {
       lamp_jak_keep = smoothstep(0.5 * tune_lamp_jak_m, tune_lamp_jak_m, jr) + smoothstep(0.4, 1.0, abs(jup));
       lamp_jak_keep = min(lamp_jak_keep, 1.0);
     }
-    // (light tiles: only the lights whose reach may touch this pixel's 32x18 screen tile, lowest
-    // index first as before, so the strongest still cast the shadows)
-    uint lbits = light_tile_bits();
-    while (lbits != 0u) {
-      int i = findLSB(lbits);
+    // (light tiles: only the lights whose reach may touch this pixel's 32x18 screen tile and its
+    // slice of the view's depth, lowest index first as before, so the strongest still cast the shadows)
+    light_near_read(p.z);
+    // (a lit sign's own picture isn't lit by the glow lights, its own among them: its light, one hue,
+    // laid over its picture turned a blue poster yellow. The sign is a sprite, drawn over the wall
+    // with no normal or depth of its own to tell it by: its quad comes with the tiles, and this pixel
+    // shows it where the eye's ray crosses the quad at this surface or in front of it. Jak standing
+    // before the sign is past it on the ray, and lit)
+    float glow_keep = 1.0;
+    for (uint sbits = g_light_bits[5]; sbits != 0u && tune_glow_self > 0.0; sbits &= sbits - 1u) {
+      int si = findLSB(sbits) * 3;
+      vec4 sq = sign_quad[si];
+      vec3 sx = sign_quad[si + 1].xyz;
+      vec3 sy = sign_quad[si + 2].xyz;
+      vec3 sn = cross(sx, sy);
+      float den = dot(p, sn);
+      if (den == 0.0) {
+        continue;  // (seen edge on)
+      }
+      float at = dot(sq.xyz, sn) / den;  // (the crossing: 1 at this surface, less in front of it)
+      vec3 sp = p * at - sq.xyz;
+      float edge = max(abs(dot(sp, sx)), abs(dot(sp, sy)));  // (1 at the quad's edge)
+      if (at > 0.0 && at < 1.005 + 820.0 / max(length(p), 1.0)) {
+        glow_keep *= 1.0 - min(tune_glow_self, 1.0) * sq.w * (1.0 - smoothstep(0.98, 1.02, edge));
+      }
+    }
+    g_glow_keep = glow_keep;
+    int lw = 0;
+    uint lbits = g_light_near[0];
+    while (true) {
+      if (lbits == 0u) {
+        if (++lw > 4) {
+          break;
+        }
+        lbits = g_light_near[lw];
+        continue;
+      }
+      int i = findLSB(lbits) + 32 * lw;
       lbits &= lbits - 1u;
       vec3 to_light = light_pos[i].xyz - p;
       float d = length(to_light);
@@ -5208,7 +5290,7 @@ void composite_unused() {
         // half wrapped, no shadow)
         bool glowl = abs(light_color[i].a - 1.25) < 0.1;
         float lit = lamp ? clamp(ndl * 0.85 + 0.15, 0.0, 1.0)
-                         : (glowl ? clamp(ndl * 0.6 + 0.4, 0.0, 1.0) : clamp(ndl * 0.3 + 0.7, 0.0, 1.0));
+                         : (glowl ? clamp(ndl * 0.6 + 0.4, 0.0, 1.0) * glow_keep : clamp(ndl * 0.3 + 0.7, 0.0, 1.0));
         // the strongest lights (sorted first) cast shadows where they still matter
         // (not a light Jak carries: alpha 1, his own shadow from it is a blur across the screen)
         // (not in full daylight: a torch's shadow doesn't show under the sun)
@@ -5481,18 +5563,35 @@ void composite_unused() {
       }
       // the lamps' highlights on it (a factory's pipes, a car's paint at night): metal's broad and
       // tinted by the metal, gloss tight and in the lamp's own color
-      for (uint mb = light_tile_bits(); mb != 0u; mb &= mb - 1u) {
-        int i = findLSB(mb);
+      light_near_read(p.z);
+      int mw = 0;
+      uint mb = g_light_near[0];
+      while (true) {
+        if (mb == 0u) {
+          if (++mw > 4) {
+            break;
+          }
+          mb = g_light_near[mw];
+          continue;
+        }
+        int i = findLSB(mb) + 32 * mw;
+        mb &= mb - 1u;
         vec3 tl = light_pos[i].xyz - p;
         float d = length(tl);
         float rr = d / max(light_pos[i].w, 1.0);
-        if (rr < 1.6) {
+        // (out to 1.6 radii for a main light, 1 for the others, by its eased share: the tiles hold a
+        // light that far and no further)
+        float hreach = 1.0 + 0.6 * light_share[i].x;
+        if (rr < hreach) {
           float lr = max(dot(r, tl / max(d, 1.0)), 0.0);
-          float near = 1.0 - smoothstep(0.5, 1.6, rr);
+          float near = 1.0 - smoothstep(0.5, hreach, rr);
           vec3 tint = mat == 1 && mfine != 2 ? clamp(c / lum, 0.0, 2.0) * 0.5 + 0.5 : vec3(1.0);
           float sp = mat == 1 ? (mfine == 1 ? pow(lr, 8.0) * 0.25 : (mfine == 2 ? pow(lr, 80.0) * 0.8 : pow(lr, 40.0) * 0.9))
                               : (mfine == 1 ? pow(lr, 120.0) : pow(lr, 150.0) * 1.6);
-          c += light_color[i].rgb * tint * sp * near * mk * fade * (1.0 + night_dark.x);
+          // (not a sign's own light on its own picture: the board behind it is metal, and the light
+          // stands right in front of it, so its highlight lay over the whole poster in the poster's hue)
+          c += light_color[i].rgb * tint * sp * near * mk * fade * (1.0 + night_dark.x) *
+               (abs(light_color[i].a - 1.25) < 0.1 ? g_glow_keep : 1.0);
         }
       }
     }
@@ -6297,9 +6396,13 @@ void composite_unused() {
     vec3 halo = vec3(0.0);
     vec3 shine = vec3(0.0);
     float scene_dist = z > 0.0 ? length(p) : 1e12;
-    const uint air_bits = light_tile_bits();
-    for (uint ab = air_bits; ab != 0u; ab &= ab - 1u) {
-      int i = findLSB(ab);
+    // (the main lamps only, among the first 64 lights, each by its eased share: every small lamp's
+    // glow in the air added up to a haze over the dark street. Which they are comes as a mask)
+    light_tile_read();
+    const uint air_bits[2] = uint[2](g_light_bits[0] & light_fx_bits.x, g_light_bits[1] & light_fx_bits.y);
+    for (int aw = 0; aw < 2; aw++)
+    for (uint ab = air_bits[aw]; ab != 0u; ab &= ab - 1u) {
+      int i = findLSB(ab) + 32 * aw;
       // the light scattered toward the camera along the ray up to the scene: the integral of
       // 1 / (h^2 + (t - tc)^2), h the light's distance off the ray
       vec3 lp = light_pos[i].xyz;
@@ -6307,8 +6410,10 @@ void composite_unused() {
       float tc = dot(lp, ray);
       float h = sqrt(max(dot(lp, lp) - tc * tc, 1.0));
       // (lamps, not the big area lights: those would fill the whole view; nor a glowing surface's
-      // light, alpha 1.25: no bulb in the air above the lava)
-      if (h > lr * 1.5 || lr > 20.0 * 4096.0 || abs(light_color[i].a - 1.25) < 0.1) {
+      // light, alpha 1.25: no bulb in the air above the lava. Both left out of the mask)
+      // (out to 1.5 radii off the ray for a full main light, less by its share: within the tiles' reach)
+      float areach = lr * (1.0 + 0.5 * light_share[i].x);
+      if (h > areach) {
         continue;
       }
       float t1 = min(scene_dist, tc + lr * 3.0);
@@ -6322,18 +6427,22 @@ void composite_unused() {
       float inte = min((atan((t1 - tc) / hs) - atan((t0 - tc) / hs)) * lr / hs, 6.0);
       // (not the lights by the camera: a vehicle's own engines and lamps fogged the whole view in
       // front of it, and their flicker, the engines' glows changing size every frame, flashed it)
-      shine += light_color[i].rgb * inte * (1.0 - smoothstep(lr * 0.5, lr * 1.5, h)) *
+      shine += light_color[i].rgb * light_share[i].x * inte * (1.0 - smoothstep(lr * 0.5, areach, h)) *
                smoothstep(10.0 * 4096.0, 25.0 * 4096.0, length(lp));
     }
     shine *= min(air, 1.0) * 0.008 * (1.0 - 0.6 * clamp(weather.x, 0.0, 1.0));
     // all of them together at most a soft glow (scaled down, its hue kept)
     float shine_max = max(shine.r, max(shine.g, shine.b));
     c += shine * min(1.0, 0.15 / max(shine_max, 1e-4));
-    for (uint hb = air_bits & 0xffffu; hb != 0u; hb &= hb - 1u) {
-      int i = findLSB(hb);
+    // (the main lamps' best, each by its own share of the halos: they were the first 16 of the list,
+    // and one changing places in it had its halo switched on or off)
+    const uint halo_bits[2] = uint[2](g_light_bits[0] & light_fx_bits.z, g_light_bits[1] & light_fx_bits.w);
+    for (int hw = 0; hw < 2; hw++)
+    for (uint hb = halo_bits[hw]; hb != 0u; hb &= hb - 1u) {
+      int i = findLSB(hb) + 32 * hw;
       vec3 lp = light_pos[i].xyz;
       float ld = length(lp);
-      if (lp.z <= 0.0 || ld < 1.0 || abs(light_color[i].a - 1.25) < 0.1) {
+      if (lp.z <= 0.0 || ld < 1.0) {
         continue;
       }
       float cosang = dot(ray, lp / ld);
@@ -6346,7 +6455,7 @@ void composite_unused() {
       }
       // dimmer where the scene is in front of the light, fading in over its radius (no hard edge)
       float hidden = mix(0.05, 1.0, smoothstep(ld - light_pos[i].w * 1.5, ld, scene_dist));
-      halo += light_color[i].rgb * g * hidden;
+      halo += light_color[i].rgb * light_share[i].y * g * hidden;
     }
     c += halo * min(air, 1.5) * 0.25 * (0.25 + 0.75 * clouds.w) * (1.0 - 0.75 * clamp(weather.x, 0.0, 1.0));
   }
@@ -6423,12 +6532,10 @@ void composite_unused() {
   uvec2 bbits = uvec2(beacon_count >= 32 ? 0xffffffffu : (1u << uint(max(beacon_count, 0))) - 1u,
                       beacon_count >= 64 ? 0xffffffffu
                                          : (beacon_count > 32 ? (1u << uint(beacon_count - 32)) - 1u : 0u));
-#ifdef ENH_LIGHT_TILES
   if ((int(light_tiles_on + 0.5) & 2) != 0) {
     ivec2 bt = clamp(ivec2(tex_coord * vec2(32.0, 18.0)), ivec2(0), ivec2(31, 17));
     bbits &= texelFetch(tex_T28, bt, 0).gb;
   }
-#endif
   for (int bw = 0; bw < 2; bw++)
   for (uint bb = bw == 0 ? bbits.x : bbits.y; bb != 0u; bb &= bb - 1u) {
     int i = findLSB(bb) + 32 * bw;

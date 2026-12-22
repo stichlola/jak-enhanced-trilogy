@@ -369,6 +369,10 @@ struct LightStab {
   float jump = 0.f;
   u32 assigns0 = 0;
   bool first = true;
+  // the level's light spheres the game sent (most in a frame); the lights per screen tile (sum, tiles
+  // counted, most in one); the signs' quads sent
+  int game = 0, tile_max = 0, quads = 0;
+  double tile_sum = 0.0, tile_n = 0.0;
 };
 LightStab g_light_stab;
 }  // namespace
@@ -1164,8 +1168,20 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   glUniform1f(glGetUniformLocation(id, "relight"), m_settings.relight);
   ENH_CPU_SPLIT("water-u");
   {
-    // dynamic lights: the glows in view space, the brightest and nearest first, at most kLights
-    constexpr int kLights = 32;
+    // dynamic lights: the glows in view space, the brightest and nearest first, at most max_lights.
+    // They go to the composite in a uniform block (EnhLights), not as uniforms: up to kLights; the
+    // light tiles' texture (tex_T28) holds which of them may reach a pixel.
+    // The strongest kMain lamps of them and kMainGlow glowing surfaces (the main lights) also glow in
+    // the air and shine on the water, the best kHalo lamps have a halo
+    // (tuning.json "lights": {"max"}; 32: as before, all of them main lights. Jak 1 and Jak II: 32)
+    constexpr int kLights = 160;
+    constexpr int kMain = 28, kMainGlow = 12, kHalo = 16;
+    // (the lit signs' quads and lights of this frame, for the tiles: see the glow lights below)
+    const std::vector<EnhancedSignQuad>* sign_quads = nullptr;
+    const std::vector<EnhancedSignLight>* sign_lights = nullptr;
+    static const EnhancedTune t_max_lights("lights.max", 0.f);
+    const int max_lights =
+        std::clamp(t_max_lights > 0.f ? (int)(float)t_max_lights : (game_index() == 2 ? 160 : 32), 8, kLights);
     struct Candidate {
       float pos[4];  // view space, radius
       float color[4];
@@ -1891,7 +1907,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // (tuning.json "glow": {"on" 0/1, "max", "strength", "reach", "day", "range_m"})
     {
       static const EnhancedTune t_glow_on("glow.on", 1.f);
-      static const EnhancedTune t_glow_max("glow.max", 10.f);
+      static const EnhancedTune t_glow_max("glow.max", 0.f);  // (0: 10, or 48 with the many lights)
       static const EnhancedTune t_glow_k("glow.strength", 1.f);
       static const EnhancedTune t_glow_reach("glow.reach", 1.f);
       static const EnhancedTune t_glow_day("glow.day", 0.6f);
@@ -1903,10 +1919,16 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         live.push_back(lev->load_id);
         if (glow_on && !m_glow.count(lev->load_id)) {
           m_glow[lev->load_id] = enhanced_glow_scan(lev, game_index());
+          enhanced_glow_sign_generation()++;
         }
       }
       for (auto it = m_glow.begin(); it != m_glow.end();) {
-        it = std::find(live.begin(), live.end(), it->first) == live.end() ? m_glow.erase(it) : std::next(it);
+        if (std::find(live.begin(), live.end(), it->first) == live.end()) {
+          it = m_glow.erase(it);
+          enhanced_glow_sign_generation()++;
+        } else {
+          ++it;
+        }
       }
       std::vector<Candidate> glows;
       // (lost in full daylight as the lamps' glows are, less: lava and eco still glow at noon)
@@ -1945,6 +1967,49 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           }
           c.color[3] = 1.25f;
           c.score = (s.color[0] + s.color[1] + s.color[2]) * s.strength * r / (dist + r);
+          glows.push_back(c);
+        }
+      }
+      // Jak 3's lit signs (the sprites the game draws them with: EnhancedGlowLights.h), this frame's
+      // (the composite runs after the sprites)
+      // (tuning.json "glow": {"signs": strength, 0 off})
+      static const EnhancedTune t_glow_signs("glow.signs", 1.f);
+      if (glow_on && game_index() == 2) {
+        const float sx = 0.85f / std::max(std::abs(m_last_proj[2]), 1e-3f);
+        const float sy = 0.85f / std::max(std::abs(m_last_proj[3]), 1e-3f);
+        auto view_of = [&](const float* w, float* v) {
+          for (int col = 0; col < 3; col++) {
+            v[col] = (w[0] - cam.trans[0]) * cam.rot[0][col] + (w[1] - cam.trans[1]) * cam.rot[1][col] +
+                     (w[2] - cam.trans[2]) * cam.rot[2][col];
+          }
+        };
+        const auto& signs = enhanced_glow_signs(m_time, [&](const float* w) {
+          float v[3];
+          view_of(w, v);
+          return v[2] > 2.f * kMeter && std::abs(v[0]) < v[2] * sx && std::abs(v[1]) < v[2] * sy;
+        });
+        sign_lights = &signs;
+        if ((float)t_glow_signs > 0.f) {
+          sign_quads = &enhanced_glow_sign_quads();
+        }
+        for (const auto& s : signs) {
+          Candidate c;
+          view_of(s.pos, c.pos);
+          const float r = s.radius * (float)t_glow_reach;
+          const float dist =
+              std::sqrt(c.pos[0] * c.pos[0] + c.pos[1] * c.pos[1] + c.pos[2] * c.pos[2]);
+          if ((float)t_glow_signs <= 0.f || c.pos[2] < -r || dist > range + r) {
+            continue;
+          }
+          c.pos[3] = r;
+          const float far_fade = 1.f - std::clamp((dist - range) / std::max(r, kMeter), 0.f, 1.f);
+          const float k = 0.9f * (float)t_glow_signs * (float)t_glow_k * m_settings.light_strength *
+                          (1.f - 0.9f * glow_day) * far_fade;
+          for (int i = 0; i < 3; i++) {
+            c.color[i] = s.color[i] * k;
+          }
+          c.color[3] = 1.25f;
+          c.score = 1.5f * (s.color[0] + s.color[1] + s.color[2]) * r / (dist + r);
           glows.push_back(c);
         }
       }
@@ -1992,7 +2057,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         c.score = 2.f * amount * r / (dist + r);
         glows.push_back(c);
       }
-      const size_t gmax = (size_t)std::clamp((float)t_glow_max, 0.f, 24.f);
+      const size_t gmax = (size_t)std::clamp(
+          t_glow_max > 0.f ? (float)t_glow_max : (max_lights > 64 ? 48.f : 10.f), 0.f, 96.f);
       if (glows.size() > gmax) {
         std::partial_sort(glows.begin(), glows.begin() + gmax, glows.end(),
                           [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
@@ -2007,8 +2073,20 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           for (const auto& [id, srcs] : m_glow) {
             n_src += srcs.size();
           }
-          lg::info("[enhanced] glow: {} sources, {} eco patches, {} lights", n_src,
-                   g_enhanced_glow_sprites.last_count, glows.size());
+          size_t n_signs = 0;
+          static const std::vector<EnhancedSignLight> no_signs;
+          for (const auto& s : sign_lights ? *sign_lights : no_signs) {
+            n_signs++;
+            if (n_signs <= 6) {
+              lg::info("[enhanced] glow   sign at {:.1f} {:.1f} {:.1f} r {:.1f} color {:.2f} {:.2f} {:.2f} seen "
+                       "{:.1f} s ago",
+                       s.pos[0] / kMeter, s.pos[1] / kMeter, s.pos[2] / kMeter, s.radius / kMeter, s.color[0],
+                       s.color[1], s.color[2], m_time - s.seen);
+            }
+          }
+          lg::info("[enhanced] glow: {} sources, {} eco patches, {} signs ({} posters' quads), {} lights",
+                   n_src, g_enhanced_glow_sprites.last_count, n_signs, sign_quads ? sign_quads->size() : 0,
+                   glows.size());
           for (size_t i = 0; i < glows.size() && i < 6; i++) {
             const auto& g = glows[i];
             lg::info("[enhanced] glow   d {:.1f} r {:.1f} color {:.2f} {:.2f} {:.2f}",
@@ -2027,8 +2105,10 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // its smoothed color and reach, its fade, its shadow), whether in view or not, so:
     // - one that leaves the view and comes back (the camera turning) is back at full strength, and
     //   one coming into view from off screen is lit already (the view only decides what's uploaded);
-    // - at most kLights are uploaded: a light losing its slot fades out in it, a new one fades in,
+    // - at most max_lights are uploaded: a light losing its slot fades out in it, a new one fades in,
     //   none is ever dropped at full strength (Haven at night has 200+ lights in view);
+    // - the main lights (their glow in the air, their image on the water) are the best kMain of those,
+    //   each eased in and out of them (mainw), and so the best kHalo's halos (halow);
     // - the shadow casters (the first 8 the composite looks at) are a set of their own, chosen with
     //   hysteresis: a lamp's shadow fades in and out with it (lamp_shadow_slot carries its weight),
     //   never switching on or off in one frame as the lights' order changes.
@@ -2060,6 +2140,9 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       float sw_fade = 0.f;   // its shadow's fade in/out time now (s, 0: lights.shadow_fade_s)
       double view_since = -1.0;  // in view since (-1: out of view)
       bool map_want = false;     // its shadow map wanted last frame (as a caster or prewarmed)
+      float mainw = -1.f;        // its share of the main lights' effects (-1: not uploaded)
+      float halow = 0.f;         // its share of the halos
+      double main_since = 0.0;
     };
     static std::vector<LightTrack> tracks;
     std::vector<int> up_track;  // per uploaded light, its track
@@ -2172,7 +2255,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         n_in_view += cview[i];
       }
       g_light_stab.inview = std::max(g_light_stab.inview, n_in_view);
-      g_light_stab.over32 += n_in_view > kLights ? 1 : 0;
+      g_light_stab.over32 += n_in_view > max_lights ? 1 : 0;
       // each candidate to the nearest track (each used once, nearest pairs first)
       for (auto& t : tracks) {
         t.cand = -1;
@@ -2350,8 +2433,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       }
       // the slots: the best in view (a light shown already counts keep_bonus more) wanted; one shown
       // and no longer wanted (after dwell_s) fades out in its slot; a wanted one gets a slot only
-      // when one is free. (kLights - 4 wanted: room for the fading and a sudden flash)
-      const int k_target = kLights - 4;
+      // when one is free. (max_lights - 4 wanted (- 10 of 160): room for the fading and a sudden flash)
+      const int k_target = max_lights - std::max(4, max_lights / 16);
       std::vector<int> order;
       for (size_t j = 0; j < tracks.size(); j++) {
         auto& t = tracks[j];
@@ -2398,7 +2481,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         if (!t.target || t.shown) {
           continue;
         }
-        if (n_shown >= kLights) {
+        if (n_shown >= max_lights) {
           if (!t.flash) {
             continue;  // (waits for a slot)
           }
@@ -2700,6 +2783,78 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
                                  std::chrono::steady_clock::now() - track_t0)
                                  .count();
       g_light_stab.cpu_n++;
+      // the main lights: the best kMain lamps in view and the best kMainGlow glowing surfaces (those
+      // have no glow in the air: counted apart, or a street of lit signs took the lamps' places), as
+      // the slots above (one that is stays while it is nearly as good, main_since dwell_s), eased in
+      // and out over lights.main_fade_s; one just lit is at once, its own fade covers it. The best
+      // kHalo lamps' halos the same way (they were the first 16 uploaded: a place in the list, so a
+      // halo switched on or off as the order changed). With max_lights 32 or less every light is a
+      // main one, and the halos go by the list as before
+      {
+        static const EnhancedTune t_main_fade("lights.main_fade_s", 0.7f);
+        const float dm = cut ? 1.f : dt / std::max((float)t_main_fade, 0.01f);
+        std::vector<int> mo;
+        int n_main = 0;
+        for (size_t j = 0; j < tracks.size(); j++) {
+          auto& t = tracks[j];
+          if (!t.shown) {
+            t.mainw = -1.f;
+            t.halow = 0.f;
+            continue;
+          }
+          n_main += t.mainw > 0.f ? 1 : 0;
+          if (t.cand >= 0) {
+            mo.push_back((int)j);
+          }
+        }
+        auto main_score = [&](int j) {
+          const auto& t = tracks[j];
+          const float nearness = std::clamp(1.f - t.dist / (30.f * kMeter), 0.f, 1.f);
+          return t.score * (1.f + (float)t_keep * std::max(t.mainw, 0.f)) *
+                     (1.f + std::max((float)t_near_bonus, 0.f) * nearness) +
+                 (t.flash || t.caster ? 1e3f : 0.f);
+        };
+        std::stable_sort(mo.begin(), mo.end(),
+                         [&](int a, int b) { return main_score(a) > main_score(b); });
+        std::vector<char> want(tracks.size(), 0), want_halo(tracks.size(), 0);
+        int lamp_rank = 0, glow_rank = 0;
+        for (size_t r = 0; r < mo.size(); r++) {
+          const auto& t = tracks[mo[r]];
+          const bool glow = std::abs(t.color[3] - 1.25f) < 0.1f;
+          const int rank = glow ? glow_rank++ : lamp_rank++;
+          want[mo[r]] = max_lights <= 32 || rank < (glow ? kMainGlow : kMain) ||
+                        (t.mainw > 0.f && m_time - t.main_since < (float)t_dwell);
+          // (one that has it keeps it three places further down)
+          want_halo[mo[r]] = !glow && rank < (t.halow > 0.5f ? kHalo + 3 : kHalo);
+        }
+        for (size_t j = 0; j < tracks.size(); j++) {
+          auto& t = tracks[j];
+          if (!t.shown) {
+            continue;
+          }
+          const bool fresh = t.mainw < 0.f;  // (just lit)
+          bool is_main = want[j];
+          if (is_main && t.mainw <= 0.f) {
+            if (n_main >= 56 && !t.flash && !t.caster) {
+              is_main = false;  // (waits: at most 64 before the others)
+            } else {
+              n_main++;
+              t.main_since = m_time;
+            }
+          }
+          const bool has_halo = is_main && want_halo[j];
+          if (max_lights <= 32 || t.flash) {
+            t.mainw = t.halow = 1.f;
+          } else if (fresh) {
+            t.mainw = is_main ? 1.f : 0.f;
+            t.halow = has_halo ? 1.f : 0.f;
+          } else if (t.cand >= 0) {
+            // (one whose light is gone keeps its shares: its own fade takes it out)
+            t.mainw = std::clamp(t.mainw + (is_main ? dm : -dm), 0.f, 1.f);
+            t.halow = std::clamp(t.halow + (has_halo ? dm : -dm), 0.f, 1.f);
+          }
+        }
+      }
       // what's uploaded: the casters first (the first 8 the composite looks at for shadows), the
       // flashes (shadowed too, when there's room), then the others, strongest first
       std::vector<int> up;
@@ -2719,11 +2874,15 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         if (tracks[a].flash != tracks[b].flash) {
           return tracks[a].flash;
         }
+        // (the main lights before the others: the composite's air and water loops stop after them)
+        if ((tracks[a].mainw > 0.f) != (tracks[b].mainw > 0.f)) {
+          return tracks[a].mainw > 0.f;
+        }
         return tracks[a].score > tracks[b].score;
       });
       up.insert(up.end(), rest.begin(), rest.end());
-      if (up.size() > (size_t)kLights) {
-        up.resize(kLights);
+      if (up.size() > (size_t)max_lights) {
+        up.resize(max_lights);
       }
       std::vector<Candidate> out;
       out.reserve(up.size());
@@ -2747,14 +2906,28 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       }
       candidates = std::move(out);
     }
-    const int n = std::min((int)candidates.size(), kLights);
+    const int n = std::min((int)candidates.size(), max_lights);
     float pos[kLights * 4] = {};
     float color[kLights * 4] = {};
     bool light_instant[kLights] = {};
+    float light_mainw[kLights] = {};
+    float light_halow[kLights] = {};
+    int n_main = 0;  // the lights up to the last main one (at most 64: the first two words of the tiles)
     for (int i = 0; i < n; i++) {
       std::memcpy(pos + i * 4, candidates[i].pos, sizeof(float) * 4);
       std::memcpy(color + i * 4, candidates[i].color, sizeof(float) * 4);
       light_instant[i] = candidates[i].instant;
+      const bool tracked = i < (int)up_track.size();
+      light_mainw[i] = tracked && max_lights > 32 ? std::clamp(tracks[up_track[i]].mainw, 0.f, 1.f) : 1.f;
+      // (the halos: the first 16 of the list while every light is a main one, as before)
+      light_halow[i] = tracked && max_lights > 32 ? std::clamp(tracks[up_track[i]].halow, 0.f, 1.f)
+                                                  : (i < 16 ? 1.f : 0.f);
+      if (light_mainw[i] > 0.f && i < 64) {
+        n_main = i + 1;
+      }
+    }
+    if (n > 0) {
+      n_main = std::max(n_main, 1);  // (the composite's test for any light at all)
     }
     {
       // the strongest few back in world space for the smoke particles, drawn next frame
@@ -3557,69 +3730,248 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       glUniform4fv(glGetUniformLocation(id, "spot_pos"), kSpots, spot_pos);
       glUniform4fv(glGetUniformLocation(id, "spot_dir"), kSpots, spot_dir);
     }
-    glUniform1i(glGetUniformLocation(id, "light_count"), n);
+    glUniform1i(glGetUniformLocation(id, "light_count"), n_main);
     ENH_CPU_SPLIT("dark+beacons");
-    // the screen tiles' masks, uploaded after the beacons: per 32x18 tile r = the lights that may
-    // reach it, g/b = the beacons 0-31/32-63 whose point and halo may show in it
+    // the screen tiles' masks, uploaded after the beacons: per 32x18 tile r = the lights 0-31 that may
+    // reach it, a = 32-63, g/b = the beacons 0-31/32-63 whose point and halo may show in it; below
+    // them, rows 18-35, rgb = the lights 64-159, a = the lit signs' quads that may show in it; below
+    // those the lights by depth (rows 36-37, a slice a column)
     constexpr int kTx = 32, kTy = 18;
-    uint32_t tile_bits[kTx * kTy * 4] = {};
-    int tile_flags = 0;  // 1 lights, 2 beacons (light_tiles_on)
+    constexpr int kZRow = 2 * kTy, kTilesH = kZRow + 2;
+    constexpr int kSigns = 32, kZBins = kTx;
+    static uint32_t tile_bits[kTx * kTilesH * 4];
+    std::memset(tile_bits, 0, sizeof(tile_bits));
+    int tile_flags = 0;  // (light_tiles_on) 2 beacons, 4 the lights by depth, 8 rows 18-35 used, 16 lights past 127
+    // the lights themselves and the signs' quads: the composite's uniform block EnhLights (std140):
+    // light_pos[kLights], light_color[kLights], light_share[kLights] (x of the main lights' effects, y
+    // of the halos), sign_quad[3 * kSigns], light_fx_bits
+    constexpr int kBlockShare = kLights * 8, kBlockSigns = kLights * 12, kBlockBits = kBlockSigns + kSigns * 12;
+    static float light_block[kBlockBits + 4];
+    std::memset(light_block, 0, sizeof(light_block));
+    std::memcpy(light_block, pos, sizeof(float) * 4 * n);
+    std::memcpy(light_block + kLights * 4, color, sizeof(float) * 4 * n);
+    // (light_fx_bits: which of the first 64 lights the loops over the whole view take, so a pixel
+    // doesn't read the others' places to find out. xy: those with a glow in the air, the main lamps
+    // (not the big area lights, those would fill the whole view; nor a glowing surface's light, no
+    // bulb in the air above the lava); zw: those with a halo)
+    uint32_t fx_bits[4] = {};
+    for (int i = 0; i < n; i++) {
+      light_block[kBlockShare + i * 4] = light_mainw[i];
+      light_block[kBlockShare + i * 4 + 1] = light_halow[i];
+      if (i < 64 && std::abs(color[i * 4 + 3] - 1.25f) >= 0.1f) {
+        if (light_mainw[i] > 0.f && pos[i * 4 + 3] <= 20.f * kMeter) {
+          fx_bits[i / 32] |= 1u << (i % 32);
+        }
+        if (light_halow[i] > 0.f) {
+          fx_bits[2 + i / 32] |= 1u << (i % 32);
+        }
+      }
+    }
+    std::memcpy(light_block + kBlockBits, fx_bits, sizeof(fx_bits));
     {
       // light tiles (clustered lights, step 1): the screen in 32x18 tiles, per tile a mask of the
-      // lights whose sphere's projection may touch it, so the composite's main light loop runs only
-      // those. Conservative: the hull of the projected corners of each sphere's box; a sphere
-      // reaching the camera plane covers every tile. lights.tiles 0: off (every pixel, every light).
-      // Default on: the main loop, the metal highlights and the air glow/halo loops use it; at
-      // 2560x1600 Spargus 21h the composite 11.6 -> 11.0 ms, frames equal to the TAA noise
-      // The composite declares the uniforms only with ENH_LIGHT_TILES defined (uniform budget): without
-      // it these calls find location -1 and do nothing
+      // lights whose sphere's projection may touch it, so the composite's loops over the lights run
+      // only those. Conservative: the sphere's outline on the screen (per axis the two lines from the
+      // eye that touch its circle in that axis' plane) and half a tile; a sphere reaching the camera
+      // plane covers every tile. lights.tiles 0: every tile, every light.
+      // (the outline, not the hull of its box's corners as before: that gave a far light about twice
+      // the tiles. With each light's own reach below, Haven's port at 22h, 150 lights: a tile's
+      // lights 94 -> 46 on average)
+      // The main loop, the metal highlights and the air glow/halo loops use it; at 2560x1600 Spargus
+      // 21h the composite 11.6 -> 11.0 ms with 32 lights, frames equal to the TAA noise
       static const EnhancedTune t_tiles("lights.tiles", 1.f);
       const bool tiles_on = t_tiles > 0.5f;
-      if (tiles_on) {
-        tile_flags |= 1;
-        const float fx = m_last_proj[2], fy = m_last_proj[3];
-        for (int i = 0; i < n; i++) {
-          const float* lp = pos + i * 4;
-          // (grown to what every loop over the lights reaches: highlights and the air's glow 1.6
-          // radii, the halo ~2.4 x its spread of at least 0.01 rad)
-          // (a fire under a roof, alpha 0.25, lights the floor out to tune_fire_floor radii: its
-          // tiles grow with it, or the pool ends in tile-shaped steps)
-          static const EnhancedTune t_fire_floor("shaders.tune_fire_floor", 3.f);
-          const bool roof_fire = std::abs(color[i * 4 + 3] - 0.25f) < 0.1f;
-          const float reach =
-              roof_fire ? std::max(1.6f, 1.07f * std::min((float)t_fire_floor, 3.f)) : 1.6f;
-          const float r = std::max(reach * lp[3],
-                                   0.03f * std::sqrt(lp[0] * lp[0] + lp[1] * lp[1] + lp[2] * lp[2]));
-          int x0 = 0, x1 = kTx - 1, y0 = 0, y1 = kTy - 1;
-          if (lp[2] - r > 0.1f * kMeter) {
-            float u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
-            for (int k = 0; k < 8; k++) {
-              const float x = lp[0] + ((k & 1) ? r : -r);
-              const float y = lp[1] + ((k & 2) ? r : -r);
-              const float z = lp[2] + ((k & 4) ? r : -r);
-              const float u = 0.5f * fx * x / z + 0.5f, v = 0.5f * fy * y / z + 0.5f;
-              u0 = std::min(u0, u);
-              u1 = std::max(u1, u);
-              v0 = std::min(v0, v);
-              v1 = std::max(v1, v);
-            }
-            // (half a tile of margin: the TAA's jitter, rounding)
-            x0 = std::max((int)std::floor(u0 * kTx - 0.5f), 0);
-            x1 = std::min((int)std::floor(u1 * kTx + 0.5f), kTx - 1);
-            y0 = std::max((int)std::floor(v0 * kTy - 0.5f), 0);
-            y1 = std::min((int)std::floor(v1 * kTy + 0.5f), kTy - 1);
+      const float fx = m_last_proj[2], fy = m_last_proj[3];
+      struct Span {
+        int x0, x1, y0, y1;
+      };
+      const auto tile_span = [&](const float* c, float r) {
+        Span s{0, kTx - 1, 0, kTy - 1};
+        if (tiles_on && c[2] - r > 0.1f * kMeter) {
+          // (a: the middle on this axis, f: the projection's scale. The tangents' slopes are
+          // tan(atan(a / z) -+ asin(r / dist)); their denominators stay above 0 while z > r, and one
+          // near 0, a line nearly along the image plane, is the screen's edge and beyond)
+          const float z = c[2];
+          const auto outline = [&](float a, float f, float& lo, float& hi) {
+            const float t = std::sqrt(std::max(a * a + z * z - r * r, 0.f));
+            const float d0 = z * t + r * a, d1 = z * t - r * a;
+            const float tiny = 1e-6f * z * z;
+            const float e0 = 0.5f * f * (d0 > tiny ? (a * t - r * z) / d0 : -1e6f) + 0.5f;
+            const float e1 = 0.5f * f * (d1 > tiny ? (a * t + r * z) / d1 : 1e6f) + 0.5f;
+            lo = std::min(e0, e1);
+            hi = std::max(e0, e1);
+          };
+          float u0, u1, v0, v1;
+          outline(c[0], fx, u0, u1);
+          outline(c[1], fy, v0, v1);
+          // (half a tile of margin: the TAA's jitter, rounding)
+          s.x0 = std::max((int)std::floor(u0 * kTx - 0.5f), 0);
+          s.x1 = std::min((int)std::floor(u1 * kTx + 0.5f), kTx - 1);
+          s.y0 = std::max((int)std::floor(v0 * kTy - 0.5f), 0);
+          s.y1 = std::min((int)std::floor(v1 * kTy + 0.5f), kTy - 1);
+        }
+        return s;
+      };
+      for (int i = 0; i < n; i++) {
+        const float* lp = pos + i * 4;
+        // (grown to what the loops over the lights reach: its own light 1 radius; the highlights on
+        // metal and its glow in the air up to 1.6 by its share of the main lights' effects, as the
+        // composite takes them (light_share.x: the many small lights past the main ones hold 2.5
+        // times fewer tiles); a halo ~2.4 x its spread of at least 0.01 rad)
+        // (a fire under a roof, alpha 0.25, lights the floor out to tune_fire_floor radii: its
+        // tiles grow with it, or the pool ends in tile-shaped steps)
+        static const EnhancedTune t_fire_floor("shaders.tune_fire_floor", 3.f);
+        const bool roof_fire = std::abs(color[i * 4 + 3] - 0.25f) < 0.1f;
+        const float reach = std::max(1.f + 0.6f * light_mainw[i],
+                                     roof_fire ? 1.07f * std::min((float)t_fire_floor, 3.f) : 0.f);
+        const float r = std::max(reach * lp[3],
+                                 light_halow[i] > 0.f
+                                     ? 0.03f * std::sqrt(lp[0] * lp[0] + lp[1] * lp[1] + lp[2] * lp[2])
+                                     : 0.f);
+        const Span s = tile_span(lp, r);
+        const int word = i / 32;
+        const int row0 = word < 2 ? 0 : kTy;
+        const int chan = word == 0 ? 0 : (word == 1 ? 3 : word - 2);
+        for (int ty = s.y0; ty <= s.y1; ty++) {
+          for (int tx = s.x0; tx <= s.x1; tx++) {
+            tile_bits[((row0 + ty) * kTx + tx) * 4 + chan] |= 1u << (i % 32);
           }
-          for (int ty = y0; ty <= y1; ty++) {
-            for (int tx = x0; tx <= x1; tx++) {
-              tile_bits[(ty * kTx + tx) * 4] |= 1u << i;
+        }
+        // (clustered lights, step 2: the same by depth. The view's depth in kZBins slices, 4 an
+        // octave from 1 m (the first holds all that is nearer, the last all past 215 m), each the
+        // lights whose reach touches it. A street's lamps stand in a row behind one another and all
+        // fall on the same tiles: a surface takes its tile's and its slice's lights together, the
+        // main loop and the metal highlights. The glow in the air runs along the whole ray: the tile's.
+        // (lights.zbins 0: off, the composite reads no slice. Worth its fetch with few lights too: 21
+        // lights in Haven's slums at 22h, 2560x1600, the composite 12.7 -> 12.5 ms)
+        static const EnhancedTune t_zbins("lights.zbins", 1.f);
+        if (tiles_on && t_zbins > 0.5f) {
+          tile_flags |= 4;
+          const auto zbin = [&](float z) {
+            return std::clamp((int)std::floor(std::log2(std::max(z, kMeter) / kMeter) * 4.f), 0, kZBins - 1);
+          };
+          if (lp[2] + r > 0.f) {
+            for (int b = zbin(lp[2] - r); b <= zbin(lp[2] + r); b++) {
+              tile_bits[((kZRow + word / 4) * kTx + b) * 4 + word % 4] |= 1u << (i % 32);
             }
           }
         }
       }
+      // the lit signs' quads (the posters: EnhancedGlowLights.h), the nearest kSigns before the
+      // camera, in view space: where the composite keeps the glow lights off the sign's own picture
+      int n_quads = 0;
+      if (sign_quads) {
+        struct Near {
+          float d2, r;
+          float v[3];
+          const EnhancedSignQuad* q;
+        };
+        std::vector<Near> nearest;
+        const auto len = [](const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
+        for (const auto& q : *sign_quads) {
+          Near e;
+          e.q = &q;
+          for (int col = 0; col < 3; col++) {
+            e.v[col] = (q.pos[0] - cam.trans[0]) * cam.rot[0][col] + (q.pos[1] - cam.trans[1]) * cam.rot[1][col] +
+                       (q.pos[2] - cam.trans[2]) * cam.rot[2][col];
+          }
+          e.r = len(q.half_x) + len(q.half_y);
+          if (e.v[2] + e.r < 0.1f * kMeter) {
+            continue;  // (behind the camera)
+          }
+          e.d2 = e.v[0] * e.v[0] + e.v[1] * e.v[1] + e.v[2] * e.v[2];
+          nearest.push_back(e);
+        }
+        if (nearest.size() > (size_t)kSigns) {
+          std::partial_sort(nearest.begin(), nearest.begin() + kSigns, nearest.end(),
+                            [](const Near& a, const Near& b) { return a.d2 < b.d2; });
+          nearest.resize(kSigns);
+        }
+        for (const auto& e : nearest) {
+          // (its middle and how much it keeps out; each half side over its length squared: the
+          // composite's dot with it is 1 at the quad's edge)
+          float rec[3][4] = {{e.v[0], e.v[1], e.v[2], e.q->keep}, {}, {}};
+          bool flat = false;
+          for (int side = 0; side < 2; side++) {
+            const float* h = side == 0 ? e.q->half_x : e.q->half_y;
+            const float l2 = h[0] * h[0] + h[1] * h[1] + h[2] * h[2];
+            flat = flat || l2 < 1.f;
+            for (int col = 0; col < 3; col++) {
+              rec[1 + side][col] =
+                  (h[0] * cam.rot[0][col] + h[1] * cam.rot[1][col] + h[2] * cam.rot[2][col]) / std::max(l2, 1.f);
+            }
+          }
+          if (flat) {
+            continue;
+          }
+          for (int row = 0; row < 3; row++) {
+            std::memcpy(&light_block[kBlockSigns + (n_quads * 3 + row) * 4], rec[row], sizeof(float) * 4);
+          }
+          const Span s = tile_span(e.v, e.r);
+          for (int ty = s.y0; ty <= s.y1; ty++) {
+            for (int tx = s.x0; tx <= s.x1; tx++) {
+              tile_bits[((kTy + ty) * kTx + tx) * 4 + 3] |= 1u << n_quads;
+            }
+          }
+          n_quads++;
+        }
+      }
+      // (the block, on binding 3: 0 is the collision view's, 1 and 2 the bones'. 160 lights, where the
+      // 32 as uniforms held 64 of the composite's 1024 constant registers; and a pixel reads a member
+      // as fast, which a texel was not: with the lights in the tiles' texture the same 21 lights took
+      // the composite from 12.3 to 13.2 ms at 2560x1600)
+      {
+        static GLuint light_ubo = 0;
+        const bool fresh = !light_ubo;
+        if (fresh) {
+          glGenBuffers(1, &light_ubo);
+        }
+        glBindBuffer(GL_UNIFORM_BUFFER, light_ubo);
+        if (fresh) {
+          glBufferData(GL_UNIFORM_BUFFER, sizeof(light_block), nullptr, GL_DYNAMIC_DRAW);
+        }
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(light_block), light_block);
+        glBindBuffer(GL_UNIFORM_BUFFER, 0);
+        glBindBufferBase(GL_UNIFORM_BUFFER, 3, light_ubo);
+      }
+      // (and v0.17.4's composite still runs here, its file put in this one's place with the shader hot
+      // reload and lights.max 32: it reads its 32 lights as uniforms and bit 1 of the flags, the
+      // lights' masks are filled. This one has neither, and the two calls do nothing. One's cost
+      // against the other's in one run)
+      glUniform4fv(glGetUniformLocation(id, "light_pos"), 32, pos);
+      glUniform4fv(glGetUniformLocation(id, "light_color"), 32, color);
+      tile_flags |= 1;
+      if (n > 64 || n_quads > 0) {
+        tile_flags |= 8;
+      }
+      if (n > 128) {
+        tile_flags |= 16;
+      }
+      // (lights.stab_log: how many lights a tile's pixels go through)
+      static const EnhancedTune t_stab_tiles("lights.stab_log", 0.f);
+      if (t_stab_tiles > 0.f) {
+        auto& st = g_light_stab;
+        const auto bits = [](uint32_t v) {
+          int c = 0;
+          for (; v; v &= v - 1) {
+            c++;
+          }
+          return c;
+        };
+        for (int ty = 0; ty < kTy; ty++) {
+          for (int tx = 0; tx < kTx; tx++) {
+            const uint32_t* a = &tile_bits[(ty * kTx + tx) * 4];
+            const uint32_t* b = &tile_bits[((kTy + ty) * kTx + tx) * 4];
+            const int c = bits(a[0]) + bits(a[3]) + bits(b[0]) + bits(b[1]) + bits(b[2]);
+            st.tile_sum += c;
+            st.tile_max = std::max(st.tile_max, c);
+          }
+        }
+        st.tile_n += kTx * kTy;
+        st.quads = std::max(st.quads, n_quads);
+      }
     }
     glUniform4fv(glGetUniformLocation(id, "lantern"), 1, m_lantern);
-    glUniform4fv(glGetUniformLocation(id, "light_pos"), kLights, pos);
-    glUniform4fv(glGetUniformLocation(id, "light_color"), kLights, color);
     {
       // lamps' shadow maps (lights.shadow_maps): the shadow casters (the steady set of up to 8
       // lamps, see Steady lights) back in the world for next frame's pass, strongest first; this
@@ -3925,14 +4277,17 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           lg::info("[enhanced] lightstab tag {} cand {} inview {} used {} over32 {} new {} newnear {} "
                    "newpop {} newvis {} gone {} capdrop {} jump {:.3f} jumps {} mjumps {} cast {} castpop {} "
                    "mapsw {} assigns {} forgot {} frames {} swaps {} castvis {} mapsw2 {} nearmiss {} "
-                   "cpu_us {:.1f} cjoin {} cdrop {} cseat {} cweak {}",
+                   "cpu_us {:.1f} cjoin {} cdrop {} cseat {} cweak {} game {} tile {:.1f} tilemax {} quads {}",
                    (int)(float)t_tag, st.cand, st.inview, st.used, st.over32, st.nw, st.newnear,
                    st.newpop, st.newvis, st.gone, st.capdrop, st.jump, st.jumps, st.mjumps, st.cast, st.castpop,
                    st.mapsw,
                    m_lamp_assigns >= st.assigns0 ? m_lamp_assigns - st.assigns0 : m_lamp_assigns,
                    st.forgot, st.frames, st.swaps, st.castvis, st.mapsw2, st.nearmiss,
                    st.cpu_n ? st.cpu_ns / st.cpu_n / 1000.0 : 0.0, st.cjoin, st.cdrop, st.cseat,
-                   st.cweak);
+                   st.cweak, std::max(st.game, lamps), st.tile_n > 0.0 ? st.tile_sum / st.tile_n : 0.0,
+                   st.tile_max, st.quads);
+          st.game = st.tile_max = st.quads = 0;
+          st.tile_sum = st.tile_n = 0.0;
           st.swaps = st.castvis = st.mapsw2 = st.nearmiss = st.cpu_n = 0;
           st.cjoin = st.cdrop = st.cseat = st.cweak = 0;
           st.cpu_ns = 0.0;
@@ -4027,15 +4382,15 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     }
     ENH_CPU_SPLIT("b2003");
     {
-      // (as a 32x18 integer texture on unit 28: as uniforms they took the composite past NVIDIA's
+      // (as a 32x38 integer texture on unit 28: as uniforms the masks took the composite past NVIDIA's
       // 1024 constant registers)
-      if (tile_flags) {
+      {
         static GLuint tiles_tex = 0;
         glActiveTexture(GL_TEXTURE28);
         if (!tiles_tex) {
           glGenTextures(1, &tiles_tex);
           glBindTexture(GL_TEXTURE_2D, tiles_tex);
-          glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32UI, kTx, kTy, 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
+          glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32UI, kTx, kTilesH, 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
                        nullptr);
           glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
           glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -4043,7 +4398,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         glBindTexture(GL_TEXTURE_2D, tiles_tex);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kTx, kTy, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kTx, kTilesH, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
                         tile_bits);
         glActiveTexture(GL_TEXTURE0);
         glUniform1i(glGetUniformLocation(id, "tex_T28"), 28);
