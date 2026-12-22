@@ -1621,7 +1621,7 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
     glUniform1f(glGetUniformLocation(id, "sky_copy"), sky ? (fx ? 2.f : 1.f) : 0.f);
   }
   glUniform1f(glGetUniformLocation(id, "chroma"), m_chroma);
-  glUniform1f(glGetUniformLocation(id, "dawn_fog"), m_dawn_fog);
+  glUniform1f(glGetUniformLocation(id, "dawn_fog"), m_dawn_fog * on);
   glUniform1f(glGetUniformLocation(id, "cloud_rays"), m_settings.cloud_rays);
   {
     // Jak in view space (last frame's camera: close enough for "the pixels around him")

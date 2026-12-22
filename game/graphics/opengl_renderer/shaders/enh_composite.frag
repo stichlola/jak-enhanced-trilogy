@@ -6514,7 +6514,9 @@ void composite_unused() {
     bolt_light = max(bolt_light, sky_lightning(ray, pixel_rad));
   }
   // the night sky: stars, the moon, a city's glow (over the game's sky)
-  if (clouds.w > 0.01 && z == 0.0 && WS_DRY) {
+  // (z is 0 everywhere when no depth was copied this frame, tex_T3 the 1x1 black texture: the
+  // occlusion off, as in the Performance preset. The stars lay over the whole city)
+  if (clouds.w > 0.01 && z == 0.0 && textureSize(tex_T3, 0).x > 1 && WS_DRY) {
     vec3 base = c;
     c *= 1.0 - 0.75 * night_dark.x;
     c += night_sky(ray, base, pixel_rad);
