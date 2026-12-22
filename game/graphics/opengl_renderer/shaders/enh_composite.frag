@@ -209,6 +209,7 @@ const float WATER_F0 = 0.04;          // the water's reflectance head-on (was 0.
 const float WATER_SKY_MIN = 0.08;     // the reflection's least weight, also seen from above (was 0)
 const float WATER_GRAZE = 0.8;        // grazing, the reflection's strength setting gives way to a full mirror by this share (was 0)
 const float WATER_SCATTER = 0.06;     // the sky's light scattered in the water's body (was 0)
+const float WATER_LOW_SHADE = 0.5;    // in the low sun's shade (dusk, dawn) the water's body dimmer by this share, as the yard around it (was 0)
 const float WATER_CLEAR_M = 0.9;      // the sea: the bed shows through this many meters (was 0.35)
 const float WATER_CLEAR_K = 0.75;     // ...at most this clear (was 0.6)
 const float WATER_NEAR_A = 14.0;      // m: the shallows' clearness fades from here (was 8; the near sea's cells end at 24 m)
@@ -3963,6 +3964,16 @@ void composite_unused() {
       body_col += sky_color(up_view) * (WATER_SCATTER * (1.0 - wsh) * (1.0 - clouds.w));
     }
     vec3 body = night_dim(body_col * shade) * (1.0 - shadow_strength * k_water_shade * wsh);
+    // (in the low sun's shade as dim as the yard around it: there the scene goes down to 0.7x the
+    // game's color, the body kept its noon strength and a courtyard pool stood out light blue, 1.8x
+    // the wall it mirrors (Haven's slums 18h; vanilla 0.84x). By the sun's height and by the clock,
+    // as the scene's own dusk shade; the open sea, out of the shade, keeps its look)
+    // (a constant and a test switch, tune_water_dbg 74: off; no uniform, the merged composite is at
+    // NVIDIA's 1024 constant registers)
+    if (abs(tune_water_dbg - 74.0) > 0.5) {
+      body *= 1.0 - WATER_LOW_SHADE * wsh *
+                        max(1.0 - smoothstep(0.08, 0.35, world_dir(sun_dir.xyz).y), dusk);
+    }
     // (at night no darker than a share of the game's own water there: a canal between walls in
     // Haven's slums 22h was night-dimmed to black, its walls reflected dark too, a black hole beside
     // the lit pavement, ~0.26x vanilla's luma where the open harbour keeps 0.77x)
