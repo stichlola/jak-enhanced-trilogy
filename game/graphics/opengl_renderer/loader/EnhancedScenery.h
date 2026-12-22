@@ -57,11 +57,9 @@ void enhanced_draw_scenery(const tfrag3::TieTree& tree,
 math::Vector2f enhanced_scenery_fade(const tfrag3::ShrubTree& tree);
 // (tfrag3's enh_lod for a TIE tree)
 math::Vector2f enhanced_scenery_fade(const tfrag3::TieTree& tree);
-// how far from the camera a TIE tree's models are drawn, game units (0: none): a wind instance
-// with a model (TieTree::enh_wind_replaced, its sphere) isn't drawn within this plus its radius
-float enhanced_scenery_reach(const tfrag3::TieTree& tree);
-// (the same band for a tree's protos whose model has a far picture: out to the pictures' reach,
-// whatever the level's other models have. Flagged 11 in the normal's spare bits, the others 01)
+// (the same band for a tree's protos whose model has a far picture: farther, whatever the level's
+// other models have. Flagged 11 in the normal's spare bits, the others 01; a wind instance:
+// TieTree::enh_wind_far)
 math::Vector2f enhanced_scenery_fade_far(const tfrag3::TieTree& tree);
 
 // the crush map (where the grass still lies after someone went through), updated once a frame:

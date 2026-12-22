@@ -41,6 +41,10 @@ namespace {
 constexpr float kMeter = 4096.f;
 constexpr int kFarLods = 1;  // far versions per model, each drawn over one more detailed distance
 constexpr float kImpReach = 500.f;  // m: the impostors (past the far versions) reach this far
+// m: a tree's model with a far picture never turns back into the game's own tree while it can be made
+// out. Over the crossfade both show, each through the other's holes: not seen on a rock, on a tree of
+// another shape a doubled, stippled one (there are at most some hundreds: a quad each)
+constexpr float kTreeReach = 1500.f;
 constexpr float kTiltedReach = 250.f;  // m: how far a tilted copy keeps its far version
 constexpr float kThinKeep = 0.5f;  // the share of impostors left at kImpReach (thinned from half way)
 constexpr int kImpGrid = 12;  // impostor atlas: views per side (tools/blender/grass_variants.py)
@@ -102,9 +106,8 @@ struct Batch {
   DrawMode mode;
   bool foliage = false;
   bool sways = false;  // a tree's model, by its own wind weights (as the placed ones)
-  // a tree's model with a far picture: drawn out to kImpReach, its protos hidden that far, also
-  // where the level's other models have none (a rock back to its proto at 240 m isn't seen, a palm
-  // turning into another tree is)
+  // a tree's model with a far picture: drawn out to kTreeReach, its protos and wind instances hidden
+  // that far, whatever the level's other models have
   bool far_imp = false;
   bool stone = false;  // a stone's model: tagged rock for the post pass (its detail and light)
   int proto = -1;      // TIE: its proto, which the game can hide (else -1)
@@ -118,7 +121,6 @@ struct Batch {
 struct SceneryTree {
   std::vector<Batch> batches;
   bool impostors = false;  // every model has one: the game's protos only past kImpReach
-  bool wind_far = false;   // TIE: the wind instances' models all have one (their batches' far_imp)
 };
 
 // the scenery trees loaded: their stones collide as the placed objects (enhanced_collide_tris);
@@ -847,11 +849,10 @@ void prepare_tree(tfrag3::ShrubTree& tree,
 
 // The same for a TIE tree: crates, barrels, lamps, small rocks. Each copy of a proto has a matrix of
 // its own, its strips cut into several matrix groups; which proto they are comes from the draws.
-// Not for: protos in the wind (their draws are instanced, not in static_draws) or with an
-// environment map or in the water (other shaders, that don't know the crossfade)
-// A TIE tree's protos with detailed models. Its static protos (a copy: the matrix groups of one
-// matrix) and the ones in the wind (tie-wind instances: the levels keep no proto name for those,
-// only their textures, so they're listed as "wind:<texture>"). A proto listed under "with" brings
+// Not for: protos with an environment map or in the water (other shaders, that don't know the
+// crossfade).
+// The protos in the wind (tie-wind instances, their draws apart from static_draws) have no name in
+// the levels, only their textures: they're listed as "wind:<texture>". A proto listed under "with" brings
 // its parts: a palm is a trunk, a head and leaves, each its own proto, a forest tree has its
 // foliage in the wind and its trunk not. The parts' copies that reach a copy of it through touching
 // boxes are hidden with it, and the model stands upright on its foot, as tall as them all.
@@ -1112,6 +1113,7 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
 
   auto data = std::make_shared<SceneryTree>();
   tree.enh_wind_replaced.assign(tree.wind_instance_info.size(), math::Vector4f(0, 0, 0, 0));
+  tree.enh_wind_far.assign(tree.wind_instance_info.size(), 0);
   std::map<std::pair<std::string, int>, size_t> batch_of;  // (proto, mesh) -> batch
   std::vector<math::Vector4f> piece_sphere(pieces.size(), math::Vector4f(0, 0, 0, 0));
   std::vector<int> piece_batch(pieces.size(), -1);
@@ -1139,12 +1141,18 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
         b.foliage = mesh.cutout;
         b.sways = mesh.cutout || mesh.has_wind;
         b.far_imp = !mesh.imp_rgba.empty() || mesh.imp_tex;
-        if (mesh.cutout && !b.mode.get_at_enable()) {
-          b.mode.enable_at();
+        // (the draw's settings are the game's foliage's: blended over what's behind it, which left
+        // the model's trunk see-through. Its own: opaque, in the depth buffer, cut out if it has holes)
+        b.mode.disable_ab();
+        b.mode.enable_depth_write();
+        b.mode.enable_zt();
+        b.mode.set_depth_test(GsTest::ZTest::GEQUAL);
+        b.mode.disable_decal();
+        b.mode.set_at(mesh.cutout);
+        if (mesh.cutout) {
           b.mode.set_alpha_test(DrawMode::AlphaTest::GEQUAL);
           b.mode.set_alpha_fail(GsTest::AlphaFail::KEEP);
           b.mode.set_aref(0x26);
-          b.mode.disable_ab();
         }
       }
       b.stone = !mesh.cutout && !b.sways &&
@@ -1248,26 +1256,23 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
 
   // the game's own go where the model is drawn. A static proto's vertices fade out: flagged in the
   // normal's 2 unused bits (normal_in.w in tfrag3.vert), which nothing else reads. A wind instance
-  // isn't drawn within the model's reach (Tie3::render_tree_wind): its model's sphere kept for that
-  // (the wind instances' reach is one for the tree: far only if all their models have a picture)
-  data->wind_far = wind_replaced > 0;
-  for (const auto& b : data->batches) {
-    data->wind_far = data->wind_far && (b.proto >= 0 || b.far_imp);
-  }
-  for (auto& b : data->batches) {
-    b.far_imp = b.far_imp && (b.proto >= 0 || data->wind_far);
-  }
+  // isn't drawn within the model's reach (Tie3::render_tree_wind): kept for that, the sphere of the
+  // model that stands in for it (a trunk's, if it's a part) and which reach that one has
+  int wind_hidden = 0;
   for (size_t pi = 0; pi < pieces.size(); pi++) {
     const auto& p = pieces[pi];
     const int owner = p.has_models ? (int)pi : p.anchor;
     if (owner < 0) {
       continue;
     }
+    const bool far_imp = piece_batch[owner] >= 0 && data->batches[piece_batch[owner]].far_imp;
     if (p.wind) {
       tree.enh_wind_replaced[p.instance] = piece_sphere[owner];
+      tree.enh_wind_far[p.instance] = far_imp;
+      wind_hidden++;
     } else {
-      // (01: back past the level's models' reach, 11: past the far pictures')
-      const u32 flag = piece_batch[owner] >= 0 && data->batches[piece_batch[owner]].far_imp ? 3u : 1u;
+      // (01: back past the level's models' reach, 11: past a tree's, kTreeReach)
+      const u32 flag = far_imp ? 3u : 1u;
       for (u32 g : p.groups) {
         for (u32 v = group_first[g]; v < group_first[g + 1] && v < verts.size(); v++) {
           verts[v].nor = (verts[v].nor & 0x3fffffffu) | (flag << 30);
@@ -1276,8 +1281,9 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
     }
   }
   if (wind_replaced || hidden_parts) {
-    lg::info("[enhanced] scenery: TIE tree {}: {} wind instances get a model, {} parts hidden with their tree",
-             tree_idx, wind_replaced, hidden_parts);
+    lg::info("[enhanced] scenery: TIE tree {}: {} wind instances get a model, {} parts hidden with their tree "
+             "({} of them in the wind)",
+             tree_idx, wind_replaced, hidden_parts, wind_hidden - wind_replaced);
   }
   data->impostors = !data->batches.empty();
   for (const auto& b : data->batches) {
@@ -1723,19 +1729,7 @@ math::Vector2f enhanced_scenery_fade_far(const tfrag3::TieTree& tree) {
   if (!tree.enh_scenery || g_enhanced_scenery_dist <= 0.f) {
     return math::Vector2f(0, 0);
   }
-  return math::Vector2f(kImpReach * kMeter * 0.85f, kImpReach * kMeter);
-}
-
-float enhanced_scenery_reach(const tfrag3::TieTree& tree) {
-  // (as draw_scenery's far_end)
-  static const EnhancedTune k_test_dist("scenery.test_dist", -1.f);
-  const float dist = k_test_dist >= 0.f ? (float)k_test_dist : g_enhanced_scenery_dist;
-  if (!tree.enh_scenery || dist <= 0.f) {
-    return 0.f;
-  }
-  const auto& data = *static_cast<const SceneryTree*>(tree.enh_scenery.get());
-  return data.impostors || data.wind_far ? kImpReach * kMeter
-                                         : dist * g_enhanced_scenery_scale * kMeter * kFarReach;
+  return math::Vector2f(kTreeReach * kMeter * 0.85f, kTreeReach * kMeter);
 }
 
 void enhanced_draw_scenery(const tfrag3::ShrubTree& tree,
@@ -1802,9 +1796,9 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
   const float tree_far_end = data.impostors ? kImpReach * kMeter : step * kFarReach;
   const auto& cam = settings.camera.trans;
   const auto tree_fade = scenery_fade(scenery);
-  const math::Vector2f far_fade = tree_fade.y() > 0.f
-                                      ? math::Vector2f(kImpReach * kMeter * 0.85f, kImpReach * kMeter)
-                                      : math::Vector2f(0, 0);
+  const math::Vector2f far_fade =
+      tree_fade.y() > 0.f ? math::Vector2f(kTreeReach * kMeter * 0.85f, kTreeReach * kMeter)
+                          : math::Vector2f(0, 0);
   using clock = std::chrono::steady_clock;
   static const auto start = clock::now();
   const float now = std::chrono::duration<float>(clock::now() - start).count();
@@ -1824,8 +1818,7 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
       continue;  // (the game has hidden this proto just now, as it's done with the level's own)
     }
     const int last = last_version(lib, b.mesh);
-    // (a tree with a far picture reaches as far as where every model has one)
-    const float far_end = b.far_imp ? kImpReach * kMeter : tree_far_end;
+    const float far_end = b.far_imp ? kTreeReach * kMeter : tree_far_end;
     const float thin_from = std::max(far_end * 0.5f, (kFarLods + 1.5f) * step);
     for (size_t i = 0; i < b.instances.size(); i++) {
       const auto& s = b.spheres[i];
@@ -1863,14 +1856,17 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
           // (scenery.coarse 1: past its far version's reach a stone's coarse version, not that
           // far version out to the tilted reach: 1190 copies of 1000 triangles each landing at the
           // desert's east cliffs)
-          coarse = k_coarse > 0.f && mesh.coarse >= 0;
+          // (a tree its far version: seen from the ground it's always from below its horizon, and a
+          // coarse version's few big leaves swapped with the picture's in holes)
+          coarse = b.far_imp || (k_coarse > 0.f && mesh.coarse >= 0);
           if (!coarse) {
             last_here = kFarLods;
           }
         }
       }
       // the slot a version goes to: a tilted copy's picture is its coarse version
-      auto slot = [&](int v) { return coarse && v == kImp ? kCoarse : v; };
+      const int held = b.far_imp ? kFarLods : kCoarse;
+      auto slot = [&](int v) { return coarse && v == kImp ? held : v; };
       int k = std::min((int)(d / st), last_here);
       if (last_here != last && d >= kImp * st) {
         tilt_held++;  // (a tilted copy kept a far version where it'd be a picture)
@@ -1891,11 +1887,11 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
         if (into_imp > 0.f) {
           inst.col[1][3] = std::min(into_imp / coarse_band, 1.f);
           inst.col[2][3] = -1.f;
-          out[kCoarse].push_back(inst);
+          out[held].push_back(inst);
           inst.col[2][3] = 1.f;
           out[kImp].push_back(inst);
         } else {
-          out[kCoarse].push_back(inst);
+          out[held].push_back(inst);
         }
       } else if (k == kImp && d > thin_from && s.w() < k_thin_size * kMeter) {
         // far out fewer copies (the ones a stable hash ranks last go first, fading out over a
@@ -1965,8 +1961,15 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
           const auto& b = data.batches[bi];
           const auto& mesh = lib.meshes[b.mesh];
           const int f = mesh.far_lod;
-          lg::info("[enhanced] scenery batch {}: {} tris {} / {}, radius {:.2f} m, copies {} / {} / {}",
-                   bi, mesh.file, mesh.indices.size() / 3,
+          // (and its nearest copy, m: where a level's models end)
+          float near2 = 1e30f;
+          for (const auto& s : b.spheres) {
+            const float dx = s.x() - cam.x(), dy = s.y() - cam.y(), dz = s.z() - cam.z();
+            near2 = std::min(near2, dx * dx + dy * dy + dz * dz);
+          }
+          lg::info("[enhanced] scenery batch {}: {}{} nearest {:.0f} m, tris {} / {}, radius {:.2f} m, "
+                   "copies {} / {} / {}",
+                   bi, mesh.file, b.far_imp ? " (far)" : "", std::sqrt(near2) / kMeter, mesh.indices.size() / 3,
                    f >= 0 ? lib.meshes[f].indices.size() / 3 : 0,
                    b.spheres.empty() ? 0.f : b.spheres[0].w() / kMeter, lib.copies[bi][0].size(),
                    lib.copies[bi][1].size(), lib.copies[bi][2].size());

@@ -1098,12 +1098,19 @@ void Tie3::render_tree_wind(int idx,
   const GLint paint_loc = glGetUniformLocation(wind_prog, "enh_tie_paint");
   glUniform1f(glGetUniformLocation(wind_prog, "enh_tie_time"), enh_t);
   glUniform4f(paint_loc, 0.f, 0.f, 0.f, 0.f);
-  // Enhanced: the instances a detailed model stands in for, and how far those are drawn
+  // Enhanced: the instances a detailed model stands in for, and the band where it hands over to
+  // them (0: a model of the level's, 1: a tree's with a far picture), as tfrag3's enh_lod(_far)
   const std::vector<math::Vector4f>* wind_replaced =
-      tree.source ? &tree.source->enh_wind_replaced : nullptr;
-  const float replaced_reach =
-      wind_replaced && !wind_replaced->empty() ? enhanced_scenery_reach(*tree.source) : 0.f;
+      tree.source && !tree.source->enh_wind_replaced.empty() ? &tree.source->enh_wind_replaced
+                                                             : nullptr;
+  const std::array<math::Vector2f, 2> replaced_band = {
+      wind_replaced ? enhanced_scenery_fade(*tree.source) : math::Vector2f(0, 0),
+      wind_replaced ? enhanced_scenery_fade_far(*tree.source) : math::Vector2f(0, 0)};
   const auto& cam_pos = settings.camera.trans;
+  const GLint band_loc = glGetUniformLocation(wind_prog, "enh_tie_band");
+  const GLint inst_loc = glGetUniformLocation(wind_prog, "enh_tie_inst");
+  glUniform2f(band_loc, 0.f, 0.f);
+  bool in_band = false;
 
   for (size_t draw_idx = 0; draw_idx < tree.wind_draws->size(); draw_idx++) {
     const auto& draw = tree.wind_draws->operator[](draw_idx);
@@ -1131,16 +1138,38 @@ void Tie3::render_tree_wind(int idx,
         continue;  // invisible, skip.
       }
       // Enhanced: a detailed model stands in for this instance here (EnhancedScenery)
-      if (replaced_reach > 0.f && grp.instance_idx < wind_replaced->size()) {
+      // out to its band, over which the two show in each other's holes (tie_wind.frag)
+      math::Vector2f band(0, 0);
+      if (wind_replaced && grp.instance_idx < wind_replaced->size()) {
         const auto& s = (*wind_replaced)[grp.instance_idx];
-        if (s.w() > 0.f) {
+        const auto& b = replaced_band[tree.source->enh_wind_far[grp.instance_idx] ? 1 : 0];
+        if (s.w() > 0.f && b.y() > 0.f) {
           const float dx = s.x() - cam_pos.x(), dy = s.y() - cam_pos.y(), dz = s.z() - cam_pos.z();
-          const float reach = replaced_reach + s.w();
-          if (dx * dx + dy * dy + dz * dz <= reach * reach) {
+          const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+          if (d + s.w() <= b.x()) {
             off += grp.num;
             continue;
           }
+          if (d - s.w() < b.y()) {
+            band = b;
+          }
         }
+      }
+      if (band.y() > 0.f) {
+        // (its place, from the camera: tie_wind.vert only knows the screen's)
+        const auto& m = tree.instance_info->at(grp.instance_idx).matrix;
+        float inst[16];
+        for (int c = 0; c < 4; c++) {
+          for (int r = 0; r < 3; r++) {
+            inst[c * 4 + r] = m[c][r] - (c == 3 ? cam_pos[r] : 0.f);
+          }
+          inst[c * 4 + 3] = c == 3 ? 1.f : 0.f;
+        }
+        glUniformMatrix4fv(inst_loc, 1, GL_FALSE, inst);
+      }
+      if (band.y() > 0.f || in_band) {
+        glUniform2f(band_loc, band.x(), band.y());
+        in_band = band.y() > 0.f;
       }
 
       glUniformMatrix4fv(glGetUniformLocation(render_state->shaders[shader_id].id(), "camera"), 1,

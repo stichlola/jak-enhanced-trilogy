@@ -22,6 +22,12 @@ uniform vec4 enh_tie_frond;
 // moves (0: none), y the trunk shear (m per m), z the origin's height over the foot (m), w 1 = leaves
 uniform vec4 enh_tie_paint;
 
+// Enhanced: a detailed model stands in for this instance up to here (Tie3::render_tree_wind): the
+// band it hands over in (game units from the camera, 0 = none), and the instance's place there
+uniform vec2 enh_tie_band = vec2(0.0);
+uniform mat4 enh_tie_inst;
+out vec3 enh_tie_pos;  // from the camera
+
 out vec4 fragment_color;
 out vec3 tex_coord;
 out float fogginess;
@@ -47,6 +53,7 @@ void main() {
       p.y += bob * 0.6 * r * enh_tie_frond.z * 4096.0;
     }
   }
+  enh_tie_pos = enh_tie_band.y > 0.0 ? (enh_tie_inst * vec4(p, 1.0)).xyz : vec3(0.0);
   vec4 transformed = -camera[3];
   transformed -= camera[0] * p.x;
   transformed -= camera[1] * p.y;

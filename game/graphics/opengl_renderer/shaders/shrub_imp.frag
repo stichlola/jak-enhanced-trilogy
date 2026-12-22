@@ -92,6 +92,11 @@ void main() {
   if (dot(n, enh_imp_view) < 0.0) {
     n = -n;
   }
+  // (in the rain, turned toward the camera where it looks away: the post pass's wet sheen grows at
+  // grazing angles, and here those are the outlines of the leaves in the picture: drawn in white)
+  if (enh_wet > 0.0 && enh_stone < 0.5) {
+    n = normalize(n + enh_imp_view * enh_wet * 1.2 * (1.0 - clamp(dot(n, enh_imp_view), 0.0, 1.0)));
+  }
   // (0.97 long as shrub.frag's: not taken for a flame)
   enh_normal_out = vec4(normalize(enh_imp_turn * n) * (enh_stone > 0.5 ? 0.75 : 0.97) * 0.5 + 0.5, 1.0);
 
