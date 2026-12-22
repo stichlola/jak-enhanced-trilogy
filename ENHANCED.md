@@ -491,6 +491,20 @@ samplers). Cost probe: tuning `"debug": {"composite_probe": 1}` (each new value 
 boot keeps it off) times the composite with each `JAK_ENHANCED_COMPOSITE_OFF` group zeroed in turn,
 `JAK_ENHANCED_COMPOSITE_SLOT` seconds a slot (default 3).
 
+VRS rebuilt by the TAA (2026-12-22, `post.vrs_recon` 1; the menu's VRS switch, `vrs_on`, is still off by
+default). A coarse fragment used to shade the middle of its 2 or 4 pixels and give all of them that color:
+2-pixel cells on flat fine ground (Haven's port paving, the Hip Hog's paving), which no rate mask removed
+without losing the gain. Now it shades one of its pixels, another one each frame, and `enh_taa.frag` gives
+the frame to that pixel only; the others keep their history (while the picture moves they take what lies
+between the samples around). Luma steps inside the pixel pairs over those across them, 0.94 at full rate
+in all these views: Haven port 22h at auto level 5 0.57 before, 0.94 now; Hip Hog 22h 0.56 -> 0.94; Jak 1's
+start 0.73 -> 0.94. GPU at 2560x1600 (RTX 5070 Laptop), off -> on: Haven port 12h 22.1 -> 17.7 ms (45 ->
+56 fps), 22h 23.3 -> 16.1 (43 -> 60, the cap), Hip Hog 12h 23.7 -> 16.6 (42 -> 60), 22h 27.5 -> 18.6
+(36 -> 54). What is left: running, the coarse tiles are 1.5% softer by day and up to 7% at night. NVIDIA
+only (`GL_NV_shading_rate_image`). Tuning: `post.vrs` 2 turns it on whatever the menu says,
+`post.vrs_recon` 0 the old cells, `post.vrs_show` 2 / 3 full rate on the left half / every other block of
+8x8 tiles, `post.vrs_keep` and `post.vrs_clip` the history's weight and clipping.
+
 ### The nap's animations
 
 Jak lies down on his back, sleeps with a big cartoon breath, gets up and stretches: four Mixamo

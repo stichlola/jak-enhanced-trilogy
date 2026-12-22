@@ -505,6 +505,33 @@ uniform vec4 blast_dir[4];      // gun blasts: where it's fired (view space), w:
                                 // charged shot: wide, red going fuchsia at its edges)
 
 in vec2 tex_coord;
+// Variable rate shading, rebuilt by the TAA (post.vrs_recon; EnhancedPostScene.cpp's vrs). A coarse
+// fragment covers 2 or 4 pixels and its tex_coord and gl_FragCoord are their middle (a whole
+// number along a coarse axis; a full-rate fragment's ends in .5). When rebuilt it shades one of
+// those pixels instead, another one each frame, exactly as a full-rate fragment would: enh_taa.frag
+// gives that pixel this frame and leaves the others their history, so a still picture is the
+// full-rate one. vrs_at: where that pixel is from the middle, in pixels (x of a 2x2 fragment, y, x
+// of one that is only two wide); all 0: the middle, for all of them, as before. (From the vertex
+// shader's tune_vrs_px: this shader has no constant register left for one more uniform.)
+flat in vec3 vrs_at;
+// pixels from this fragment's middle to the pixel it shades (0 at full rate)
+vec2 vrs_px_off() {
+  vec2 coarse = step(fract(gl_FragCoord.xy), vec2(0.25));
+  return vec2(coarse.y > 0.5 ? vrs_at.x : vrs_at.z, vrs_at.y) * coarse;
+}
+vec2 vrs_tc;             // the shaded pixel's tex_coord (main sets it first of all)
+vec2 vrs_d = vec2(1.0);  // a pixel's share of the step to the next fragment: 0.5 along a coarse axis
+void vrs_shade_px() {
+  vrs_tc = tex_coord + vrs_px_off() * texel;
+  vrs_d = 1.0 - 0.5 * step(fract(gl_FragCoord.xy), vec2(0.25));
+}
+#define tex_coord vrs_tc
+// (a coarse fragment's neighbours are 2 pixels away: its derivatives are twice a pixel's, and what
+// is made from them (the specular's width from the normal's change, the water's and the facades'
+// footprints) came out wider in the coarse tiles than beside them. A pixel's again, rebuilt or not)
+#define dFdx(v) (dFdx(v) * vrs_d.x)
+#define dFdy(v) (dFdy(v) * vrs_d.y)
+#define fwidth(v) (abs(dFdx(v)) + abs(dFdy(v)))
 flat in float flare_vis;     // (enh_composite.vert: once a frame)
 flat in vec3 white_balance;
 out vec4 color;
@@ -524,8 +551,12 @@ float luma(vec3 c) {
 // interleaved gradient noise read at every other pixel along x is a slow ramp (0.11 a step, not
 // 0.55): the dither and every jittered tap turned into wavy bands on smooth dark surfaces. A coarse
 // fragment takes its own cell of the coarse grid instead (full rate: gl_FragCoord as before).
+// (rebuilt by the TAA, vrs_at: the pixel it shades, so its noise is the full-rate one)
 vec2 noise_px() {
   vec2 fc = gl_FragCoord.xy;
+  if (vrs_at.y != 0.0) {
+    return fc + vrs_px_off();
+  }
   return mix(fc, fc * 0.5, step(fract(fc), vec2(0.25)));
 }
 
@@ -3233,6 +3264,7 @@ float cloud_rays_lit(vec2 at) {
 }
 
 void main() {
+  vrs_shade_px();
 #ifdef ENH_CLOUD_ONLY
   // (the slim cloud program, enh_clouds: everything below is compiled out, so the march gets the
   // registers it needs, not the whole composite's)

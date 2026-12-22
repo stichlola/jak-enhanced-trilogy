@@ -164,6 +164,12 @@ void main() {
   if (force >= 0) {
     rate = uint(force);
   }
+  // (tests, post.vrs_show. 2: the left half of the screen stays at full rate, to compare the two
+  // in one picture; 3: every other block of 8x8 tiles does, so both cover the same kind of picture
+  // in any one frame and can be measured against each other while the camera moves)
+  if ((show == 2 && t.x * 2 < tiles.x) || (show == 3 && (((t.x >> 3) + (t.y >> 3)) & 1) == 0)) {
+    rate = 0u;
+  }
   if (stats == 1) {
     atomicAdd(counts[min(rate, 7u)], 1u);
   }

@@ -12,6 +12,13 @@ uniform float lens_flare;
 uniform int cloud_pass;
 
 out vec2 tex_coord;
+// Variable rate shading rebuilt by the TAA (post.vrs_recon; enh_composite.frag's vrs_at): which of
+// its pixels a coarse fragment shades this frame, in pixels from its middle (x of a 2x2 fragment,
+// y, x of one that is only two wide). A fragment coarse along one axis takes each of its two pixels
+// every other frame; a 2x2 one goes round its four. tune_vrs_px: 1 + the frame's turn 0..3, set by
+// the renderer every frame; 0: not rebuilt.
+uniform float tune_vrs_px = 0.0;
+flat out vec3 vrs_at;
 // (the same for every pixel of the frame: read once here, not per pixel in the fragment shader)
 flat out float flare_vis;      // how much of the sun shows, for the lens flare
 flat out vec3 white_balance;   // the scene's average color brought to grey
@@ -23,6 +30,12 @@ float luma(vec3 c) {
 void main() {
   gl_Position = vec4(position_in, 0, 1.0);
   tex_coord = (position_in + vec2(1.0, 1.0)) * 0.5;
+  vrs_at = vec3(0.0);
+  if (tune_vrs_px > 0.5) {
+    int turn = int(tune_vrs_px + 0.5) - 1;
+    float odd = (turn & 1) != 0 ? 0.5 : -0.5;
+    vrs_at = vec3(turn == 1 || turn == 2 ? 0.5 : -0.5, odd, odd);
+  }
 
   flare_vis = 0.0;
   white_balance = vec3(1.0);

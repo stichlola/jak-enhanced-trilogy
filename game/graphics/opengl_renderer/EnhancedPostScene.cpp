@@ -68,10 +68,16 @@ LagProbe g_lag_start{"start"}, g_lag_composite{"composite"}, g_lag_blit{"blit"},
 // or 2x2 pixels looks the same. enh_vrs.comp picks the rate per 16x16 tile from this frame's game
 // picture and depth and last frame's finished picture (the composite's own detail). post.vrs 1:
 // adaptive; post.vrs_force n (0..6: 1x1, 2x1, 1x2, 2x2, 4x4, ...) the same rate everywhere (test);
-// post.vrs_show 1: the coarse tiles drawn 4x4, as blocks; post.vrs_edge / post.vrs_tex /
-// post.vrs_depth: the steps that need full rate (one luma step, the tile's mean luma step, a
-// relative depth step; 0 = depth not used). post.vrs_log 1: "[enhanced] vrs" in the log every
-// 5 s, share of the tiles at each rate (it waits for the GPU: test only).
+// post.vrs_show 1: the coarse tiles drawn 4x4, as blocks (2: the left half of the picture at full
+// rate; 3: every other block of 8x8 tiles at full rate, both ways side by side in one frame);
+// post.vrs_edge / post.vrs_tex / post.vrs_depth: the steps that need full rate (one luma step,
+// the tile's mean luma step, a relative depth step; 0 = depth not used). post.vrs_log 1:
+// "[enhanced] vrs" in the log every 5 s, share of the tiles at each rate (it waits for the GPU:
+// test only).
+// The menu's switch (m_settings.vrs, saved as "vrs_on") is off by default; post.vrs 2 turns it on
+// whatever the switch says (tests). A coarse fragment's 2 or 4 pixels, all alike, showed as cells
+// on flat fine ground (Haven's port paving, the Hip Hog's sand): post.vrs_recon 1 (default) has
+// the TAA rebuild them, see State::px and enh_taa.frag; post.vrs_keep and post.vrs_clip tune it.
 namespace vrs {
 constexpr GLenum kShadingRateImage = 0x9563;  // GL_SHADING_RATE_IMAGE_NV
 constexpr GLenum kTexelWidth = 0x955C, kTexelHeight = 0x955D;
@@ -94,6 +100,11 @@ struct State {
   fs::file_time_type mtime{};
   bool palette_set = false;
   bool active = false;  // the rate image was made this frame
+  // 1 + this frame's turn (0..3) when the TAA rebuilds the coarse tiles (post.vrs_recon), 0: not.
+  // A coarse fragment then shades one of its pixels, another one each turn (enh_composite's
+  // tune_vrs_px), and the TAA gives a pixel only the frames that shaded it (enh_taa's vrs_px)
+  int px = 0;
+  GLuint no_rate_tex = 0;  // 1x1, all full rate: on the TAA's unit while there is no rate image
 };
 State g;
 
@@ -175,6 +186,11 @@ bool make(int w, int h, bool log, GLuint prev_tex, GLuint scene_tex, GLuint dept
     for (GLuint tex : t) {
       glBindTexture(GL_TEXTURE_2D, tex);
       glTexStorage2D(GL_TEXTURE_2D, 1, GL_R8UI, g.tw, g.th);
+      // (read by a sampler too, the TAA's: an integer texture is complete only with NEAREST)
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
     glBindTexture(GL_TEXTURE_2D, 0);
   }
@@ -271,6 +287,23 @@ bool make(int w, int h, bool log, GLuint prev_tex, GLuint scene_tex, GLuint dept
   }
   g.active = true;
   return true;
+}
+
+// the rate image for the TAA's sampler: this frame's, or a 1x1 "full rate" one when there is none
+GLuint taa_rate_tex(bool rebuilt) {
+  if (rebuilt) {
+    return g.rate_tex;
+  }
+  if (!g.no_rate_tex) {
+    glGenTextures(1, &g.no_rate_tex);
+    glBindTexture(GL_TEXTURE_2D, g.no_rate_tex);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_R8UI, 1, 1);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    const GLubyte zero = 0;
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RED_INTEGER, GL_UNSIGNED_BYTE, &zero);
+  }
+  return g.no_rate_tex;
 }
 
 // around the composite's draw only
@@ -979,10 +1012,26 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     glUniform2f(glGetUniformLocation(rid, "prev_f"), m_prev_camera.fx, m_prev_fy);
     glUniform2f(glGetUniformLocation(rid, "keep"), m_settings.taa_history,
                 m_settings.taa_history_fast);
+    {
+      // (variable rate shading rebuilt here, see vrs::State::px: the rate image tells which pixels
+      // this frame shaded; the composite's unit 5 gets a plain texture back after the draw)
+      static const EnhancedTune t_vrs_keep("post.vrs_keep", 0.5f);
+      static const EnhancedTune t_vrs_clip("post.vrs_clip", 1.f);
+      const int vrs_px = src_tex == m_scene_tex && taa_mode == 1 && vrs::g.active ? vrs::g.px : 0;
+      glActiveTexture(GL_TEXTURE5);
+      glBindTexture(GL_TEXTURE_2D, vrs::taa_rate_tex(vrs_px > 0));
+      glActiveTexture(GL_TEXTURE0);
+      glUniform1i(glGetUniformLocation(rid, "tex_T5"), 5);
+      glUniform1i(glGetUniformLocation(rid, "vrs_px"), vrs_px);
+      glUniform2f(glGetUniformLocation(rid, "vrs_tune"), (float)t_vrs_keep, (float)t_vrs_clip);
+    }
     glUniform1i(glGetUniformLocation(rid, "has_history"), m_taa_history && reproject);
     glUniform1f(glGetUniformLocation(rid, "time_s"), (float)m_time);
     ENH_TIMED("enh-taa", glDrawArrays(GL_TRIANGLE_STRIP, 0, 4));
     prof.add_draw_call();
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_2D, m_black_tex);
+    glActiveTexture(GL_TEXTURE0);
     m_taa_cur = 1 - cur;
     m_taa_history = true;
     return m_taa_tex[cur];
@@ -1022,6 +1071,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // at a coarse fragment's centre: noise_px() in enh_composite keys it to the coarse cell. On by
     // default again: Haven port 22h at 2560x1600, composite 12.6-14.1 -> 4.9-5.0 ms, 40 -> 60 fps;
     // desert dark rock 22h, no bands; 0 = off)
+    // (the menu's switch has been off by default since 2026-12-07, EnhancedPost.h: cells on flat
+    // fine ground. post.vrs_recon below takes them away; the switch stays off, the user decides)
     static const EnhancedTune t_vrs("post.vrs", 1.f);
     static const EnhancedTune t_vrs_log("post.vrs_log", 0.f);
     static const EnhancedTune t_vrs_force("post.vrs_force", -1.f);
@@ -1044,13 +1095,28 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       vrs_tex = std::max(vrs_tex, t_auto_vrs[1]);
     }
     vrs::g.active = false;
-    if ((float)t_vrs > 0.5f && m_settings.vrs && have_scene && taa && taa_mode == 1 && m_taa_history && reproject &&
-        m_taa_w == w && m_taa_h == h) {
+    // (post.vrs 2, for tests: on whatever the menu's switch says)
+    if ((float)t_vrs > 0.5f && (m_settings.vrs || (float)t_vrs > 1.5f) && have_scene && taa &&
+        taa_mode == 1 && m_taa_history && reproject && m_taa_w == w && m_taa_h == h) {
       ENH_TIMED("enh-vrs", vrs::make(w, h, (float)t_vrs_log > 0.5f, m_taa_tex[1 - m_taa_cur], m_scene_tex, m_depth_tex,
                                      m_last_proj.data(), vrs_edge, vrs_tex, (float)t_vrs_depth,
                                      (int)std::round((float)t_vrs_force), (int)(float)t_vrs_show,
                                      (int)std::round((float)t_vrs_dilate), &to_prev[0][0], offset,
                                      m_prev_camera.fx, m_prev_fy));
+    }
+    // (post.vrs_recon 1: the TAA rebuilds the coarse tiles. Each frame a coarse fragment shades one
+    // of the 2 or 4 pixels it covers, as a full-rate one would, and the TAA takes that frame for
+    // that pixel only: the others keep their history, so a still picture is the full-rate one and
+    // no 2x2 cell shows. The turn goes round the 4 pixels and slips by one every 8 frames, the
+    // TAA's jitter cycle, so each pixel meets all 8 jitter points (in pairs an eighth of a pixel
+    // apart across: tried instead, the jitter skipping a point every 4 frames so a pixel's samples
+    // fall left and right in turn: 7-10% more flicker, Haven port 12h). Not with the test rates
+    // past 2x2. 0: the fragment shades the middle of its pixels and all of them take it, as before)
+    static const EnhancedTune t_vrs_recon("post.vrs_recon", 1.f);
+    vrs::g.px = 0;
+    if (vrs::g.active && (float)t_vrs_recon > 0.5f && (int)std::round((float)t_vrs_force) < 4 &&
+        (int)(float)t_vrs_show != 1) {
+      vrs::g.px = 1 + (int)((m_frame + m_frame / 8) & 3);
     }
   }
 
@@ -4338,6 +4404,9 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   // that left unit 0 empty cost a whole frame, the world black under the sky)
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, scene_tex);
+  // (which of its pixels a coarse fragment shades this frame, see vrs::State::px; the dry and wet
+  // programs copy it below)
+  glProgramUniform1f(id, glGetUniformLocation(id, "tune_vrs_px"), (float)vrs::g.px);
   vrs::begin();
   // (post.dry_composite 1: the composite in two programs. enh_composite_dry, without the water's
   // surface, draws every pixel but the water's; then, where water was drawn this frame, this one
