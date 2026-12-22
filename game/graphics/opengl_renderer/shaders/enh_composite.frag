@@ -1451,6 +1451,15 @@ float sky_fill_at(vec3 w, vec3 n) {
   return mix(vis, sky_fill_none, smoothstep(0.85, 1.0, edge));
 }
 
+// Water: how much of what stands at the picture's top row a ray that points above it still
+// meets (tr, te: the tangents of the ray's and of the row's elevation): all of it up to 40
+// degrees over the row, none from 70, the sky from there. The old sample cut it where the ray
+// pointed behind the camera: a hard line across the water seen from above
+float water_top_reach(float tr, float te) {
+  float c = 1.0 + tr * te;
+  return c > 1e-3 ? 1.0 - smoothstep(0.84, 2.75, (tr - te) / c) : 0.0;
+}
+
 // Water: the shapes a reflected ray meets after it leaves the picture (w, d: world space), from
 // the sky map's heights and not from the screen, so they stay put as the camera turns: docks,
 // decks, roofs and rocks, soft and darker than the scene's tone there (tone; the far ones fade
@@ -4084,6 +4093,7 @@ void composite_unused() {
     vec3 env_sky = refl;
     // (the picture's share in the env sample read below: the rest is the world's own tone, see there)
     float env_keep = 1.0;
+    float env_up = 1.0;  // (...and of that, what the top row's sample holds against the sky above it)
     float env_cov = 0.0;
     bool env_old = w_old_sky || abs(tune_water_dbg - 72.0) < 0.5;  // (test: the picture's edge stretched, as before)
     // the ray's vanishing point: in the picture it is read there, as before. Past the picture's
@@ -4154,17 +4164,24 @@ void composite_unused() {
       // the water: streaks and patches that slid sideways as the camera turned, most at the left
       // and right. Now along the ray's own bearing (its meridian in the world, the same whichever
       // way the camera faces), lowered to the picture's top row: what stands there is taken to go
-      // on upwards, as before. Blurred along the row by how far above it the ray points, and
-      // given up toward the picture's sides. The rest: the world's tone below.
+      // on upwards, as before, up to 40-70 degrees over the row. Blurred along the row by how
+      // far above it the ray points, and given up toward the picture's sides. The rest: the
+      // world's tone below.
       env_keep = 0.0;
       float te = abs(env_den) > 1e-4 ? (env_ey * env_h.z - proj.w * env_h.y) / env_den : 1e9;  // the top row's rise there
       vec3 de = env_h + up_view * te;
       if (de.z > 1e-3 && te < env_tr) {
         vec2 euv = vec2(0.5 * proj.z * de.x / de.z + 0.5, 0.5 * env_ey + 0.5);
         env_keep = smoothstep(0.0, WATER_EDGE_FADE, min(euv.x, 1.0 - euv.x));
+        float up_k = water_top_reach(env_tr, te);
         float ed = textureLod(tex_T3, euv, 0.0).r;
-        // (the near sea there, as in the picture: the sky's own color, which refl holds already)
-        if (env_keep > 0.0 && !(textureLod(tex_T5, euv, 0.0).r > ed + 1e-7)) {
+        float efd = textureLod(tex_T6, euv, 0.0).r;
+        bool e_far = efd > 1e-7 && abs(efd - ed) < 1e-7;
+        // (the sea there, under the horizon: over it the sky, whose color refl holds already.
+        // The far sea's fogged picture, read there before, drew the water seen from above dark
+        // in its upper half, to a line. Where the far sea rises over the horizon: its picture)
+        bool e_sea = textureLod(tex_T5, euv, 0.0).r > ed + 1e-7 || (e_far && te < 0.01);
+        if (env_keep > 0.0 && up_k > 0.0 && !e_sea) {
           float sp = min(0.25 * (env_tr - te), 0.12);
           vec2 suv = vec2(clamp(euv.x, 0.5 * sp, 1.0 - 0.5 * sp), euv.y);
           vec3 pic = vec3(0.0);
@@ -4180,9 +4197,9 @@ void composite_unused() {
           }
           // (the sky too: a far backdrop, Haven's great walls, is drawn as sky, without depth)
           refl = pic;
+          env_up = up_k;
           // (the far sea's fogged picture: not shaded, as in the picture)
-          float efd = textureLod(tex_T6, euv, 0.0).r;
-          refl_uv = efd > 1e-7 && abs(efd - ed) < 1e-7 ? vec2(-1.0) : suv;
+          refl_uv = e_far ? vec2(-1.0) : suv;
         }
       }
     }
@@ -4281,14 +4298,15 @@ void composite_unused() {
         ssr *= water_scene_shade(ssr_uv);
       }
     }
+    // (the sky over what the top row's sample holds, see there)
+    refl = mix(env_sky, refl, env_up);
     // And where the picture has nothing to say on the ray's own bearing, the world's tone: the
     // scene at the ray's height on four bearings across the picture and at its nearest side
-    // (above the picture: its top row there, as above; over the sea the sky's own color). Read
-    // wide, 7% of the picture a tap, from the Hi-Z's tiles
-    // and the mips of the copy before the sprites (without that copy, Jak 1 and 2 and the night:
-    // the fog's color for what stands), in the water's own shade. A whole row's average hardly
-    // changes as the camera turns, and it is what the picture's own samples come to at its
-    // sides: nothing slides. Over it the shapes the sky map knows, see water_world_env
+    // (above the picture: its top row there, as above). Read wide, 7% of the picture a tap, from
+    // the Hi-Z's tiles and the mips of the copy before the sprites (without that copy, Jak 1 and
+    // 2 and the night: the fog's color for what stands), in the water's own shade. A whole row's
+    // average hardly changes as the camera turns, and it is what the picture's own samples come
+    // to at its sides: nothing slides. Over it the shapes the sky map knows, see water_world_env
     if (!env_old && env_keep < 0.99 && ssr_hit < 0.99) {
       vec4 acc = vec4(env_sky, 1.0) * 0.03;
       if (hiz_levels > 0) {
@@ -4323,14 +4341,14 @@ void composite_unused() {
           if (tw <= 0.0) {
             continue;
           }
-          // (the sky, or under the horizon the sea: there the sky's own color, as on the ray's bearing)
+          // (the sky, or under the horizon the sea: over that the sky's own color, as on the
+          // ray's own bearing)
           bool open = texelFetch(tex_T29, clamp(ivec2(tuv * hiz_size) >> lv, ivec2(0), ls - 1), lv).r > 1e29;
-          float k = open ? smoothstep(0.0, 0.03, tu) : 1.0;
           vec3 pic = open ? env_sky : fog_color;
-          if (pic_k > 0.0) {
+          if (pic_k > 0.0 && !(open && tu < 0.01)) {
             pic = mix(pic, textureLod(tex_T23, tuv, mipw).rgb, pic_k);
           }
-          acc += vec4(mix(env_sky, pic * (open ? 1.0 : shade_k), k), 1.0) * tw;
+          acc += vec4(mix(env_sky, pic * (open ? 1.0 : shade_k), water_top_reach(env_tr, tu)), 1.0) * tw;
         }
       }
       vec4 we = water_world_env(view_to_world * p + cam_pos, normalize(view_to_world * re), acc.rgb / acc.a,
