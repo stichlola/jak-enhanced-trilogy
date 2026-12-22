@@ -396,7 +396,7 @@ uniform float chr_occ_on;   // its height span (m); 0: none this frame
 uniform float tune_chr_occ = 0.7;     // characters' ground occlusion: darkening right under them (0: off)
 uniform float tune_chr_occ_r = 0.45;   // ...its soft reach around their silhouette (m)
 uniform float tune_chr_occ_h = 1.2;    // ...and the height gap over which it fades (m)
-uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 79 the deep water's bank color from eight fixed taps on the screen (stepped bands along walls, as before)
+uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 79 the deep water's bank color from any ground near it, a wall's face too (test)
 uniform float tune_raw_view = 0.0;  // test: 1 the game's own picture (vanilla's colors, effects included, no post), 2 on the right half
 uniform float tune_night_keep_raw = 1.0;  // the night spares what's bright in the game's own picture (0: after AO/shadows)
 uniform float tune_night_raw_lo = 0.6;    // ...from this luma of it (0.4: as the composite's own)
@@ -4554,29 +4554,34 @@ void composite_unused() {
     // the frame, and only ground that lies about level and low over the water: a bank. Eight
     // fixed taps on a circle of the screen, counted one by one, drew pale bands in steps with
     // hard edges along every wall the deep water meets, Haven's canals, each the wall's outline
-    // moved over, and many meters wide seen at a low angle. tune_water_dbg 79: as before)
+    // moved over, and many meters wide seen at a low angle. The four far taps first, the four
+    // near ones only where one of those met something or left the picture: a bank within half
+    // the ring is in a far tap's way too, and open water costs half. tune_water_dbg 79: any
+    // ground counts, a wall's face too, test)
     if (water_deep && !pond_here && z < 30.0 * 4096.0 && abs(tune_water_dbg - 30.0) > 0.5) {
-      bool ring_old = abs(tune_water_dbg - 79.0) < 0.5;
-      float r_uv = clamp(1.5 * 4096.0 * abs(proj.w) * 0.5 / max(z, 1.0), 3.0 * texel.y, 0.08);
-      float ring_a = ring_old ? 0.3 : pixel_angle();
+      bool ring_any = abs(tune_water_dbg - 79.0) < 0.5;
+      float ring_a = pixel_angle();
+      bool ring_near = false;
       vec3 land_sum = vec3(0.0);
       float land_n = 0.0;
       for (int i = 0; i < 8; i++) {
-        float a = float(i) * 0.7854 + ring_a;
-        float rk = i % 2 == 0 ? 1.0 : 0.5;
-        vec2 tuv = uv + vec2(cos(a) * texel.x / texel.y, sin(a)) * r_uv * rk;
-        if (!ring_old) {
-          vec3 q = p + (right_view * cos(a) + fwd_view * sin(a)) * (k_water_bank_m * 4096.0 * rk);
-          tuv = q.z > 1e-3 ? 0.5 * vec2(proj.z * q.x, proj.w * q.y) / q.z + 0.5 : vec2(-1.0);
-          if (min(tuv.x, tuv.y) < 0.0 || max(tuv.x, tuv.y) > 1.0) {
-            continue;
-          }
+        if (i == 4 && !ring_near) {
+          break;
+        }
+        float a = float(i) * 1.5708 + ring_a + (i < 4 ? 0.0 : 0.7854);
+        vec3 q = p + (right_view * cos(a) + fwd_view * sin(a)) *
+                         (k_water_bank_m * 4096.0 * (i < 4 ? 1.0 : 0.5));
+        vec2 tuv = q.z > 1e-3 ? 0.5 * vec2(proj.z * q.x, proj.w * q.y) / q.z + 0.5 : vec2(-1.0);
+        if (min(tuv.x, tuv.y) < 0.0 || max(tuv.x, tuv.y) > 1.0) {
+          ring_near = true;
+          continue;
         }
         float td = textureLod(tex_T3, tuv, 0.0).r;
         if (td > 1e-7 && abs(textureLod(tex_T6, tuv, 0.0).r - td) > 1e-7 &&
             textureLod(tex_T5, tuv, 0.0).r <= td + 1e-7) {
+          ring_near = true;
           float lw = 1.0;
-          if (!ring_old) {
+          if (!ring_any) {
             // (the level's own normal: a wall's face, and a character, which has none, don't count)
             vec4 g = gbuf(tuv);
             float lup = g.a > 0.17 ? dot(normalize((g.rgb * 2.0 - 1.0) * view_to_world), up_view) : 0.0;
