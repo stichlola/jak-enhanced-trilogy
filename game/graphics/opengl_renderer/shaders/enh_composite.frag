@@ -396,7 +396,7 @@ uniform float chr_occ_on;   // its height span (m); 0: none this frame
 uniform float tune_chr_occ = 0.7;     // characters' ground occlusion: darkening right under them (0: off)
 uniform float tune_chr_occ_r = 0.45;   // ...its soft reach around their silhouette (m)
 uniform float tune_chr_occ_h = 1.2;    // ...and the height gap over which it fades (m)
-uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 79 the deep water's bank color from any ground near it, a wall's face too (test)
+uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 77 the reflection's fallback as without the mipped picture (Jak 1, 2, the night), 75 that with the fog's color for what stands (as before), 79 the deep water's bank color from any ground near it, a wall's face too (test)
 uniform float tune_raw_view = 0.0;  // test: 1 the game's own picture (vanilla's colors, effects included, no post), 2 on the right half
 uniform float tune_night_keep_raw = 1.0;  // the night spares what's bright in the game's own picture (0: after AO/shadows)
 uniform float tune_night_raw_lo = 0.6;    // ...from this luma of it (0.4: as the composite's own)
@@ -4049,6 +4049,8 @@ void composite_unused() {
     vec3 env_dbg = vec3(0.0);
     vec3 env_sky = refl;
     // (the picture's share in the env sample read below: the rest is the world's own tone, see there)
+    // (tune_water_dbg 77, 75: as without the copy before the sprites, Jak 1 and 2 and the night)
+    float fx_mip = abs(tune_water_dbg - 77.0) < 0.5 || abs(tune_water_dbg - 75.0) < 0.5 ? 0.0 : fx_day;
     float env_keep = 1.0;
     float env_up = 1.0;  // (...and of that, what the top row's sample holds against the sky above it)
     bool env_old = w_old_sky || abs(tune_water_dbg - 72.0) < 0.5;  // (test: the picture's edge stretched, as before)
@@ -4141,7 +4143,7 @@ void composite_unused() {
           float sp = min(0.25 * (env_tr - te), 0.12);
           vec2 suv = vec2(clamp(euv.x, 0.5 * sp, 1.0 - 0.5 * sp), euv.y);
           vec3 pic = vec3(0.0);
-          if (fx_day > 0.0) {
+          if (fx_mip > 0.0) {
             // (the copy before the sprites has mips: one read as wide as it takes, no noise)
             pic = textureLod(tex_T23, suv, log2(max(sp / texel.x, 1.0))).rgb;
           } else {
@@ -4259,10 +4261,14 @@ void composite_unused() {
     // And where the picture has nothing to say on the ray's own bearing, the world's tone: the
     // scene at the ray's height on four bearings across the picture and at its nearest side
     // (above the picture: its top row there, as above). Read wide, 7% of the picture a tap, from
-    // the Hi-Z's tiles and the mips of the copy before the sprites (without that copy, Jak 1 and
-    // 2 and the night: the fog's color for what stands), in the water's own shade. A whole row's
-    // average hardly changes as the camera turns, and it is what the picture's own samples come
-    // to at its sides: nothing slides
+    // the Hi-Z's tiles and the mips of the copy before the sprites, in the water's own shade.
+    // A whole row's average hardly changes as the camera turns, and it is what the picture's own
+    // samples come to at its sides: nothing slides
+    // (Without that copy, Jak 1 and 2 and the night: the picture itself at one point of each
+    // tap's width, another every frame, which the TAA averages to the same blur. The fog's color
+    // stood for what stands there: by day a pale blue patch at both sides of Haven's port in
+    // Jak 2, beside the dark houses the water mirrors. tune_water_dbg 77: this where the copy is,
+    // 75: and with the fog's color, tests)
     if (!env_old && env_keep < 0.99 && ssr_hit < 0.99) {
       vec4 acc = vec4(env_sky, 1.0) * 0.03;
       if (hiz_levels > 0) {
@@ -4270,12 +4276,14 @@ void composite_unused() {
         ivec2 ls = max(ivec2(hiz_size) >> lv, ivec2(1));
         vec3 fh = normalize(vec3(0.0, 0.0, 1.0) - up_view * up_view.z);
         vec3 fr = cross(up_view, fh);
-        float pic_k = smoothstep(0.0, 0.08, fx_day);
+        float pic_k = smoothstep(0.0, 0.08, fx_mip);
         float shade_k = 1.0 - shadow_strength * k_water_shade * wsh;
         // (the bearings next to the ray's own count more: past the picture's right side mostly its
         // right; in half widths of the picture)
         float ar = clamp(dot(env_h, fr) / max(dot(env_h, fh), 0.05) * abs(proj.z), -1.5, 1.5);
         float mipw = log2(max(0.07 / texel.x, 1.0));
+        bool pic_pt = pic_k < 1.0 && abs(tune_water_dbg - 75.0) > 0.5;
+        float pic_j = pic_pt ? pixel_angle() * 0.15915 : 0.0;
         for (int i = 0; i < 5; i++) {
           // (four across the picture, and the picture's nearest to the ray's own bearing: its side,
           // for a ray that left past it, so that what fades at the side fades into its like)
@@ -4301,6 +4309,10 @@ void composite_unused() {
           // ray's own bearing)
           bool open = texelFetch(tex_T29, clamp(ivec2(tuv * hiz_size) >> lv, ivec2(0), ls - 1), lv).r > 1e29;
           vec3 pic = open ? env_sky : fog_color;
+          if (pic_pt && !(open && tu < 0.01)) {
+            vec2 jt = vec2(fract(pic_j + 0.618 * float(i)), fract(pic_j * 7.0 + 0.382 * float(i))) - 0.5;
+            pic = textureLod(tex_T0, clamp(tuv + jt * 0.07 * vec2(1.0, texel.y / texel.x), 0.0, 1.0), 0.0).rgb;
+          }
           if (pic_k > 0.0 && !(open && tu < 0.01)) {
             pic = mix(pic, textureLod(tex_T23, tuv, mipw).rgb, pic_k);
           }
