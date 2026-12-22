@@ -1154,7 +1154,19 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     glUniform3fv(glGetUniformLocation(id, "water_deep_color"), 1, d);
     glUniform3fv(glGetUniformLocation(id, "water_shallow_color"), 1, sh);
   }
-  glUniform1f(glGetUniformLocation(id, "water_unify"), m_settings.water_unify);
+  {
+    // (Jak 1: the game's own sea is the water's body, as the game drew it, with our mirror, glints
+    // and shore over it. Its sea is a bright turquoise, twice as bright as our body: the game's
+    // picture showed through all over it anyway, with our dark body left as smudges in the darkest
+    // bands of its texture and only the brightest parts of the reflections, as loose bars. Each
+    // level keeps its own sea, at any hour. water.jak1_unify 1 in the tuning file: our body, as
+    // before; shaders.tune_water_dbg 80 swaps the two in a running game)
+    static const EnhancedTune t_jak1_unify("water.jak1_unify", 0.f);
+    const float unify = g_game_version == GameVersion::Jak1
+                            ? m_settings.water_unify * std::clamp((float)t_jak1_unify, 0.f, 1.f)
+                            : m_settings.water_unify;
+    glUniform1f(glGetUniformLocation(id, "water_unify"), unify);
+  }
   glUniform1f(glGetUniformLocation(id, "water_swell_strength"), m_settings.water_swell);
   glUniform1f(glGetUniformLocation(id, "water_refraction"), m_settings.water_refraction);
   glUniform1f(glGetUniformLocation(id, "water_caustics"), m_settings.water_caustics);

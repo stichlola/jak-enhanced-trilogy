@@ -207,6 +207,7 @@ const float k_water_shade = 0.62;
 const float WATER_GRADE = 0.4;        // the area's color grade on the water: this share, the rest only its brightness (1: all, as before)
 const float WATER_F0 = 0.04;          // the water's reflectance head-on (was 0.02)
 const float WATER_SKY_MIN = 0.08;     // the reflection's least weight, also seen from above (was 0)
+const float WATER_GAME_SKY = 0.25;    // where the game's own sea is the body (Jak 1): the sky's share of the mirror (1: in full)
 const float WATER_GRAZE = 0.8;        // grazing, the reflection's strength setting gives way to a full mirror by this share (was 0)
 const float WATER_SCATTER = 0.06;     // the sky's light scattered in the water's body (was 0)
 const float WATER_LOW_SHADE = 0.5;    // in the low sun's shade (dusk, dawn) the water's body dimmer by this share, as the yard around it (was 0)
@@ -396,7 +397,7 @@ uniform float chr_occ_on;   // its height span (m); 0: none this frame
 uniform float tune_chr_occ = 0.7;     // characters' ground occlusion: darkening right under them (0: off)
 uniform float tune_chr_occ_r = 0.45;   // ...its soft reach around their silhouette (m)
 uniform float tune_chr_occ_h = 1.2;    // ...and the height gap over which it fades (m)
-uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 77 the reflection's fallback as without the mipped picture (Jak 1, 2, the night), 75 that with the fog's color for what stands (as before), 79 the deep water's bank color from any ground near it, a wall's face too (test)
+uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 77 the reflection's fallback as without the mipped picture (Jak 1, 2, the night), 75 that with the fog's color for what stands (as before), 79 the deep water's bank color from any ground near it, a wall's face too (test), 80 the other body (the game's own sea where ours is, ours where the game's is: Jak 1), 81 a sky pixel the game left black mirrors black (as before), 82 the sky's share of the mirror in full where the game's sea is the body
 uniform float tune_raw_view = 0.0;  // test: 1 the game's own picture (vanilla's colors, effects included, no post), 2 on the right half
 uniform float tune_night_keep_raw = 1.0;  // the night spares what's bright in the game's own picture (0: after AO/shadows)
 uniform float tune_night_raw_lo = 0.6;    // ...from this luma of it (0.4: as the composite's own)
@@ -1458,6 +1459,20 @@ float sky_fill_at(vec3 w, vec3 n) {
 float water_top_reach(float tr, float te) {
   float c = 1.0 + tr * te;
   return c > 1e-3 ? 1.0 - smoothstep(0.84, 2.75, (tr - te) / c) : 0.0;
+}
+
+// Water: our sky's share of what a reflection reads at a sky pixel of the game's picture (pic).
+// Where our day sky is drawn over a sky the game left black (Jak 1 by day: its picture has no sky
+// there, only the stars at night), the water mirrored that black: its near part, whose rays end
+// in the sky, went dark, to a hard line where the far part mirrors the far sea. As much of ours
+// as the sky itself shows there; a sky the game drew (any other, and the night's) stays as read.
+// tune_water_dbg 81: off, test
+float water_own_sky(vec3 pic) {
+  if (clouds.x <= 0.0 || abs(tune_water_dbg - 81.0) < 0.5) {
+    return 0.0;
+  }
+  return clamp(clouds.x * (1.0 - clouds.w * (1.0 - sky_day)), 0.0, 1.0) *
+         (1.0 - smoothstep(0.02, 0.08, max(pic.r, max(pic.g, pic.b))));
 }
 
 // the probes at world point w (game units), n its world normal: the 8 around it, trilinear, each
@@ -4024,10 +4039,17 @@ void composite_unused() {
     // (only a little of the game's own water texture shows: it's a small repeating tile)
     // (the shallows: the bed seen through the water, tinted by it (the shallow color's hue as its
     // transmittance), turquoise over sand)
-    vec3 wc = mix(body, c, clear_water * 0.3 * water_unify + (1.0 - water_unify));
+    // (water_unify 0, Jak 1: the game's own sea is the body, as the game drew it, untinted: its
+    // sea is a bright turquoise, twice our body's brightness, and the rule at the end of this block
+    // ("the game's picture shows where it's brighter than our water") let it through all over the
+    // sea, with our dark body left in the darkest bands of its texture as smudges that crawled
+    // with it, and of the reflections only the parts brighter than the game's sea, as loose bars.
+    // tune_water_dbg 80: the other body, test)
+    float w_unify = abs(tune_water_dbg - 80.0) < 0.5 ? 1.0 - step(0.5, water_unify) : water_unify;
+    vec3 wc = mix(body, c, clear_water * 0.3 * w_unify + (1.0 - w_unify));
     if (!w_old_clear && !pond_here) {
       vec3 trans = water_shallow_color / max(max(water_shallow_color.g, water_shallow_color.b), 1e-3);
-      wc = mix(body, c * mix(vec3(1.0), trans, 0.7), clear_water * 0.5 * water_unify + (1.0 - water_unify));
+      wc = mix(c, mix(body, c * mix(vec3(1.0), trans, 0.7), clear_water * 0.5), w_unify);
     }
 
     // reflection. Far away: the screen where the reflected ray vanishes (sky, distant hills).
@@ -4074,6 +4096,9 @@ void composite_unused() {
       // (where that lands on the water, the sky's color there instead)
       float ed = texture(tex_T3, env_uv).r;
       float efd = texture(tex_T6, env_uv).r;
+      if (ed <= 1e-7) {
+        refl = mix(refl, env_sky, water_own_sky(refl));  // (a sky the game left black: ours)
+      }
       bool env_near = texture(tex_T5, env_uv).r > ed + 1e-7;
       if ((env_near || (efd > 1e-7 && abs(efd - ed) < 1e-7)) && abs(tune_water_dbg - 12.0) > 0.5) {
         // (landed on the game's far ocean only, and no sky over it below: its own fogged picture
@@ -4155,6 +4180,9 @@ void composite_unused() {
             }
           }
           // (the sky too: a far backdrop, Haven's great walls, is drawn as sky, without depth)
+          if (ed <= 1e-7) {
+            pic = mix(pic, env_sky, water_own_sky(pic));  // (a sky the game left black: ours)
+          }
           refl = pic;
           env_up = up_k;
           // (the far sea's fogged picture: not shaded, as in the picture)
@@ -4313,6 +4341,9 @@ void composite_unused() {
           if (pic_pt && !(open && tu < 0.01)) {
             vec2 jt = vec2(fract(pic_j + 0.618 * float(i)), fract(pic_j * 7.0 + 0.382 * float(i))) - 0.5;
             pic = textureLod(tex_T0, clamp(tuv + jt * 0.07 * vec2(1.0, texel.y / texel.x), 0.0, 1.0), 0.0).rgb;
+            if (open) {
+              pic = mix(pic, env_sky, water_own_sky(pic));  // (a sky the game left black: ours)
+            }
           }
           if (pic_k > 0.0 && !(open && tu < 0.01)) {
             pic = mix(pic, textureLod(tex_T23, tuv, mipw).rgb, pic_k);
@@ -4334,7 +4365,12 @@ void composite_unused() {
     // way there, so the far sea takes the low sky's color at sunset, not the body's dark teal)
     float rws = w_old_sky ? water_strength
                           : mix(water_strength, max(water_strength, 1.0), WATER_GRAZE * pow(1.0 - facing, 3.0));
-    wc = rt_mode == 3 ? refl : mix(wc, refl, rw * rws);
+    // (where the game's own sea is the body, Jak 1: the sky's share of the mirror kept low. Its
+    // turquoise is the look there, and a sea that mirrors the pale low sky in full goes milky a
+    // few meters out. What the traced ray finds, rocks, the shore, an island, mirrors in full.
+    // tune_water_dbg 82: the sky in full too, test)
+    float rsky = abs(tune_water_dbg - 82.0) < 0.5 ? 1.0 : mix(WATER_GAME_SKY, 1.0, w_unify);
+    wc = rt_mode == 3 ? refl : mix(wc, refl, rw * rws * mix(rsky, 1.0, ssr_hit));
     if (abs(tune_water_dbg - 3.0) < 0.5) {
       wc = body;  // (test: no reflection)
     }
@@ -4621,8 +4657,10 @@ void composite_unused() {
     // alpha falloff, foam, drops; the ripple mesh and the game's water under it drop out (our water
     // bends with the rings instead). Lit as the wake's foam: dimmer at dusk. (tune_water_dbg 35: as
     // before; 36: the sprites alone; 38: every sprite dimmed, the first version; 39: foam weight)
+    // (not where the game's own water is the body: it is in our water already, its effects with
+    // it, and a reflection darker than it is no effect of the game's showing through)
     float over = dot(c, luma) - dot(wc, luma);
-    vec3 c_old = water_decal ? max(wc, c) : mix(wc, c, smoothstep(0.06, 0.2, over));
+    vec3 c_old = mix(wc, water_decal ? max(wc, c) : mix(wc, c, smoothstep(0.06, 0.2, over)), w_unify);
     if (fx_mark > 0.5 && abs(tune_water_dbg - 35.0) > 0.5) {
       // (towards full night the copies stop (EnhancedPost::capture_fx at night 0.999): the old rule
       // takes over by then, no jump mid-splash)
