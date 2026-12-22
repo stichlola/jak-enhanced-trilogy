@@ -1161,7 +1161,8 @@ inline GLuint make_black_array() {
 
 // an array texture, and `views` (names just generated, never bound) made the 2D textures of its
 // layers: the same memory, drawn to and read as before, and one sampler reads them all
-// (glTextureView: GL 4.3, as the shaders)
+// (glTextureView: GL 4.3, as the shaders). views null: the array alone; for depth, always (see
+// ensure_ocean_buffers)
 inline GLuint make_array_views(GLuint* views, int layers, int levels, GLenum format, int w, int h,
                                GLenum min_filter, GLenum mag_filter) {
   GLuint tex;
@@ -1173,7 +1174,7 @@ inline GLuint make_array_views(GLuint* views, int layers, int levels, GLenum for
   glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
-  for (int i = 0; i < layers; i++) {
+  for (int i = 0; views && i < layers; i++) {
     glTextureView(views[i], GL_TEXTURE_2D, tex, format, 0, levels, i, 1);
   }
   return tex;

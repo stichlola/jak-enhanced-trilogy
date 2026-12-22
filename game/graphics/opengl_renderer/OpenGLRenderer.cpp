@@ -1583,6 +1583,12 @@ void OpenGLRenderer::dispatch_buckets_jak1(DmaFollower dma,
   // TODO ending data.
 }
 
+// Enhanced: does this bucket (dma, a copy, at its first tag) go straight to the next one?
+static bool bucket_is_empty(DmaFollower dma, u32 next_bucket) {
+  dma.read_and_advance();
+  return dma.current_tag_offset() == next_bucket;
+}
+
 void OpenGLRenderer::dispatch_buckets_jak2(DmaFollower dma,
                                            ScopedProfilerNode& prof,
                                            bool sync_after_buckets) {
@@ -1605,7 +1611,18 @@ void OpenGLRenderer::dispatch_buckets_jak2(DmaFollower dma,
       m_enhanced_post->begin_ocean(m_render_state.render_fb, m_render_state.render_fb_w,
                                    m_render_state.render_fb_h, &m_render_state);
     }
+    // Enhanced: a swimmer's ripple mesh stays out of our water
+    const bool warp =
+        bucket_id == (int)jak2::BucketId::GMERC_WARP && m_enhanced_post &&
+        !bucket_is_empty(dma, m_render_state.next_bucket) &&
+        m_enhanced_post->begin_warp(m_render_state.render_fb, m_render_state.render_fb_w,
+                                    m_render_state.render_fb_h);
     renderer->render(dma, &m_render_state, bucket_prof);
+    if (warp) {
+      m_enhanced_post->end_warp(
+          m_render_state.render_fb, m_render_state.render_fb_w, m_render_state.render_fb_h,
+          static_cast<Warp*>(renderer.get())->drew_flat(g_enhanced_camera.rot[1]));
+    }
     if (ocean) {
       m_enhanced_post->end_ocean(m_render_state.render_fb, m_render_state.render_fb_w,
                                  m_render_state.render_fb_h, &m_render_state);
@@ -1672,7 +1689,18 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
       m_enhanced_post->capture_fx(m_render_state.render_fb, m_render_state.render_fb_w,
                                   m_render_state.render_fb_h, 0);
     }
+    // Enhanced: a swimmer's ripple mesh stays out of our water
+    const bool warp =
+        bucket_id == (int)jak3::BucketId::GENERIC_WARP && m_enhanced_post &&
+        !bucket_is_empty(dma, m_render_state.next_bucket) &&
+        m_enhanced_post->begin_warp(m_render_state.render_fb, m_render_state.render_fb_w,
+                                    m_render_state.render_fb_h);
     renderer->render(dma, &m_render_state, bucket_prof);
+    if (warp) {
+      m_enhanced_post->end_warp(
+          m_render_state.render_fb, m_render_state.render_fb_w, m_render_state.render_fb_h,
+          static_cast<Warp*>(renderer.get())->drew_flat(g_enhanced_camera.rot[1]));
+    }
     if (ocean) {
       m_enhanced_post->end_ocean(m_render_state.render_fb, m_render_state.render_fb_w,
                                  m_render_state.render_fb_h, &m_render_state);

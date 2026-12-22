@@ -368,6 +368,10 @@ class EnhancedPost {
   // right after them (1). Their difference is what the sprites, glows and generic shots added: the
   // composite keeps it out of the day's grade and adds it back after it, with a gain
   void capture_fx(GLuint render_fbo, int w, int h, int which);
+  // around a warp bucket that draws something: a swimmer's ripple mesh kept out of the water
+  // (begin_warp false: nothing to do, no end_warp). flat: only level discs were drawn, no object
+  bool begin_warp(GLuint render_fbo, int w, int h);
+  void end_warp(GLuint render_fbo, int w, int h, bool flat);
   // the game's sky as drawn, before the levels (Jak 3: after the far ocean)
   void capture_sky(GLuint render_fbo, int w, int h);
 
@@ -539,9 +543,11 @@ class EnhancedPost {
   float m_probe_frame = 0.f;
 
   // the near ocean's surface depth, and the depth buffer from before it was drawn
-  GLuint m_ocean_fbo[3] = {0, 0, 0};  // 0: before the near ocean, 1: with it, 2: far ocean
-  GLuint m_ocean_depth[3] = {0, 0, 0};  // (0 and 1: views of m_ocean_array's layers)
-  GLuint m_ocean_array = 0;             // the composite reads both with one sampler
+  // 0: before the near ocean, 1: with it, 2: far ocean, 3: before the warp bucket (begin_warp)
+  GLuint m_ocean_fbo[4] = {0, 0, 0, 0};
+  GLuint m_ocean_array = 0;  // the depth of 0 and 1, its layers (one sampler in the composite)
+  GLuint m_far_ocean_depth = 0;
+  GLuint m_warp_depth = 0;  // (a renderbuffer)
   void ensure_ocean_buffers(int w, int h);
   bool m_far_ocean_ready = false;
   int m_ocean_w = 0;
@@ -557,12 +563,16 @@ class EnhancedPost {
   u64 m_fx_frame[2] = {0, 0};
   u64 m_fx_count = 0;  // begin_frame calls: a copy from this frame has m_fx_count + 1
   bool m_fx_marked = false;  // the copy after the sprites has the blended dust's mark in its alpha
+  void copy_fx(GLuint render_fbo, int w, int h, int which, bool mips);
+  u64 m_fx_warp_frame = 0;  // begin_warp's copy (m_fx_tex[1] alone, no mips), as m_fx_frame
   bool m_shaders_failed = false;
   bool m_enabled_wanted = false;  // the player's choice, while the shaders keep it off
   // both copies are from this frame
   bool fx_ready() const {
     return m_fx_fbo[0] && m_fx_frame[0] == m_fx_count + 1 && m_fx_frame[1] == m_fx_count + 1;
   }
+  // only the copy before the warp bucket is, for the water (never by day in Jak 3)
+  bool fx_warp_ready() const { return m_fx_fbo[0] && m_fx_warp_frame == m_fx_count + 1; }
   // the game's sky (capture_sky), this frame's
   GLuint m_sky_fbo = 0;
   GLuint m_sky_tex = 0;

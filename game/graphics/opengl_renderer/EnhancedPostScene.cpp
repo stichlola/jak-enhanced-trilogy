@@ -430,7 +430,7 @@ void EnhancedPost::build_hiz(GLuint screen_vao,
       glViewport(0, 0, std::max(1, w >> l), std::max(1, h >> l));
       if (l == 0) {
         glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, sea ? m_ocean_depth[2] : m_black_tex);
+        glBindTexture(GL_TEXTURE_2D, sea ? m_far_ocean_depth : m_black_tex);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, m_depth_tex);
         glUniform1i(glGetUniformLocation(id, "mode"), 0);
@@ -1102,7 +1102,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   glActiveTexture(GL_TEXTURE5);
   glBindTexture(GL_TEXTURE_2D_ARRAY, near_water ? m_ocean_array : m_black_array);
   glActiveTexture(GL_TEXTURE6);
-  glBindTexture(GL_TEXTURE_2D, far_water ? m_ocean_depth[2] : m_black_tex);
+  glBindTexture(GL_TEXTURE_2D, far_water ? m_far_ocean_depth : m_black_tex);
   glActiveTexture(GL_TEXTURE0);
   glUniform1i(glGetUniformLocation(id, "tex_T5"), 5);
   glUniform1i(glGetUniformLocation(id, "tex_T6"), 6);

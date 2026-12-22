@@ -349,6 +349,7 @@ uniform float tune_spec_occ = 1.0;  // reflections taken away by the AO (specula
 uniform float tune_ao_view = 0.0;   // test: 1 = the SSAO debug view (as JAK_ENHANCED_AO_DEBUG=1)
 uniform float tune_chr_dark = 0.5;   // and how much darker they get after the grade, in full shade
 uniform float fx_mark;  // 1: the alpha of tex_T23's layer 1 is 1 - the blended dust's coverage (capture_fx)
+                        // 2: that layer alone, the picture before the warp bucket, no mips (begin_warp)
 // (a thin puff's coverage is small: from 0.03 to 0.25 the soft edges and thin parts of Spargus' dust
 // still counted as light, added back ungraded with the effects' gain: glowing yellow sheets on the
 // shaded ground and a glow around the citizens at dusk)
@@ -3276,23 +3277,17 @@ void composite_unused() {
     // as the game shows it: Spargus palace's floor, under the sea's level)
     float pre_d = texture(tex_T5, vec3(uv, 0.0)).r;
     bool covered = abs(pre_d - d) > 1e-7;
-    // (a splash's ripple mesh is drawn after the sprites' copy (the warp bucket, depth written, the
-    // sea's surface no longer in the depth buffer): where the picture changed since that copy, near
-    // the water, it is the mesh, not something solid over the sea. tune_water_dbg 35: off)
+    // (a splash's or a swimmer's ripple mesh is drawn after the sprites' copy, in the warp bucket: the
+    // picture there bent, a flat disc in front of what it bends. EnhancedPost::end_warp takes its
+    // depth away again, so it isn't ground or foam to anything here; where the picture changed since
+    // that copy it is the mesh's, and the one before it is shown. tune_water_dbg 35: the mesh's picture
+    // kept; tuning "fx": {"off": 1}: its depth too, the hard-edged disc as it was)
     bool warped = false;
     if (fx_mark > 0.5 && abs(tune_water_dbg - 35.0) > 0.5) {
       vec3 dw = abs(textureLod(tex_T0, uv, 0.0).rgb - textureLod(tex_T23, vec3(uv, 1.0), 0.0).rgb);
       warped = max(dw.r, max(dw.g, dw.b)) > 0.004;
     }
-    if (wd > d + 1e-7 && covered && warped && wd > pre_d + 1e-7 &&
-        abs(dot(up_view, view_pos(uv, d) - view_pos(uv, wd))) < 3.0 * 4096.0) {
-      // (under the surface, over Jak swimming: it bent his legs into a flat tan slab. The water,
-      // what was there before it as the bed, and the picture before it)
-      wsurf = wd;
-      seabed_d = pre_d;
-      water_deep = under_is_sea || pre_d <= 1e-7;
-      warp_undo = true;
-    } else if (wd > d + 1e-7 && !covered) {
+    if (wd > d + 1e-7 && !covered) {
       wsurf = wd;
       water_deep = under_is_sea || d <= 1e-7;
     } else if (under_is_sea) {
@@ -3307,23 +3302,9 @@ void composite_unused() {
       if (ws > 1e-7 && d > ws + 1e-7) {
         float above = dot(up_view, p - view_pos(uv, ws));
         float lim = scene_level ? 0.4 : 0.12;
-        // (the ripple mesh, warped above: up to 3 m over the water is still the disc (its crown
-        // rises). Its raised rim stood out as a bent line of the game's picture across the splash)
-        if (warped) {
-          lim = 3.0;
-        }
         if (above > 0.0 && above < lim * 4096.0) {
           wsurf = ws;
           water_decal = true;
-          // (under the ripple mesh: what is under the water there (Jak swimming) as the bed, seen
-          // through the water as anywhere else, and the picture before the mesh bent it, not the
-          // mesh's own depth and picture: a flat tan slab over him)
-          float bd = texture(tex_T5, vec3(uv, 0.0)).r;
-          if (warped && bd > 1e-7 && bd < ws - 1e-7 && abs(bd - fd) > 1e-7) {
-            seabed_d = bd;
-            water_deep = false;
-          }
-          warp_undo = warped;
         } else if (warped && abs(above) < 3.0 * 4096.0) {
           // (the disc in front of something standing out of the water, Jak himself: it bent his
           // picture into a flat tan slab. The picture before it, there)
@@ -3332,6 +3313,7 @@ void composite_unused() {
       }
     }
     if (wsurf > 0.0) {
+      warp_undo = warped;
       d = wsurf;
       z = view_z(d);
       p = view_pos(uv, d);
@@ -4419,9 +4401,10 @@ void composite_unused() {
     // before; 36: the sprites alone; 38: every sprite dimmed, the first version; 39: foam weight)
     float over = dot(c, luma) - dot(wc, luma);
     vec3 c_old = water_decal ? max(wc, c) : mix(wc, c, smoothstep(0.06, 0.2, over));
-    if (fx_mark > 0.5 && abs(tune_water_dbg - 35.0) > 0.5) {
+    if (fx_mark > 0.5 && fx_mark < 1.5 && abs(tune_water_dbg - 35.0) > 0.5) {
       // (towards full night the copies stop (EnhancedPost::capture_fx at night 0.999): the old rule
-      // takes over by then, no jump mid-splash)
+      // takes over by then, no jump mid-splash. Then, and in Jak 2, only the picture before the
+      // ripple mesh is there (fx_mark 2): the old rule on it, the mesh still dropped)
       float nb = smoothstep(0.0, 0.08, fx_day);
       vec4 sf1 = textureLod(tex_T23, vec3(uv, 1.0), 0.0);
       vec3 sf0 = textureLod(tex_T23, vec3(uv, 0.0), 0.0).rgb;

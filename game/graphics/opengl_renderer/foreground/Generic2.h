@@ -21,6 +21,10 @@ class Generic2 {
   void draw_debug_window();
   bool empty() { return m_empty; }
 
+  // Enhanced: is all that the last render drew one flat, level thing (a swimmer's ripple mesh, a
+  // ring on the ground), not something standing? `up`: the world's up in the camera's axes
+  bool drew_flat(const float* up) const;
+
   struct Vertex {
     math::Vector<float, 3> xyz;
     math::Vector<u8, 4> rgba;

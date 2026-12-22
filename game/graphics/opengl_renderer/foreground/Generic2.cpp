@@ -107,3 +107,28 @@ void Generic2::render_in_mode(DmaFollower& dma,
     do_draws(render_state, p);
   }
 }
+
+bool Generic2::drew_flat(const float* up) const {
+  if (m_next_free_vert == 0) {
+    return false;
+  }
+  // (the vertices are in the camera's axes: their span along the world's up and across it)
+  const math::Vector3f u(up[0], up[1], up[2]);
+  const math::Vector3f side =
+      std::abs(u.x()) < 0.9f ? math::Vector3f(1.f, 0.f, 0.f) : math::Vector3f(0.f, 0.f, 1.f);
+  const math::Vector3f axes[3] = {u, u.cross(side).normalized(),
+                                  u.cross(u.cross(side)).normalized()};
+  float lo[3], hi[3];
+  for (int a = 0; a < 3; a++) {
+    lo[a] = hi[a] = axes[a].dot(m_verts[0].xyz);
+  }
+  for (u32 i = 1; i < m_next_free_vert; i++) {
+    for (int a = 0; a < 3; a++) {
+      const float v = axes[a].dot(m_verts[i].xyz);
+      lo[a] = std::min(lo[a], v);
+      hi[a] = std::max(hi[a], v);
+    }
+  }
+  const float across = std::max(hi[1] - lo[1], hi[2] - lo[2]);
+  return hi[0] - lo[0] < 0.3f * across;
+}

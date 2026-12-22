@@ -1600,13 +1600,15 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
     // the light effects: the scene before and after the sprite buckets (capture_fx, this frame's
     // both), kept out of the day's grade and added back after it (fx_day: 0 at night, as before)
     const bool fx = fx_ready();
+    const bool fx_warp = !fx && fx_warp_ready();
     glActiveTexture(GL_TEXTURE23);
-    glBindTexture(GL_TEXTURE_2D_ARRAY, fx ? m_fx_array : m_black_array);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, fx || fx_warp ? m_fx_array : m_black_array);
     glActiveTexture(GL_TEXTURE0);
     glUniform1i(glGetUniformLocation(id, "tex_T23"), 23);
     glUniform1f(glGetUniformLocation(id, "fx_day"), fx ? std::clamp(1.f - m_night, 0.f, 1.f) : 0.f);
-    // (and the copy after them carries 1 - the blended dust's coverage in its alpha)
-    glUniform1f(glGetUniformLocation(id, "fx_mark"), fx && m_fx_marked ? 1.f : 0.f);
+    // (and the copy after them carries 1 - the blended dust's coverage in its alpha; 2: only the
+    // copy before the warp bucket is there, for the water: begin_warp)
+    glUniform1f(glGetUniformLocation(id, "fx_mark"), fx_warp ? 2.f : fx && m_fx_marked ? 1.f : 0.f);
     // the game's sky before the levels drew over it (capture_sky): what they drew there is kept
     // over the Enhanced sky (sky_copy: 2 with the copy before the sprites to compare, 1 without)
     const bool sky = sky_ready();

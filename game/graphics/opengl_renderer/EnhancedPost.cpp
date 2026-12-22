@@ -382,8 +382,9 @@ EnhancedPost::~EnhancedPost() {
     glDeleteTextures(1, &m_scene_tex);
   }
   if (m_ocean_fbo[0]) {
-    glDeleteFramebuffers(3, m_ocean_fbo);
-    glDeleteTextures(3, m_ocean_depth);
+    glDeleteFramebuffers(4, m_ocean_fbo);
+    glDeleteTextures(1, &m_far_ocean_depth);
+    glDeleteRenderbuffers(1, &m_warp_depth);
     glDeleteTextures(1, &m_ocean_array);
   }
   if (m_gi_fbo[0]) {
@@ -910,23 +911,106 @@ void EnhancedPost::capture_sky(GLuint render_fbo, int w, int h) {
   m_sky_frame = m_fx_count + 1;
 }
 
-void EnhancedPost::capture_fx(GLuint render_fbo, int w, int h, int which) {
-  // (JAK_ENHANCED_FX=0, or tuning.json "fx": {"off": 1} in a running game: off, the light effects
-  // graded with the scene as before)
+// (between the game's bucket renderers: the framebuffers stay bound as they were)
+static void blit_depth(GLuint from, GLuint to, int w, int h) {
+  GLint old_read = 0, old_draw = 0;
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &old_read);
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_draw);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
+  glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT,
+                    GL_NEAREST);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, old_read);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, old_draw);
+}
+
+// "fx" off (JAK_ENHANCED_FX=0, or tuning.json "fx": {"off": 1} in a running game): the light
+// effects graded with the scene as before
+static bool fx_copies_off() {
   static const bool env_off = [] {
     const char* e = std::getenv("JAK_ENHANCED_FX");
     return e && e[0] == '0';
   }();
   static const EnhancedTune t_off("fx.off", 0.f);
+  return env_off || t_off > 0.5f;
+}
+
+// The scene right before the warp bucket, for the water: the game's ripple mesh around a swimmer
+// (skel-generic-ripples) redraws the picture there, bent, and writes depth, so the composite took
+// it for foam, or a shore, lying on the water: a pale (by day a dark) hard-edged disc of the game's
+// own water. The composite takes the picture from before it (warp_undo), and end_warp puts the
+// depth back: our water, its reflections and the occlusion don't see the mesh at all. Called only
+// when the warp bucket has something to draw: a frame without ripples pays nothing.
+bool EnhancedPost::begin_warp(GLuint render_fbo, int w, int h) {
+  if (!m_settings.enabled || !m_settings.water_reflections || !m_ocean_ready || fx_copies_off()) {
+    return false;
+  }
+  static enh_post::PassTimer timer("enh-warp-copy");
+  enh_post::PassTimerScope timed(timer);
+  // (by day in Jak 3 capture_fx's second copy is already this picture)
+  if (!fx_ready()) {
+    copy_fx(render_fbo, w, h, 1, false);
+    m_fx_warp_frame = m_fx_count + 1;
+  }
+  blit_depth(render_fbo, m_ocean_fbo[3], w, h);
+  return true;
+}
+
+void EnhancedPost::end_warp(GLuint render_fbo, int w, int h, bool flat) {
+  if (!flat) {
+    // (something standing among them, a shimmering enemy or a blast: it keeps its depth, or our sky
+    // and water would be drawn over it)
+    m_fx_warp_frame = 0;
+    return;
+  }
+  static enh_post::PassTimer timer("enh-warp-restore");
+  enh_post::PassTimerScope timed(timer);
+  blit_depth(m_ocean_fbo[3], render_fbo, w, h);
+}
+
+void EnhancedPost::capture_fx(GLuint render_fbo, int w, int h, int which) {
   g_enhanced_fx_blend_mark = false;
   g_enhanced_fx_add_keep = false;
   if (which == 0) {
     m_fx_marked = false;
   }
   // (nor at full night: the composite leaves the effects in the grade then, the copies unused)
-  if (!m_settings.enabled || env_off || t_off > 0.5f || m_night >= 0.999f || which < 0 || which > 1) {
+  if (!m_settings.enabled || fx_copies_off() || m_night >= 0.999f || which < 0 || which > 1) {
     return;
   }
+  copy_fx(render_fbo, w, h, which, true);
+  // before the sprites: the frame's alpha to 1, so blended dust and smoke can take their coverage
+  // out of it (EnhancedSpriteFx::mark_blended): added light never lowers it, and the composite
+  // keeps what was dust out of the light effects (a grey puff glowed as an orange orb by day).
+  // (tuning.json "fx": {"blend_mark": 0}: off)
+  static const EnhancedTune t_mark("fx.blend_mark", 1.f);
+  g_enhanced_fx_blend_mark = which == 0 && t_mark > 0.5f;
+  // (and added light leaves that alpha alone, enhanced_state.h; "fx": {"add_keep": 0}: as before)
+  static const EnhancedTune t_add_keep("fx.add_keep", 1.f);
+  g_enhanced_fx_add_keep = g_enhanced_fx_blend_mark && t_add_keep > 0.5f;
+  if (g_enhanced_fx_blend_mark) {
+    GLboolean mask[4];
+    glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
+    const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    GLint old_draw = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_draw);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_fbo);
+    glColorMaski(0, GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    const float one[4] = {0.f, 0.f, 0.f, 1.f};
+    glClearBufferfv(GL_COLOR, 0, one);
+    glColorMaski(0, mask[0], mask[1], mask[2], mask[3]);
+    if (scissor) {
+      glEnable(GL_SCISSOR_TEST);
+    }
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, old_draw);
+  }
+  if (which == 0) {
+    m_fx_marked = g_enhanced_fx_blend_mark;
+  }
+}
+
+void EnhancedPost::copy_fx(GLuint render_fbo, int w, int h, int which, bool mips) {
   // (the GL state as the bucket renderers left it, put back after: the game's direct renderers keep
   // their textures bound on units 20+ and don't bind them again while their state is unchanged. A
   // copy that unbound the active unit's texture dropped a full-screen pass of the desert's noon,
@@ -980,34 +1064,10 @@ void EnhancedPost::capture_fx(GLuint render_fbo, int w, int h, int which) {
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fx_fbo[which]);
   glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
   glBindTexture(GL_TEXTURE_2D, m_fx_tex[which]);
-  glGenerateMipmap(GL_TEXTURE_2D);
+  if (mips) {
+    glGenerateMipmap(GL_TEXTURE_2D);
+  }
   glBindTexture(GL_TEXTURE_2D, old_tex);
-  // before the sprites: the frame's alpha to 1, so blended dust and smoke can take their coverage out
-  // of it (EnhancedSpriteFx::mark_blended): added light never lowers it, and the composite keeps
-  // what was dust out of the light effects (a grey puff glowed as an orange orb by day).
-  // (tuning.json "fx": {"blend_mark": 0}: off)
-  static const EnhancedTune t_mark("fx.blend_mark", 1.f);
-  g_enhanced_fx_blend_mark = which == 0 && t_mark > 0.5f;
-  // (and added light leaves that alpha alone, enhanced_state.h; "fx": {"add_keep": 0}: as before)
-  static const EnhancedTune t_add_keep("fx.add_keep", 1.f);
-  g_enhanced_fx_add_keep = g_enhanced_fx_blend_mark && t_add_keep > 0.5f;
-  if (g_enhanced_fx_blend_mark) {
-    GLboolean mask[4];
-    glGetBooleani_v(GL_COLOR_WRITEMASK, 0, mask);
-    const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
-    glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_fbo);
-    glColorMaski(0, GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
-    const float one[4] = {0.f, 0.f, 0.f, 1.f};
-    glClearBufferfv(GL_COLOR, 0, one);
-    glColorMaski(0, mask[0], mask[1], mask[2], mask[3]);
-    if (scissor) {
-      glEnable(GL_SCISSOR_TEST);
-    }
-  }
-  if (which == 0) {
-    m_fx_marked = g_enhanced_fx_blend_mark;
-  }
   glActiveTexture(act);
   glBindFramebuffer(GL_READ_FRAMEBUFFER, old_read);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, old_draw);
@@ -1021,29 +1081,42 @@ void EnhancedPost::ensure_ocean_buffers(int w, int h) {
     // active unit's texture stays)
     enh_post::KeepTexture2D keep;
     if (m_ocean_fbo[0]) {
-      glDeleteFramebuffers(3, m_ocean_fbo);
-      glDeleteTextures(3, m_ocean_depth);
+      glDeleteFramebuffers(4, m_ocean_fbo);
+      glDeleteTextures(1, &m_far_ocean_depth);
+      glDeleteRenderbuffers(1, &m_warp_depth);
       glDeleteTextures(1, &m_ocean_array);
     }
     m_ocean_w = w;
     m_ocean_h = h;
-    glGenFramebuffers(3, m_ocean_fbo);
-    glGenTextures(3, m_ocean_depth);
-    // (the near ocean's two in one array: see m_fx_tex)
-    m_ocean_array = make_array_views(m_ocean_depth, 2, 1, GL_DEPTH24_STENCIL8, w, h, GL_NEAREST, GL_NEAREST);
-    for (int i = 0; i < 3; i++) {
-      glBindTexture(GL_TEXTURE_2D, m_ocean_depth[i]);
-      if (i == 2) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL,
-                     GL_UNSIGNED_INT_24_8, nullptr);
-      }
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(4, m_ocean_fbo);
+    // before the near ocean and with it: one array, for the composite's single sampler. Its layers
+    // are attached as they are, not as 2D views (as m_fx_tex's): on NVIDIA a depth blit into a view
+    // left whole blocks of the screen at 0 when read from the array (the water in rectangles)
+    m_ocean_array =
+        make_array_views(nullptr, 2, 1, GL_DEPTH24_STENCIL8, w, h, GL_NEAREST, GL_NEAREST);
+    glGenTextures(1, &m_far_ocean_depth);
+    glBindTexture(GL_TEXTURE_2D, m_far_ocean_depth);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL,
+                 GL_UNSIGNED_INT_24_8, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenRenderbuffers(1, &m_warp_depth);  // (never sampled)
+    glBindRenderbuffer(GL_RENDERBUFFER, m_warp_depth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    for (int i = 0; i < 4; i++) {
       glBindFramebuffer(GL_FRAMEBUFFER, m_ocean_fbo[i]);
-      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D,
-                             m_ocean_depth[i], 0);
+      if (i == 3) {
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
+                                  m_warp_depth);
+      } else if (i == 2) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D,
+                               m_far_ocean_depth, 0);
+      } else {
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, m_ocean_array, 0, i);
+      }
       glDrawBuffer(GL_NONE);
       glReadBuffer(GL_NONE);
     }

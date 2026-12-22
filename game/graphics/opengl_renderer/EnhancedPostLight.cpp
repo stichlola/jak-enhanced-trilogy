@@ -3324,8 +3324,8 @@ void EnhancedPost::do_volume(SharedRenderState* render_state,
   glUniform1i(glGetUniformLocation(id, "tex_T0"), 0);
   // the near sea isn't in the scene depth: the mist stops at its surface, not on the sea bed
   glActiveTexture(GL_TEXTURE2);
-  glBindTexture(GL_TEXTURE_2D,
-                m_ocean_ready && m_settings.water_reflections ? m_ocean_depth[1] : m_black_tex);
+  glBindTexture(GL_TEXTURE_2D_ARRAY,
+                m_ocean_ready && m_settings.water_reflections ? m_ocean_array : m_black_array);
   glActiveTexture(GL_TEXTURE0);
   glUniform1i(glGetUniformLocation(id, "tex_T2"), 2);
   glUniform4f(glGetUniformLocation(id, "proj"), m_last_proj[0], m_last_proj[1], m_last_proj[2],
