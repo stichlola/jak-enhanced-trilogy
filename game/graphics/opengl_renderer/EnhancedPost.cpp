@@ -1289,13 +1289,15 @@ void EnhancedPost::draw_debug_window() {
     ImGui::Checkbox("TAA", &m_settings.taa);
     ImGui::SliderFloat("TAA history (still)", &m_settings.taa_history, 0.5f, 0.97f);
     ImGui::SliderFloat("TAA history (fast)", &m_settings.taa_history_fast, 0.3f, 0.95f);
-    if (!kFogOff) {
-      ImGui::SliderFloat("Fog density (/m)", &m_settings.fog_density, 0.f, 0.01f, "%.4f");
-      ImGui::SliderFloat("Fog height falloff (/m)", &m_settings.fog_height, 0.f, 0.2f);
-      ImGui::SliderFloat("Fog amount", &m_settings.fog_amount, 0.f, 1.f);
+    if (enhanced_fog_game()) {
+      // (the fog's numbers are in the tuning file: "fog": {"light": {...}, "heavy": {...}})
+      ImGui::Combo("Fog", &m_settings.fog_mode, "With the weather\0Off\0Always light\0Always heavy\0");
+      const FogNow f = fog_now();
+      ImGui::Text("fog %.2f: haze 1/%.0f m, height %.0f m, amount %.2f, low %.2f, mist %.4f /m", m_fog,
+                  f.density > 0.f ? 1.f / f.density : 0.f, f.height, f.amount, f.mist, f.vol_density);
     }
     ImGui::SliderFloat("Heat haze", &m_settings.haze_strength, 0.f, 0.005f, "%.4f");
-    if (!kFogOff) {
+    if (enhanced_fog_game()) {
       ImGui::Checkbox("Volumetric mist", &m_settings.volume);
       ImGui::SliderFloat("Mist density (/m)", &m_settings.mist_density, 0.f, 0.1f, "%.4f");
       ImGui::SliderFloat("Mist height (m)", &m_settings.mist_height, 0.5f, 30.f);
@@ -1352,7 +1354,7 @@ void EnhancedPost::draw_debug_window() {
     ImGui::Checkbox("True PBR", &m_settings.pbr);
     ImGui::SliderFloat("Effects detail", &m_settings.fx_detail, 0.f, 1.f);
     ImGui::SliderFloat("Split colors on a hit", &m_settings.hit_chroma, 0.f, 1.f);
-    if (!kFogOff) {
+    if (enhanced_fog_game()) {
       ImGui::SliderFloat("Morning fog", &m_settings.dawn_fog, 0.f, 1.f);
     }
     ImGui::SliderFloat("Rays through clouds", &m_settings.cloud_rays, 0.f, 1.f);
@@ -1363,6 +1365,8 @@ void EnhancedPost::draw_debug_window() {
                 m_dust, m_focus / kMeter);
     ImGui::Text("wet %.2f, storm %.2f, mist %.2f, sun after rain %.2f, state %d, wind %.1f m/s, amount %.2f",
                 m_wet, m_storm, m_mist, m_clear, m_weather_state, m_wind_speed, m_wind_amount);
+    ImGui::Text("damp streets %.2f (tonight's roll %.2f, amount %.2f, patches %d)", m_damp, m_damp_roll,
+                m_damp_amount, m_damp_seed);
     ImGui::Text("season %s, spell %s, roof over Jak %.2f", kSeasonNames[m_season], kSpellNames[m_spell], m_cover);
     ImGui::Checkbox("Soft shadows", &m_settings.soft_shadows);
     ImGui::SliderFloat("Shadow softness (/m)", &m_settings.shadow_softness, 0.f, 0.08f, "%.3f");

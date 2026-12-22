@@ -50,9 +50,23 @@ uniform mat4 light_mvp_mid;
 uniform float shadow_mid_on;
 uniform float shadow_mid_span;
 uniform mat3 view_to_world;
-uniform int light_count;        // dynamic lights (the game's glows), view space
-uniform vec4 light_pos[32];     // xyz, radius (game units)
-uniform vec4 light_color[32];
+uniform int light_count;        // dynamic lights (the game's glows), view space: the main ones, first in
+                                // the list (at most 64); the lights past them only by the tiles (tex_T28)
+// the lights themselves (lights.max: up to 160) and the lit signs' quads, in a uniform block: as
+// uniforms 32 lights held 64 of a program's 1024 constant registers, and from a texture a pixel's
+// loops paid a fetch for every light of its tile (the composite 12.3 -> 13.2 ms at 2560x1600 with 21
+// lights, Haven's slums at 22h)
+layout(std140, binding = 3) uniform EnhLights {
+  vec4 light_pos[160];    // xyz (view), radius (game units)
+  vec4 light_color[160];  // rgb; a its kind: 0 a lamp, 0.25 a fire under a roof, 1 carried by Jak,
+                          // 1.25 a glowing surface, 2 a flash
+  vec4 light_share[160];  // x its share of the main lights' effects (the glow in the air, its image
+                          // on the water), y of the halos: eased in and out as the lights' order changes
+  vec4 sign_quad[96];     // the lit signs' quads, three a sign: its middle (view) and how much of the
+                          // glow lights its picture keeps out; its two half sides, each over its length squared
+  uvec4 light_fx_bits;    // of the first 64 lights, xy: those with a glow in the air (the main lamps: not the
+                          // area lights past 20 m of radius, nor the glowing surfaces'), zw: those with a halo
+};
 uniform float light_shadow;     // how dark what blocks a dynamic light makes it (0 = no shadows)
 uniform int wake_count;         // Jak's recent path: world xyz (game units), age (s)
 uniform vec4 wake[16];
@@ -162,7 +176,10 @@ uniform vec3 lawn_feet;         // or (no field drawn) the small plants' feet ma
 uniform float vignette;
 
 uniform vec3 up_view;   // world up in view space
-uniform vec4 fog;       // density (1/game unit), height falloff (1/game unit), max amount, w: look bits
+// Enhanced's fog (Jak 3; EnhancedPost::fog_now): the air's haze, its density at the camera (1/game
+// unit), how fast it thins with height (1/game unit), its share of the picture at most (0: none);
+// w: look bits
+uniform vec4 fog;
 // (fog.w, no new uniform: bit 1 the richer day sky (look.sky_extras), bit 2 explosions by day kept
 // under the highlights (look.blast_day))
 int look_bits() { return int(fog.w + 0.5); }
@@ -253,7 +270,9 @@ uniform int spot_count;         // vehicles' headlights: view space + strength, 
 uniform vec4 spot_pos[8];
 uniform vec4 spot_dir[8];
 uniform vec4 lantern;           // Jak's lantern in the desert at night: view space, strength
-uniform vec4 town_glow;         // a town lighting the night sky over it: world x, z, strength
+uniform vec4 town_glow;         // a town lighting the night sky over it: world x, z, strength; w: the
+                                // streets damp at night without rain (the night's patches, a whole
+                                // number, + how damp, under 1; 0: dry)
 uniform int beacon_count;       // far glows drawn as points of light: view space + size
 uniform vec4 beacon_pos[64];
 uniform vec4 beacon_color[64];  // rgb, strength
@@ -313,6 +332,7 @@ uniform float tune_lawn_foot_split = 0.0;  // (test: 1 = only on the right half 
 uniform float tune_night_win = 0.0;       // lit window panes at night: their light (0 = off)
 uniform float tune_night_win_share = 0.4;  // how many of the panes' cells are lit
 uniform float tune_night_win_cell = 2.5;   // a lit cell's size, m (its height 1.25x)
+uniform float tune_glow_self = 1.0;        // 1: a lit sign's picture keeps its own colors under the glow lights (0: lit by them)
 uniform float tune_night_facade = 0.0;       // far buildings' low-res walls at night: lit windows' light (0 = off, >= 10 shows the tag)
 uniform float tune_night_facade_share = 0.22; // how many of their windows are lit
 uniform float tune_night_facade_floor = 3.5;  // a storey's height, m (a bay 0.85x as wide)
@@ -378,17 +398,22 @@ uniform float tune_spec_clamp = 4.0;  // a lamp's highlight never past this many
 // integer texture: as 144 uniform vectors they pushed the composite past NVIDIA's 1024 constant
 // registers ("C6020"), and the earlier "0.00 ms gained" was read off the composite's own timer, which
 // stops before its fragment work: the tail-span after it holds that)
-#define ENH_LIGHT_TILES
-#ifdef ENH_LIGHT_TILES
-uniform highp usampler2D tex_T28;  // 32x18, RGBA32UI: r bit i = light i may reach the tile, g/b beacons 0-31/32-63
-uniform float light_tiles_on;      // bits: 1 r is filled (lights.tiles), 2 g/b are (beacons.tiles)
-#endif
+// 32x39, RGBA32UI. Rows 0-17, a tile each: r the lights 0-31 that may reach the tile, a 32-63, g/b the
+// beacons 0-31/32-63. Rows 18-35: rgb the lights 64-159, a the lit signs' quads that may show in the
+// tile. Rows 36-37 the lights by depth, a slice of the view's depth a column: rgba the lights 0-127
+// whose reach touches it, and r 128-159. Row 38 the damp streets' lamp streaks: the main lights 0-63
+// whose streak may cross each of 64 columns of the screen, two a texel (r/g the even one's, b/a the
+// odd one's)
+uniform highp usampler2D tex_T28;
+uniform float light_tiles_on;      // bits: 2 the beacons' masks are filled (beacons.tiles), 4 the depth slices are
+                                   // (lights.zbins), 8 rows 18-35 hold something, 16 there are lights past 127
 uniform float tune_flash = 2.5;  // explosions' and shots' flash light (light_color.a 2), past the lamps' ceiling (0: as a lamp)
 uniform float tune_flash_night = 0.5;  // ...at night x this, gain and ceiling (a blast lit the dark ground near white: 1 as before)
 uniform float tune_flash_day = 1.0;    // ...by day x this (desert noon: 1-3 changed the frame by <1%: not what holds the day flash back)
 uniform float tune_flash_day_late = 0.7;  // ...by day this share again after the highlights' squeeze (sunlit sand had no room left: a noon blast lit nothing; 0: off)
 uniform float tune_flash_dbg = 0.0;    // test: 1 = the flash's light alone (magenta), 2 = it added again at the very end
 vec3 g_flash = vec3(0.0);  // the flash's light added in the lights' pass (for the day's late share)
+float g_glow_keep = 1.0;  // how much of the glow lights this pixel takes (0 on a lit sign's own picture)
 vec3 g_lamp_dbg = vec3(0.0);  // (test tune_lamp_map_dbg 3: the lamps' shadow terms, shown alone)
 uniform float tune_dry_glints = 0.5;   // the lights' highlights on dry polished floors and metal (0: off)
 uniform float tune_glint_stone = 0.15;  // ...and how much plain stone gets of them
@@ -401,7 +426,7 @@ uniform float chr_occ_on;   // its height span (m); 0: none this frame
 uniform float tune_chr_occ = 0.7;     // characters' ground occlusion: darkening right under them (0: off)
 uniform float tune_chr_occ_r = 0.45;   // ...its soft reach around their silhouette (m)
 uniform float tune_chr_occ_h = 1.2;    // ...and the height gap over which it fades (m)
-uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 77 the reflection's fallback as without the mipped picture (Jak 1, 2, the night), 75 that with the fog's color for what stands (as before), 79 the deep water's bank color from any ground near it, a wall's face too (test), 80 the other body (the game's own sea where ours is, ours where the game's is: Jak 1), 81 a sky pixel the game left black mirrors black (as before), 82 the sky's share of the mirror in full where the game's sea is the body, 83 the black plane past the edge of Jak 1's sea stays black (as before)
+uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 77 the reflection's fallback as without the mipped picture (Jak 1, 2, the night), 75 that with the fog's color for what stands (as before), 79 the deep water's bank color from any ground near it, a wall's face too (test), 80 the other body (the game's own sea where ours is, ours where the game's is: Jak 1), 81 a sky pixel the game left black mirrors black (as before), 82 the sky's share of the mirror in full where the game's sea is the body, 83 the black plane past the edge of Jak 1's sea stays black (as before), 53 the puddles' dips take a character's feet for a curb (ground_hollow, as before)
 uniform float tune_raw_view = 0.0;  // test: 1 the game's own picture (vanilla's colors, effects included, no post), 2 on the right half
 uniform float tune_night_keep_raw = 1.0;  // the night spares what's bright in the game's own picture (0: after AO/shadows)
 uniform float tune_night_raw_lo = 0.6;    // ...from this luma of it (0.4: as the composite's own)
@@ -466,6 +491,22 @@ uniform float tune_dusk_floor_end = 1.0;  // that floor after the grade, in the 
 uniform float tune_dusk_floor_soft = 0.3;  // how far under the floor before the game's hue takes over fully
 uniform float tune_fog_floor_m = 2.0;  // the low fog no denser than this far under the camera (0: off)
 uniform float tune_fog_max = 1.0;  // and never more than this (1: no cap)
+// Enhanced's fog (the haze of `fog`; the heavy one's low layer and lamps come by weather2.y)
+uniform float tune_fog_night = 0.5;   // its color at night: this share of the game's fog color (the volume
+                                      // pass' mist too: EnhancedPostLight.cpp reads the same key)
+uniform float tune_fog_glow = 0.04;   // ...plus a lit city's warm glow in it (the same)
+uniform float tune_fog_grey = 0.5;    // its color this much greyer than the game's fog color (a sky blue by day, a
+                                      // deep blue at night: a blue wash over the harbour; the same key in the volume)
+uniform float tune_fog_bloom = 2.0;   // the lights' glow spread in it: this much of the bloom, by the veil
+uniform float tune_fog_sky_m = 2500.0;  // the haze over the sky: as if the sky were this far (m)
+uniform float tune_fog_sun = 0.25;    // by day brighter looking toward the sun
+uniform float tune_fog_sky_lit = 0.8; // over the sky never darker than this share of the sky behind it (a grey
+                                      // of it: the game's dusky fog color lay on a bright dawn sky as smoke)
+uniform float tune_fog_low = 0.0;     // the heavy fog's share of ground_fog's low layer (0: none. It lies
+                                      // under the camera, not on the ground: over a harbour it closed into a slab)
+uniform float tune_fog_keep = 1.0;    // the surfaces' relights let go where the fog hides them (0: off)
+uniform float tune_fog_air = 0.5;     // the heavy fog's weight in the air the lamps glow in (1: four times a clear
+                                      // night's halos, a wide glare over a lit quay; 0.5: two and a half)
 uniform float tune_night_hue = 0.8;  // night: the dim land's hue toward the game's moonlit one (0: off)
 uniform float tune_night_hue_lo = 0.3;
 uniform float tune_night_hue_hi = 0.6;
@@ -478,6 +519,14 @@ uniform float tune_rain_chars = 1.0;    // characters wet in the rain: darker, a
 uniform float tune_rain_chr_movie = 0.0; // the wet scenery's look (runs, glinting drops, puddles, splashes) on characters in cutscenes (0: none, 1: as in play)
 uniform vec2 tune_rain_chr_near = vec2(1.5, 3.0); // and in play nearer than this (m): it fades out from the second to the first
 uniform float tune_wet_deep = 0.6;      // wet level ground deeper in color at the same luma (0: off)
+uniform float tune_damp = 1.0;          // the streets damp at night without rain (Jak 3's Haven, town_glow.w): 0 off, 1 as the night has them
+uniform float tune_damp_refl = 0.4;     // ...how much of the street's surroundings their sheen mirrors at grazing angles (ground soaked by rain: 0.2)
+uniform float tune_damp_dbg = 0.0;      // test: 1 the damp patches blue, 2 red where their sheen is traced, 3 the streaks alone on black, 4 how many lamps a pixel's column of the screen takes (blue, 8 = full), 5 the sheen's trace as long as the rain's
+uniform float tune_streak = 2.0;        // the lamps drawn out in long streaks on damp ground, toward the eye (0: off)
+uniform vec2 tune_streak_w = vec2(0.22, 0.025);  // ...the streak's spread along the view and across it (the slopes of the film's fine ripples; C++ reads .y too, for the columns' lists)
+uniform float tune_streak_rain = 0.0;   // ...and on ground soaked by rain, at night (0: none, as before)
+uniform float tune_streak_bump = 0.25;  // ...how much of the paving's relief breaks them up (1: all of it, stray sparks and no streak)
+uniform float tune_lamp_contact = 0.8;  // the characters' contact shadows at their feet, away from the lamps that cast shadows (0: off)
 uniform float tune_chr_gold_rim = 0.7; // characters at golden hour: a rim of the low sun on their sun-side edges, backlit most (0: off)
 uniform float tune_rock_dawn = 1.0;  // and in the morning's low sun (0: off)
 uniform float tune_morning_sat_cap = 1.1;  // the morning: the land's saturation at most this times the game's (0: off)
@@ -716,16 +765,47 @@ float light_blocked_by(vec3 from, vec3 lp, float jitter, float reach, int steps)
 
 // the lights that may touch this pixel (light tiles, lights.tiles): each light's sphere grown to
 // what any loop over the lights reaches (1.6 x its radius: the highlights on metal, the glow in the
-// air along the ray; and its halo's angle), lowest index first; every light with the tiles off
-uint light_tile_bits() {
-  uint bits = light_count >= 32 ? 0xffffffffu : (1u << uint(max(light_count, 0))) - 1u;
-#ifdef ENH_LIGHT_TILES
-  if ((int(light_tiles_on + 0.5) & 1) != 0) {
-    ivec2 lt = clamp(ivec2(tex_coord * vec2(32.0, 18.0)), ivec2(0), ivec2(31, 17));
-    bits &= texelFetch(tex_T28, lt, 0).r;
+// air along the ray; and its halo's angle), lowest index first, as five words of 32 lights
+// (lights.tiles 0: every tile has every light); the sixth word the lit signs' quads
+uint g_light_bits[6];
+bool g_light_bits_read = false;
+void light_tile_read() {
+  if (g_light_bits_read) {
+    return;
   }
-#endif
-  return bits;
+  g_light_bits_read = true;
+  ivec2 lt = clamp(ivec2(tex_coord * vec2(32.0, 18.0)), ivec2(0), ivec2(31, 17));
+  uvec4 a = texelFetch(tex_T28, lt, 0);
+  uvec4 b = uvec4(0u);
+  if ((int(light_tiles_on + 0.5) & 8) != 0) {
+    b = texelFetch(tex_T28, lt + ivec2(0, 18), 0);
+  }
+  g_light_bits = uint[6](a.r, a.a, b.r, b.g, b.b, b.a);
+}
+// the lights that may reach a surface at this depth (view z): the tile's that also touch its slice of
+// the view's depth (4 slices an octave from 1 m: lights.zbins). A street's lamps stand in a row behind
+// one another on the same tiles; for the loops at a surface (the glow in the air runs along the whole
+// ray and takes the tile's)
+uint g_light_near[5];
+bool g_light_near_read = false;
+void light_near_read(float view_z) {
+  if (g_light_near_read) {
+    return;
+  }
+  g_light_near_read = true;
+  light_tile_read();
+  g_light_near = uint[5](g_light_bits[0], g_light_bits[1], g_light_bits[2], g_light_bits[3], g_light_bits[4]);
+  if ((int(light_tiles_on + 0.5) & 4) != 0) {
+    int zb = clamp(int(floor(log2(max(view_z, 4096.0) / 4096.0) * 4.0)), 0, 31);
+    uvec4 za = texelFetch(tex_T28, ivec2(zb, 36), 0);
+    g_light_near[0] &= za.r;
+    g_light_near[1] &= za.g;
+    g_light_near[2] &= za.b;
+    g_light_near[3] &= za.a;
+    if ((int(light_tiles_on + 0.5) & 16) != 0) {
+      g_light_near[4] &= texelFetch(tex_T28, ivec2(zb, 37), 0).r;
+    }
+  }
 }
 
 // the same, soft: the steps a little packed near the surface (t between u and u^2: a leg standing
@@ -828,6 +908,14 @@ float lamp_map_lit(int i, int s, vec3 wp, vec3 wn, float jitter) {
     sum += lamp_map_tap(i, s, d + (t1 * cos(ang) + t2 * sin(ang)) * rk);
   }
   return sum * 0.25;
+}
+
+// (one tap of it, hard: under the damp streets' lamp streaks, long soft shapes themselves; the four
+// of lamp_map_lit for every lamp in a pixel's column were most of the streaks' cost)
+float lamp_map_lit1(int i, int s, vec3 wp, vec3 wn) {
+  vec3 d = wp - lamp_shadow_pos[i].xyz;
+  float texel = max(abs(d.x), max(abs(d.y), abs(d.z))) * lamp_shadow_params.y;
+  return lamp_map_tap(i, s, d + wn * texel * tune_lamp_map_bias);
 }
 
 // a contact shadow toward the light: only what's close in depth to the ray counts (a thin thing
@@ -1034,6 +1122,16 @@ float hiz_trace(vec3 p, vec3 r, float z0, float max_len, float jitter, out vec2 
 // the ray met something on screen (or was traced), else how far off the screen's pixel lies where
 // the ray vanishes; a near one (Jak, a wall in front, the camera's own side) isn't what the ray sees)
 float refl_conf = 1.0;
+// (the damp streets' lamp streaks: with g_refl_len_want, how far along the ray trace_reflection's
+// screen hit lies (game units; 1e30: none). g_refl_rt 0: none of the levels' traced fallback)
+bool g_refl_len_want = false;
+float g_refl_len = 1e30;
+float g_refl_rt = 1.0;
+// (the damp streets' sheen is traced short: trace_reflection visits at most this many of the Hi-Z
+// walk's tiles, or takes this many of the march's steps: what stands near the pixel on screen,
+// the rest is the screen where the ray vanishes, as on any miss. The whole walk, 40 tiles, took
+// 0.9-1.3 ms at 2560x1600 over a damp plaza, 12 nothing that can be measured)
+int g_refl_steps = 1000;
 // tune_hiz_dbg 3: the old reflections (no back-face reject, trusted fallback), 4: refl_conf as grey
 const float REFL_ENV_NEAR = 40.0;   // m: a fallback pixel this near is not trusted at all...
 const float REFL_ENV_FAR = 150.0;   // ...from this far fully (the sky always)
@@ -1055,6 +1153,7 @@ bool refl_backface(vec2 uv, vec3 r) {
 // (a short march), else the screen where the ray vanishes (the sky, far hills); hit: how sure
 vec3 trace_reflection(vec3 p, vec3 r, float z, out float hit) {
   hit = 0.0;
+  g_refl_len = 1e30;
   vec3 env = fog_color;
   float env_ok = 0.0;
   if (r.z > 1e-3) {
@@ -1079,9 +1178,13 @@ vec3 trace_reflection(vec3 p, vec3 r, float z, out float hit) {
       vec2 edge = min(huv, 1.0 - huv);
       hit = smoothstep(0.0, 0.06, min(edge.x, edge.y));
       ssr = abs(tune_hiz_dbg - 2.0) < 0.5 ? vec3(1.0, 0.0, 1.0) : texture(tex_T0, huv).rgb;
+      if (g_refl_len_want) {
+        float hd = texture(tex_T3, huv).r;
+        g_refl_len = hd > 1e-7 ? max(view_z(hd) - p.z, 0.0) / max(r.z, 1e-3) : 1e30;
+      }
     }
   }
-  for (int i = 0; i < (hiz ? 0 : 20); i++) {
+  for (int i = 0; i < (hiz ? 0 : min(20, g_refl_steps)); i++) {
     float used = step_len;
     q += r * step_len;
     step_len *= 1.15;
@@ -1127,10 +1230,11 @@ vec3 trace_reflection(vec3 p, vec3 r, float z, out float hit) {
       vec2 edge = min(quv, 1.0 - quv);
       hit = smoothstep(0.0, 0.06, min(edge.x, edge.y));
       ssr = texture(tex_T0, quv).rgb;
+      g_refl_len = length(hi - p);
       break;
     }
   }
-  vec3 refl = reflection_with_rt(p, r, env, ssr, hit, 60.0 * 4096.0, 1.0);
+  vec3 refl = reflection_with_rt(p, r, env, ssr, hit, 60.0 * 4096.0, g_refl_rt);
   refl_conf = abs(tune_hiz_dbg - 3.0) < 0.5 ? 1.0 : hit + (1.0 - hit) * env_ok;
   if (rt_mode > 0) {
     hit = 1.0;  // traced or not, it's the best there is
@@ -1182,6 +1286,33 @@ vec2 vogel(int i, int n, float rot) {
   float r = sqrt((float(i) + 0.5) / float(n));
   float a = float(i) * 2.39996 + rot;
   return r * vec2(cos(a), sin(a));
+}
+
+// the characters' contact shadow toward a lamp, by the map of their lowest points (tex_T31, the
+// ground occlusion's: the characters alone, the same from every camera): a short ray from the
+// surface toward the lamp through the map; where it passes over a character's underside, that
+// character stands in the light's way. s0: the surface in the map (uv, height), ds: the ray there,
+// rr: 3 cm in the map. Soft: the nearer the blocker the darker, each step blurred a little wider
+// than the last and turned differently every pixel and frame (the TAA averages it). No depth
+// buffer in it: no dark box from Jak's body, no dashes along the bricks, nothing from the paving
+float chr_lamp_contact(vec3 s0, vec3 ds, float rr, float rot) {
+  const int STEPS = 8;
+  float jit = fract(rot * 0.1591549);
+  float sh = 0.0;
+  for (int k = 0; k < STEPS; k++) {
+    // (the steps closer together at the feet: 5 cm there, 15 at the ray's end)
+    float u = (float(k) + jit) / float(STEPS);
+    float t = u * (0.4 + 0.6 * u);
+    vec3 q = s0 + ds * t;
+    q.xy += vogel(k, STEPS, rot) * rr * (0.4 + 1.6 * t);
+    float d = texture(tex_T31, q.xy).r;
+    // (its lowest point under the ray here, and not far below the surface itself: one standing on
+    // a floor below this one isn't in the lamp's way)
+    if (d < 0.9999 && (s0.z - d) * chr_occ_on < 0.25) {
+      sh = max(sh, smoothstep(-0.01, 0.04, (q.z - d) * chr_occ_on) * (1.0 - t * t));
+    }
+  }
+  return sh;
 }
 
 // the normal averaged over about a meter around this pixel (only what lies at about the same depth,
@@ -1584,7 +1715,7 @@ float hiz_trace(vec3 p, vec3 r, float z0, float max_len, float jitter, out vec2 
   float t = (1.0 + jitter) / dl;  // (from 1-2 pixels off, a different start each frame: the TAA
                                   // averages the pixel steps away)
   float eps = 0.01 / dl;
-  for (int i = 0; i < tune_hiz_iters; i++) {
+  for (int i = 0; i < min(tune_hiz_iters, g_refl_steps); i++) {
     if (t >= tmax) {
       break;
     }
@@ -1755,7 +1886,7 @@ vec4 ride_puffs(vec3 ray_view, float scene_dist, vec3 sand, vec3 spray, vec3 sun
         vec3 lw = o + view_to_world * (light_pos[k].xyz / 4096.0);
         float lr = max(light_pos[k].w / 4096.0, 0.5);
         vec3 ld = c - lw;
-        glow += light_color[k].rgb * max(1.0 - dot(ld, ld) / (lr * lr), 0.0) * 0.5;
+        glow += light_color[k].rgb * light_share[k].x * max(1.0 - dot(ld, ld) / (lr * lr), 0.0) * 0.5;
       }
       pc += vec3(luma(sand)) * glow;
     } else if (kind == 2) {
@@ -2898,6 +3029,18 @@ float ground_hollow(vec3 pv, float on_sand_px) {
       continue;
     }
     float dh = s.y / 4096.0;
+    // (a character is no curb: his boots, 5-25 cm up, gathered a gutter at both rings' distance
+    // around them, a dozen shifted copies of their outline as hard-edged puddles: the dark shards
+    // around Jak's feet on wet paving, in rain and for minutes after (the "broken shadow"). Such a
+    // neighbor gives nothing; by the normal target's tag (merc2.frag), read only for a neighbor
+    // that stands up. tune_water_dbg 53: as before)
+    if (dh > 0.03 && dh <= 0.25 && abs(tune_water_dbg - 53.0) > 0.5) {
+      vec4 ng = gbuf(quv);
+      float ntag = length(ng.rgb * 2.0 - 1.0);
+      if (ntag > 0.3 && ntag < 0.55) {
+        continue;
+      }
+    }
     dk[k] = dh > 0.25 ? 0.0 : clamp(dh, -0.12, 0.12);
     sum += dk[k];
     n += 1.0;
@@ -4477,7 +4620,7 @@ void composite_unused() {
           sp *= 1.0 - tune_water_lamp_map * wsh.x * wsh.z *
                           (1.0 - lamp_map_lit(i, ls, view_to_world * p + cam_pos, view_to_world * up_view, 0.5));
         }
-        lsum += light_color[i].rgb * sp / (1.0 + 0.04 * rr * rr);
+        lsum += light_color[i].rgb * light_share[i].x * sp / (1.0 + 0.04 * rr * rr);
       }
       for (int i = 0; i < spot_count; i++) {
         vec3 tl = spot_pos[i].xyz - p;
@@ -4947,6 +5090,10 @@ void composite_unused() {
   float wet_flat = 0.0;  // level ground, where puddles stay after the rest has dried
   float wet_gloss = 1.0;  // how much of a sheen the rain gives it (wood and walls drink it, tfrag3.frag)
   vec3 wet_n = vec3(0.0);
+  // (the streets damp at night without rain, Jak 3's Haven on some nights: town_glow.w holds the
+  // night's patches, a whole number, plus how damp, under 1; 0 on a dry night. damp_px: this pixel's)
+  float damp_lv = tune_damp > 0.0 ? fract(town_glow.w) * min(tune_damp, 1.0) : 0.0;
+  float damp_px = 0.0;
   // (the sky map, post.sky_map: none of the rain under roofs and awnings)
   float rain_open = 1.0;
   if (sky_map.w > 0.0 && z > 0.0 && WS_DRY &&
@@ -4974,7 +5121,7 @@ void composite_unused() {
     rain_wet *= mix(1.0, tune_rain_chr_movie, movie) *
                 smoothstep(tune_rain_chr_near.x * 4096.0, tune_rain_chr_near.y * 4096.0, z);
   }
-  if (max(weather.w, puddle_level) > 0.0 && z > 0.0 && WS_DRY) {
+  if (max(max(weather.w, puddle_level), damp_lv) > 0.0 && z > 0.0 && WS_DRY) {
     wet_n = surf_n;
     {
       vec4 wg = pix_normal;
@@ -4986,6 +5133,23 @@ void composite_unused() {
     // (out to the horizon: far away the ground still reads soaked, only the puddles' detail goes)
     wet_flat = smoothstep(0.5, 0.85, dot(wet_n, up_view));
     wet = weather.w * wet_flat * rain_wet;
+    // the damp streets: level ground open to the sky, in patches 20-40 m across with ragged edges,
+    // which grow with the night's dampness until they join; wet ground as the rain's from here on
+    // (darker, deeper, the lamps' highlights), at the patch's own level. Not the characters
+    if (damp_lv > 0.0 && wet_flat > 0.0 && !(pix_tag > 0.3 && pix_tag < 0.55) && z < 160.0 * 4096.0) {
+      vec3 dw = view_to_world * p + cam_pos;
+      // (under a roof it stays dry, as in the rain; the rain's own lookup when it has one)
+      float open = sky_map.w <= 0.0 || max(weather.w, puddle_level) > 0.0
+                       ? rain_open : sky_open(dw, view_to_world * surf_n);
+      vec2 dq = dw.xz / 4096.0 + floor(town_glow.w) * vec2(37.3, 61.7);
+      float dn = gnoise(dq * 0.035) + 0.5 * gnoise(dq * 0.11 + 3.7) + 0.2 * gnoise(dq * 0.45 + 9.1);
+      float cover = smoothstep(0.0, 0.2, dn - mix(0.25, -0.6, damp_lv));
+      damp_px = damp_lv * cover * wet_flat * open * (1.0 - smoothstep(110.0 * 4096.0, 160.0 * 4096.0, z));
+      wet = max(wet, damp_px);
+      if (abs(tune_damp_dbg - 1.0) < 0.5) {
+        c = mix(c, vec3(0.0, 0.3, 1.0), damp_px);
+      }
+    }
     c *= 1.0 - 0.1 * weather.x - 0.38 * wet;
     // (and deeper in color, as soaked sand and stone are: water in the pores scatters less white.
     // Same luma, only the hue richer: the desert's ground in rain went dark and grey, flat)
@@ -5472,6 +5636,20 @@ void composite_unused() {
     // a dark box twice his width under his feet at night (the port's pier); his contact shadow is there
     // for that, as vanilla's blob)
     float lamp_jak_keep = 1.0;
+    // (the characters' contact shadows toward the lamps, tune_lamp_contact: the sun has its own
+    // (contact_shadow); a lamp's map starts a few cm off the feet and its march is dropped around
+    // Jak, so by lamplight the feet met the ground with no shadow of their own, only the round
+    // darkening under them. This surface in the map of the characters' lowest points, 1 cm off it)
+    vec3 lc_s = vec3(0.0);
+    float lc_rr = 0.0, lc_rot = 0.0;
+    bool lc_on = tune_lamp_contact > 0.0 && chr_occ_on > 0.0 && light_shadow > 0.0 &&
+                 !(pix_tag > 0.3 && pix_tag < 0.55) && z < 30.0 * 4096.0;
+    if (lc_on) {
+      lc_s = (chr_occ_mvp * vec4(view_to_world * (p + nn * (0.01 * 4096.0)) + cam_pos, 1.0)).xyz * 0.5 + 0.5;
+      lc_on = all(greaterThan(lc_s, vec3(0.0))) && all(lessThan(lc_s, vec3(1.0)));
+      lc_rr = 0.03 * 4096.0 * chr_occ_mvp[0][0] * 0.5;
+      lc_rot = pixel_angle();
+    }
     vec3 map_n = vec3(0.0, 0.0, 2.0);  // the flat normal for the lamps' maps (z 2: not read yet)
     vec3 flash_add = vec3(0.0);  // the explosions' and shots' flash, apart from the lamps
     if (tune_lamp_jak_m > 0.0 && dot(jak_fx.xyz, jak_fx.xyz) > 4096.0 * 4096.0) {
@@ -5481,11 +5659,44 @@ void composite_unused() {
       lamp_jak_keep = smoothstep(0.5 * tune_lamp_jak_m, tune_lamp_jak_m, jr) + smoothstep(0.4, 1.0, abs(jup));
       lamp_jak_keep = min(lamp_jak_keep, 1.0);
     }
-    // (light tiles: only the lights whose reach may touch this pixel's 32x18 screen tile, lowest
-    // index first as before, so the strongest still cast the shadows)
-    uint lbits = light_tile_bits();
-    while (lbits != 0u) {
-      int i = findLSB(lbits);
+    // (light tiles: only the lights whose reach may touch this pixel's 32x18 screen tile and its
+    // slice of the view's depth, lowest index first as before, so the strongest still cast the shadows)
+    light_near_read(p.z);
+    // (a lit sign's own picture isn't lit by the glow lights, its own among them: its light, one hue,
+    // laid over its picture turned a blue poster yellow. The sign is a sprite, drawn over the wall
+    // with no normal or depth of its own to tell it by: its quad comes with the tiles, and this pixel
+    // shows it where the eye's ray crosses the quad at this surface or in front of it. Jak standing
+    // before the sign is past it on the ray, and lit)
+    float glow_keep = 1.0;
+    for (uint sbits = g_light_bits[5]; sbits != 0u && tune_glow_self > 0.0; sbits &= sbits - 1u) {
+      int si = findLSB(sbits) * 3;
+      vec4 sq = sign_quad[si];
+      vec3 sx = sign_quad[si + 1].xyz;
+      vec3 sy = sign_quad[si + 2].xyz;
+      vec3 sn = cross(sx, sy);
+      float den = dot(p, sn);
+      if (den == 0.0) {
+        continue;  // (seen edge on)
+      }
+      float at = dot(sq.xyz, sn) / den;  // (the crossing: 1 at this surface, less in front of it)
+      vec3 sp = p * at - sq.xyz;
+      float edge = max(abs(dot(sp, sx)), abs(dot(sp, sy)));  // (1 at the quad's edge)
+      if (at > 0.0 && at < 1.005 + 820.0 / max(length(p), 1.0)) {
+        glow_keep *= 1.0 - min(tune_glow_self, 1.0) * sq.w * (1.0 - smoothstep(0.98, 1.02, edge));
+      }
+    }
+    g_glow_keep = glow_keep;
+    int lw = 0;
+    uint lbits = g_light_near[0];
+    while (true) {
+      if (lbits == 0u) {
+        if (++lw > 4) {
+          break;
+        }
+        lbits = g_light_near[lw];
+        continue;
+      }
+      int i = findLSB(lbits) + 32 * lw;
       lbits &= lbits - 1u;
       vec3 to_light = light_pos[i].xyz - p;
       float d = length(to_light);
@@ -5511,7 +5722,7 @@ void composite_unused() {
         // half wrapped, no shadow)
         bool glowl = abs(light_color[i].a - 1.25) < 0.1;
         float lit = lamp ? clamp(ndl * 0.85 + 0.15, 0.0, 1.0)
-                         : (glowl ? clamp(ndl * 0.6 + 0.4, 0.0, 1.0) : clamp(ndl * 0.3 + 0.7, 0.0, 1.0));
+                         : (glowl ? clamp(ndl * 0.6 + 0.4, 0.0, 1.0) * glow_keep : clamp(ndl * 0.3 + 0.7, 0.0, 1.0));
         // the strongest lights (sorted first) cast shadows where they still matter
         // (not a light Jak carries: alpha 1, his own shadow from it is a blur across the screen)
         // (not in full daylight: a torch's shadow doesn't show under the sun)
@@ -5544,7 +5755,21 @@ void composite_unused() {
             // (test 2: what each term really darkens, every caster: red the map's, green the march's)
             g_lamp_dbg = max(g_lamp_dbg, vec3(msh * mapw, march * (1.0 - mapw), 0.0) * lsh.x);
           }
-          lit *= 1.0 - light_shadow * lsh.x * mix(march, msh, mapw);
+          // (the characters' contact shadow from this lamp: a ray of at most 80 cm along the floor
+          // and 1 m up toward it; it takes this lamp's light alone, and where the map or the march
+          // already shade, nothing more)
+          float contact = 0.0;
+          if (lc_on) {
+            vec3 lw = view_to_world * (to_light / max(d, 1.0));
+            if (lw.y > 0.05) {
+              float len = min(1.0 / lw.y, 0.8 / sqrt(max(1.0 - lw.y * lw.y, 0.04))) * 4096.0;
+              contact = chr_lamp_contact(lc_s, (chr_occ_mvp * vec4(lw * len, 0.0)).xyz * 0.5, lc_rr, lc_rot);
+              if (tune_lamp_map_dbg > 1.5) {
+                g_lamp_dbg.b = max(g_lamp_dbg.b, contact * lsh.x);  // (test 2: the contact shadows, blue)
+              }
+            }
+          }
+          lit *= 1.0 - light_shadow * lsh.x * max(mix(march, msh, mapw), min(tune_lamp_contact * contact, 1.0));
         }
         added += light_color[i].rgb * (k * k) * lit * 1.35;
         if (flash) {
@@ -5784,18 +6009,35 @@ void composite_unused() {
       }
       // the lamps' highlights on it (a factory's pipes, a car's paint at night): metal's broad and
       // tinted by the metal, gloss tight and in the lamp's own color
-      for (uint mb = light_tile_bits(); mb != 0u; mb &= mb - 1u) {
-        int i = findLSB(mb);
+      light_near_read(p.z);
+      int mw = 0;
+      uint mb = g_light_near[0];
+      while (true) {
+        if (mb == 0u) {
+          if (++mw > 4) {
+            break;
+          }
+          mb = g_light_near[mw];
+          continue;
+        }
+        int i = findLSB(mb) + 32 * mw;
+        mb &= mb - 1u;
         vec3 tl = light_pos[i].xyz - p;
         float d = length(tl);
         float rr = d / max(light_pos[i].w, 1.0);
-        if (rr < 1.6) {
+        // (out to 1.6 radii for a main light, 1 for the others, by its eased share: the tiles hold a
+        // light that far and no further)
+        float hreach = 1.0 + 0.6 * light_share[i].x;
+        if (rr < hreach) {
           float lr = max(dot(r, tl / max(d, 1.0)), 0.0);
-          float near = 1.0 - smoothstep(0.5, 1.6, rr);
+          float near = 1.0 - smoothstep(0.5, hreach, rr);
           vec3 tint = mat == 1 && mfine != 2 ? clamp(c / lum, 0.0, 2.0) * 0.5 + 0.5 : vec3(1.0);
           float sp = mat == 1 ? (mfine == 1 ? pow(lr, 8.0) * 0.25 : (mfine == 2 ? pow(lr, 80.0) * 0.8 : pow(lr, 40.0) * 0.9))
                               : (mfine == 1 ? pow(lr, 120.0) : pow(lr, 150.0) * 1.6);
-          c += light_color[i].rgb * tint * sp * near * mk * fade * (1.0 + night_dark.x);
+          // (not a sign's own light on its own picture: the board behind it is metal, and the light
+          // stands right in front of it, so its highlight lay over the whole poster in the poster's hue)
+          c += light_color[i].rgb * tint * sp * near * mk * fade * (1.0 + night_dark.x) *
+               (abs(light_color[i].a - 1.25) < 0.1 ? g_glow_keep : 1.0);
         }
       }
     }
@@ -5807,7 +6049,10 @@ void composite_unused() {
     vec3 ww = (view_to_world * p + cam_pos) / 4096.0;
     // wide puddles: low-frequency dips with a ragged rim. A thunderstorm floods them wider; as they
     // dry they draw back into the deepest dips, still water while the street around has dried
-    float pd = gnoise(ww.xz * 0.22) + 0.45 * gnoise(ww.xz * 0.7 + 7.1) + 0.12 * gnoise(ww.xz * 3.1 + 2.3);
+    // (no puddles without their water: the damp streets, a shower's first frame. None of the
+    // noise's taps then, nor the dips' twelve)
+    bool pools = puddle_level > 0.0;
+    float pd = pools ? gnoise(ww.xz * 0.22) + 0.45 * gnoise(ww.xz * 0.7 + 7.1) + 0.12 * gnoise(ww.xz * 3.1 + 2.3) : 0.0;
     // (in the ground's real dips, as the depth buffer shows them: ground_hollow. The noise only
     // rags their rims and, in a downpour, floods the level ground. Past 50-70 m, where the dips get
     // too few pixels, the ground counts as level, the same rule without them: the bare noise there
@@ -5817,7 +6062,7 @@ void composite_unused() {
     // noise past 70 m, as before)
     // (the desert's sand and the rock lying on it, by their normals' length: tfrag3.frag, hfrag.frag)
     float sand_px = max(max(step(0.85, pix_tag) * step(pix_tag, 0.95), on_sand), rock_tag);
-    if (abs(tune_water_dbg - 42.0) > 0.5 && dot(wet_n, up_view) > 0.85) {
+    if (pools && abs(tune_water_dbg - 42.0) > 0.5 && dot(wet_n, up_view) > 0.85) {
       float far_k = smoothstep(50.0 * 4096.0, 70.0 * 4096.0, z);
       float hol = z < 70.0 * 4096.0 ? ground_hollow(p, sand_px) * (1.0 - far_k) : 0.0;
       // (a dip of 1 cm is a full puddle; level ground only in the noise's highest spots)
@@ -5842,14 +6087,17 @@ void composite_unused() {
     // (a damp dark rim around a drying puddle)
     float rim = smoothstep(-0.2 - spread, -0.12 - spread, pd) * wet_flat * water * (1.0 - puddle) * rain_wet;
     c *= 1.0 - 0.25 * puddle * wet - 0.3 * max(wet - soaked, 0.0) - 0.15 * max(rim - soaked, 0.0);
-    vec2 rip = rain_ripples(ww.xz, weather.z) * weather.x * rain_wet * (1.0 - smoothstep(8.0 * 4096.0, 20.0 * 4096.0, z));
+    vec2 rip = weather.x > 0.0 ? rain_ripples(ww.xz, weather.z) * weather.x * rain_wet *
+                                     (1.0 - smoothstep(8.0 * 4096.0, 20.0 * 4096.0, z))
+                               : vec2(0.0);
     // outside the puddles the wet ground is rough: a fine noise breaks its reflection up
     vec2 rough = vec2(gnoise(ww.xz * 9.0), gnoise(ww.xz * 9.0 + 5.3)) * (1.0 - puddle) *
                  (1.0 - smoothstep(10.0 * 4096.0, 30.0 * 4096.0, z));
     float tw = weather.z;
-    vec2 wave = vec2(gnoise(ww.xz * 2.2 + vec2(tw * 0.35, tw * 0.2)),
-                     gnoise(ww.xz * 2.2 + vec2(5.0 - tw * 0.25, tw * 0.3))) * 0.07 +
-                vec2(gnoise(ww.xz * 7.0 + tw * 0.6), gnoise(ww.xz * 7.0 + 3.3 - tw * 0.5)) * 0.025;
+    vec2 wave = puddle > 0.0 ? vec2(gnoise(ww.xz * 2.2 + vec2(tw * 0.35, tw * 0.2)),
+                                    gnoise(ww.xz * 2.2 + vec2(5.0 - tw * 0.25, tw * 0.3))) * 0.07 +
+                               vec2(gnoise(ww.xz * 7.0 + tw * 0.6), gnoise(ww.xz * 7.0 + 3.3 - tw * 0.5)) * 0.025
+                             : vec2(0.0);
     vec2 bend = rip * (0.15 + 0.6 * puddle) + rough * 0.35 + wave * puddle;
     if (splash_count > 0 && z < 25.0 * 4096.0) {
       bend += step_ripples(ww.xz) * puddle;
@@ -5859,15 +6107,133 @@ void composite_unused() {
     vec3 r = reflect(vdir, n2);
     float facing = clamp(dot(-vdir, n2), 0.0, 1.0);
     float f = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
-    float hit;
-    vec3 refl = trace_reflection(p, r, z, hit);
-    // a sheen, not a mirror: the ground's own color stays, dimmer reflections outside the puddles
-    refl = mix(refl, c, 0.25 * (1.0 - puddle));
     float amount = wet * (0.2 + 0.4 * puddle) * clamp(f * 1.3 + 0.12 * puddle + 0.03, 0.0, 1.0) *
                    mix(wet_gloss, 1.0, puddle);
+    // (the damp streets: a thin film on smooth paving, a clearer mirror at grazing angles than
+    // rough soaked ground, tune_damp_refl)
+    amount = max(amount, damp_px * tune_damp_refl * clamp(f * 1.3 + 0.03, 0.0, 1.0) * wet_gloss);
     // (specular occlusion, as on the glossy materials: no sky in a wet crevice)
-    amount *= mix(1.0, clamp(pow(facing + ao, exp2(-16.0 * 0.1 - 1.0)) - 1.0 + ao, 0.0, 1.0), tune_spec_occ);
-    c = mix(c, refl, amount);
+    float spec_occ = mix(1.0, clamp(pow(facing + ao, exp2(-16.0 * 0.1 - 1.0)) - 1.0 + ao, 0.0, 1.0), tune_spec_occ);
+    amount *= spec_occ;
+    // (damp alone, no rain's wet and no puddles: the reflection is traced only where the sheen
+    // shows, seen from low over the street (it fades in from 3 to 6 %), a short way (g_refl_steps)
+    // and never with the levels' traced fallback)
+    bool damp_only = !pools && weather.w <= 0.0;
+    if (damp_only) {
+      amount *= smoothstep(0.03, 0.06, amount);
+    }
+    float streak_k = tune_streak * max(damp_px, tune_streak_rain * soaked * clouds.w) *
+                     (1.0 - smoothstep(90.0 * 4096.0, 130.0 * 4096.0, z));
+    float hit = 0.0;
+    g_refl_len = 1e30;
+    if (!damp_only || amount > 0.0) {
+      g_refl_len_want = streak_k > 0.004;
+      g_refl_rt = damp_only ? 0.0 : 1.0;
+      g_refl_steps = damp_only && abs(tune_damp_dbg - 5.0) > 0.5 ? 12 : 1000;
+      vec3 refl = trace_reflection(p, r, z, hit);
+      g_refl_len_want = false;
+      g_refl_rt = 1.0;
+      g_refl_steps = 1000;
+      // a sheen, not a mirror: the ground's own color stays, dimmer reflections outside the puddles
+      refl = mix(refl, c, 0.25 * (1.0 - puddle));
+      c = mix(c, refl, amount);
+      if (abs(tune_damp_dbg - 2.0) < 0.5 && damp_only) {
+        c = mix(c, vec3(1.0, 0.0, 0.0), 0.5);
+      }
+    }
+    // the lamps on the damp street: the film's fine ripples draw each one's image out into a long
+    // streak toward the eye, reaching far past the lamp's own pool (a street after rain at night).
+    // The lobe of a surface whose slopes spread tune_streak_w.x along the view and .y across it,
+    // around the mirrored lamp: at a low angle that is a line many times longer than wide. The
+    // main lights only (the lamps and the glowing surfaces, a sign's as wide as its light), by
+    // their eased share; not a lamp behind a wall
+    if (streak_k > 0.004 && light_count > 0) {
+      vec3 ve = -vdir;
+      // (the street's own plane, with a quarter of the paving's relief: by each brick's own tilt
+      // the thin lobe fell apart into stray sparks, no streak left)
+      vec3 sn = normalize(mix(up_view, wet_n, tune_streak_bump));
+      float vn = dot(ve, sn);
+      vec3 st = ve - sn * vn;  // (the view along the ground)
+      float stl = length(st);
+      st = stl > 1e-3 ? st / stl : fwd_view;
+      vec3 sb = cross(sn, st);
+      vec3 r0 = reflect(vdir, sn);
+      float kt = 1.0 / sq(max(tune_streak_w.x, 0.02));
+      float wa = clamp(tune_streak_w.y, 0.005, 0.3);
+      float wb = wa * wa;
+      float cull_b = 6.9 * sq(1.0 + vn);
+      float rh2 = max(1.0 - sq(dot(vdir, up_view)), 1e-4);
+      vec3 wpos = vec3(0.0), wnrm = vec3(0.0);
+      vec3 ssum = vec3(0.0);
+      // (cost: only the lamps whose streak may cross this pixel's column of the screen, the tiles'
+      // last row: the two or three ahead of it. Every main light at every damp pixel took 1.3 ms
+      // at 2560x1600. Which they are, and their kind, C++ has seen to)
+      int scol = clamp(int(tex_coord.x * 64.0), 0, 63);
+      uvec4 scw = texelFetch(tex_T28, ivec2(scol >> 1, 38), 0);
+      uint sbits[2] = uint[2]((scol & 1) == 0 ? scw.r : scw.b, (scol & 1) == 0 ? scw.g : scw.a);
+      for (int sw = 0; sw < 2; sw++)
+      for (uint sbit = sbits[sw]; sbit != 0u; sbit &= sbit - 1u) {
+        int i = findLSB(sbit) + 32 * sw;
+        vec3 tl = light_pos[i].xyz - p;
+        float d2 = dot(tl, tl);
+        float dr = dot(tl, r0);
+        float db = dot(tl, sb);
+        bool glow = abs(light_color[i].a - 1.25) < 0.1;
+        // (its light's own size seen from here widens the streak: a lamp 25 cm, a glowing surface 1.2 m)
+        float src = glow ? 1.2 * 2048.0 : 0.25 * 2048.0;
+        // (only the lamps within 60 degrees of the mirrored view and near its plane get further:
+        // past that the lobe is under a thousandth)
+        if (dr <= 0.0 || dr * dr < 0.25 * d2 || db * db > cull_b * (wb * d2 + src * src)) {
+          continue;
+        }
+        float share = light_share[i].x;
+        float d = sqrt(d2);
+        vec3 h = tl / d + ve;  // (the half vector, not unit: only its direction counts)
+        float hn = dot(h, sn);
+        if (hn < 0.05) {
+          continue;
+        }
+        vec3 hp = h - sn * hn;
+        float ht = dot(hp, st);
+        float hb2 = max(dot(hp, hp) - ht * ht, 0.0);
+        float sp = exp(-(ht * ht * kt + hb2 / (wb + sq(src / d))) / (hn * hn));
+        // (the window: the streak ends, softly, at the width its column's list was made with (C++,
+        // the tiles' row 38): its bearing from the eye off the lamp's. Wider for a lamp close by)
+        vec3 lv = light_pos[i].xyz;
+        float lx2 = max(dot(lv, lv) - sq(dot(lv, up_view)), 4096.0 * 4096.0);
+        float lx = sqrt(lx2);
+        float sw2 = sq(2.2 * (wa * (1.0 + 4.0 * 4096.0 / lx) + src / lx));
+        sp *= 1.0 - smoothstep(0.45 * sw2, sw2, sq(dot(cross(up_view, lv), vdir)) / (lx2 * rh2));
+        if (sp < 0.004) {
+          continue;
+        }
+        // (a lamp with a shadow map: by the map, where the streak is more than a trace; the others
+        // where the mirrored ray met the scene well before the lamp)
+        int ls = light_shadow > 0.0 && sp > 0.02 ? lamp_map_slot(i) : -1;
+        if (ls >= 0) {
+          if (wpos.x == 0.0) {
+            wpos = view_to_world * (p + wet_n * (0.05 * 4096.0 + z * 0.003)) + cam_pos;
+            wnrm = view_to_world * wet_n;
+          }
+          vec3 wsh = lamp_shadow_of(i);
+          sp *= 1.0 - wsh.x * wsh.z * (1.0 - lamp_map_lit1(i, ls, wpos, wnrm));
+        }
+        sp *= 1.0 - 0.9 * hit * (1.0 - smoothstep(0.6 * d, 0.9 * d, g_refl_len));
+        // (fading slowly with the distance: a lamp's image in a film at a low angle keeps its
+        // brightness far past its pool, what its light loses by the distance the angle gives back)
+        float rr = d / max(light_pos[i].w, 4096.0);
+        ssum += light_color[i].rgb * (share * sp / (1.0 + 0.008 * rr * rr));
+      }
+      // (a soft ceiling: a few close lamps don't burn a white hole; brighter from low, as a film
+      // of water mirrors; the grain of the paving in it up close)
+      ssum /= 1.0 + max(ssum.r, max(ssum.g, ssum.b));
+      vec3 streak = ssum * streak_k * (0.12 + 0.88 * pow(1.0 - clamp(vn, 0.0, 1.0), 3.0)) *
+                    (1.0 + 0.8 * rough.x) * wet_gloss * mix(1.0, spec_occ, 0.5) * (1.0 + night_dark.x);
+      c = abs(tune_damp_dbg - 3.0) < 0.5 ? streak : c + streak;
+      if (abs(tune_damp_dbg - 4.0) < 0.5) {
+        c = vec3(0.0, 0.0, float(bitCount(sbits[0]) + bitCount(sbits[1])) * 0.125);
+      }
+    }
     // splashes: drops hitting the ground, each a bright crown spreading for a tenth of a second
     if (weather.x > 0.0 && z < 15.0 * 4096.0) {
       float spl = 0.0;
@@ -6167,14 +6533,35 @@ void composite_unused() {
          clamp(1.0 - sky_sun.w * 1.6, 0.0, 1.0) * (1.0 - clouds.w);
   }
 
-  // fog: thicker with distance and below the camera
-  if (fog.z > 0.0 && z > 0.0) {
-    float amount = 1.0 - exp(-z * fog.x);
-    amount *= clamp(exp(-height * fog.y), 0.0, 1.0);
-    vec3 fc = mix(fog_color, vec3(luma(fog_color)) * vec3(0.82, 0.94, 1.15), 0.55 * weather.x);
-    fc *= 1.0 - 0.85 * night_dark.x;
-    fc += vec3(1.0, 0.55, 0.25) * city_glow * 0.06 * clamp(exp(-height * fog.y), 0.0, 1.0);
-    c = mix(c, fc, amount * fog.z);
+  // Enhanced's fog (Jak 3): the air's haze along the view. As thick as at the camera along the
+  // ground and under it (never denser below: a view down from a height stays as clear as a level
+  // one), thinning by e every 1 / fog.y above it. Over the sky too, as if it were tune_fog_sky_m
+  // away: a far roof and the sky behind it fade alike. At most fog.z of the picture: the light fog
+  // a fifth of the far distance, the heavy one most of it. At night its color goes dark with the
+  // scene (it was the day's: a pale veil over the dark streets), warmed a little by a city's lights
+  float fog_veil = 0.0;
+  if (fog.z > 0.0) {
+    float fdist = z > 0.0 ? length(p) : tune_fog_sky_m * 4096.0;
+    float fk = dot(up_view, ray) * fdist * fog.y;
+    float ftau = fdist * fog.x * (fk > 1e-3 ? (1.0 - exp(-fk)) / fk : 1.0);
+    fog_veil = (1.0 - exp(-ftau)) * fog.z;
+    // (the game's fog color is the clear sky's: greyer, and under a covered sky or as the heavy
+    // fog, a cloud itself, nearly all grey. A sky-blue fog under grey clouds read as paint)
+    vec3 fc = mix(fog_color, vec3(luma(fog_color)) * vec3(0.95, 0.99, 1.04),
+                  max(max(0.55 * min(weather.x, 1.0), tune_fog_grey),
+                      0.9 * max(smoothstep(0.35, 0.85, clouds.y), min(weather2.y, 1.0))));
+    // (dimmed from the late dusk on only: at dawn and dusk the game's fog color is dark already)
+    fc *= mix(1.0, tune_fog_night, smoothstep(0.5, 1.0, clouds.w)) * (1.0 - 0.85 * night_dark.x);
+    fc += vec3(1.0, 0.55, 0.25) * city_glow * tune_fog_glow;
+    if (z <= 0.0) {
+      fc = max(fc, vec3(luma(c)) * vec3(0.95, 0.99, 1.04) * tune_fog_sky_lit);
+    }
+    fc *= 1.0 + tune_fog_sun * pow(max(dot(ray, sky_sun.xyz), 0.0), 6.0) * clamp(sky_sun.w * 2.5, 0.0, 1.0) *
+                    (1.0 - clouds.w);
+    // (fog glows around the lights in it: the bloom, the bright parts' wide blur, taken into the
+    // veil. A dark veil alone only dimmed a lit street at night; the dark between the lights stays)
+    fc += texture(tex_T1, tex_coord).rgb * tune_fog_bloom;
+    c = mix(c, fc, fog_veil);
   }
   // the desert's air: a warm haze lit by the sun, thicker with distance, glowing toward the sun;
   // over the low sky too (the horizon goes golden), not up high
@@ -6274,13 +6661,18 @@ void composite_unused() {
     }
   }
   // low fog on the ground: mornings, and steam off the wet ground when the sun comes back out
-  float low_fog = weather2.y + 0.1 * weather2.z * (1.0 - clouds.w) + 0.12 * dawn_fog * (1.0 - clouds.w);
+  // (the heavy fog, weather2.y, takes none of it by default, tune_fog_low: the haze above and the
+  // volume pass' mist are the fog)
+  float low_fog = weather2.y * tune_fog_low + 0.1 * weather2.z * (1.0 - clouds.w) + 0.12 * dawn_fog * (1.0 - clouds.w);
   if (low_fog > 0.0) {
     float dist = z > 0.0 ? length(p) / 4096.0 : 2500.0;
     float daylight = clamp(sky_sun.w * 2.5, 0.0, 1.0) * (1.0 - clouds.w);
     vec3 fc = mix(fog_color, vec3(luma(fog_color)), 0.3) * 0.85 + vec3(0.06, 0.07, 0.08);
     // brighter looking toward the sun
     fc += vec3(1.0, 0.9, 0.75) * pow(max(dot(ray, sky_sun.xyz), 0.0), 6.0) * 0.35 * daylight;
+    // (the heavy fog's share goes dark at night as the haze does; the steam and the morning's fog
+    // are the day's, as they were)
+    fc *= mix(1.0, mix(1.0, tune_fog_night, smoothstep(0.5, 1.0, clouds.w)), weather2.y * tune_fog_low / low_fog);
     c = mix(c, fc * (1.0 - 0.85 * night_dark.x), ground_fog(ray, dist, low_fog) * 0.9);
   }
   // dust: the game's sandstorm (its intensity and its wind), as a volume in the world: rolling
@@ -6561,7 +6953,7 @@ void composite_unused() {
 
   // headlight beams in the air: a few steps along the view through their cones
   if (spot_count > 0) {
-    float air_b = weather.x * 0.8 + weather2.y + weather.y * 0.6 + weather2.x * 0.3 + clouds.w * 0.3 +
+    float air_b = weather.x * 0.8 + weather2.y * tune_fog_air + weather.y * 0.6 + weather2.x * 0.3 + clouds.w * 0.3 +
                   0.35 * night_dark.x;
     float tmax = min(z > 0.0 ? length(p) : 1e9, 70.0 * 4096.0);
     float beam = 0.0;
@@ -6594,15 +6986,19 @@ void composite_unused() {
   // (and the desert's sand haze: a torch or a town's lamps glow in it)
   // (rain 0.5, was 0.8: with the grey sky's share on top the halos of Haven's lamps and the
   // vehicles' lights in the rain grew into big glaring balls; the user found them too strong)
-  float air = weather.x * 0.35 + weather2.y + weather.y * 0.5 + weather2.x * 0.3 + clouds.w * 0.35 +
+  float air = weather.x * 0.35 + weather2.y * tune_fog_air + weather.y * 0.5 + weather2.x * 0.3 + clouds.w * 0.35 +
               sun_haze * 0.45;
   if (air > 0.02 && light_count > 0) {
     vec3 halo = vec3(0.0);
     vec3 shine = vec3(0.0);
     float scene_dist = z > 0.0 ? length(p) : 1e12;
-    const uint air_bits = light_tile_bits();
-    for (uint ab = air_bits; ab != 0u; ab &= ab - 1u) {
-      int i = findLSB(ab);
+    // (the main lamps only, among the first 64 lights, each by its eased share: every small lamp's
+    // glow in the air added up to a haze over the dark street. Which they are comes as a mask)
+    light_tile_read();
+    const uint air_bits[2] = uint[2](g_light_bits[0] & light_fx_bits.x, g_light_bits[1] & light_fx_bits.y);
+    for (int aw = 0; aw < 2; aw++)
+    for (uint ab = air_bits[aw]; ab != 0u; ab &= ab - 1u) {
+      int i = findLSB(ab) + 32 * aw;
       // the light scattered toward the camera along the ray up to the scene: the integral of
       // 1 / (h^2 + (t - tc)^2), h the light's distance off the ray
       vec3 lp = light_pos[i].xyz;
@@ -6610,8 +7006,10 @@ void composite_unused() {
       float tc = dot(lp, ray);
       float h = sqrt(max(dot(lp, lp) - tc * tc, 1.0));
       // (lamps, not the big area lights: those would fill the whole view; nor a glowing surface's
-      // light, alpha 1.25: no bulb in the air above the lava)
-      if (h > lr * 1.5 || lr > 20.0 * 4096.0 || abs(light_color[i].a - 1.25) < 0.1) {
+      // light, alpha 1.25: no bulb in the air above the lava. Both left out of the mask)
+      // (out to 1.5 radii off the ray for a full main light, less by its share: within the tiles' reach)
+      float areach = lr * (1.0 + 0.5 * light_share[i].x);
+      if (h > areach) {
         continue;
       }
       float t1 = min(scene_dist, tc + lr * 3.0);
@@ -6625,18 +7023,22 @@ void composite_unused() {
       float inte = min((atan((t1 - tc) / hs) - atan((t0 - tc) / hs)) * lr / hs, 6.0);
       // (not the lights by the camera: a vehicle's own engines and lamps fogged the whole view in
       // front of it, and their flicker, the engines' glows changing size every frame, flashed it)
-      shine += light_color[i].rgb * inte * (1.0 - smoothstep(lr * 0.5, lr * 1.5, h)) *
+      shine += light_color[i].rgb * light_share[i].x * inte * (1.0 - smoothstep(lr * 0.5, areach, h)) *
                smoothstep(10.0 * 4096.0, 25.0 * 4096.0, length(lp));
     }
     shine *= min(air, 1.0) * 0.008 * (1.0 - 0.6 * clamp(weather.x, 0.0, 1.0));
     // all of them together at most a soft glow (scaled down, its hue kept)
     float shine_max = max(shine.r, max(shine.g, shine.b));
     c += shine * min(1.0, 0.15 / max(shine_max, 1e-4));
-    for (uint hb = air_bits & 0xffffu; hb != 0u; hb &= hb - 1u) {
-      int i = findLSB(hb);
+    // (the main lamps' best, each by its own share of the halos: they were the first 16 of the list,
+    // and one changing places in it had its halo switched on or off)
+    const uint halo_bits[2] = uint[2](g_light_bits[0] & light_fx_bits.z, g_light_bits[1] & light_fx_bits.w);
+    for (int hw = 0; hw < 2; hw++)
+    for (uint hb = halo_bits[hw]; hb != 0u; hb &= hb - 1u) {
+      int i = findLSB(hb) + 32 * hw;
       vec3 lp = light_pos[i].xyz;
       float ld = length(lp);
-      if (lp.z <= 0.0 || ld < 1.0 || abs(light_color[i].a - 1.25) < 0.1) {
+      if (lp.z <= 0.0 || ld < 1.0) {
         continue;
       }
       float cosang = dot(ray, lp / ld);
@@ -6649,7 +7051,7 @@ void composite_unused() {
       }
       // dimmer where the scene is in front of the light, fading in over its radius (no hard edge)
       float hidden = mix(0.05, 1.0, smoothstep(ld - light_pos[i].w * 1.5, ld, scene_dist));
-      halo += light_color[i].rgb * g * hidden;
+      halo += light_color[i].rgb * light_share[i].y * g * hidden;
     }
     c += halo * min(air, 1.5) * 0.25 * (0.25 + 0.75 * clouds.w) * (1.0 - 0.75 * clamp(weather.x, 0.0, 1.0));
   }
@@ -6721,17 +7123,15 @@ void composite_unused() {
   // far lights at night: each far glow a point of light with a soft halo that keeps a few pixels
   // however far it is (the game's own glow shrinks to nothing), hidden behind what's in front
   float aspect_px = texel.y / texel.x;
-  float night_air = weather.x * 0.8 + weather2.y + weather.y * 0.5 + weather2.x * 0.3 + sun_haze * 0.4;
+  float night_air = weather.x * 0.8 + weather2.y * tune_fog_air + weather.y * 0.5 + weather2.x * 0.3 + sun_haze * 0.4;
   // (beacon tiles, beacons.tiles: only the beacons whose 40 px square touches this pixel's tile)
   uvec2 bbits = uvec2(beacon_count >= 32 ? 0xffffffffu : (1u << uint(max(beacon_count, 0))) - 1u,
                       beacon_count >= 64 ? 0xffffffffu
                                          : (beacon_count > 32 ? (1u << uint(beacon_count - 32)) - 1u : 0u));
-#ifdef ENH_LIGHT_TILES
   if ((int(light_tiles_on + 0.5) & 2) != 0) {
     ivec2 bt = clamp(ivec2(tex_coord * vec2(32.0, 18.0)), ivec2(0), ivec2(31, 17));
     bbits &= texelFetch(tex_T28, bt, 0).gb;
   }
-#endif
   for (int bw = 0; bw < 2; bw++)
   for (uint bb = bw == 0 ? bbits.x : bbits.y; bb != 0u; bb &= bb - 1u) {
     int i = findLSB(bb) + 32 * bw;
@@ -7586,7 +7986,8 @@ void composite_unused() {
       c *= mix(vec3(1.0), mix(vec3(0.8, 0.84, 0.95), vec3(noon_sunlit), max(sun_lit, shade_fill * sand_shade_fill)), k);
     }
   }
-  c = mix(c, pre_relight, dust_veil);
+  // (nor the fog's: a relit rock far in the heavy fog stood out pale through it)
+  c = mix(c, pre_relight, max(dust_veil, fog_veil * tune_fog_keep));
   // the desert at noon: the game's dusty fog and the area's warm grade made everything sepia; the
   // light's white back (the sky's blue kept), a touch brighter
   if (z > 0.0 && WS_DRY) {

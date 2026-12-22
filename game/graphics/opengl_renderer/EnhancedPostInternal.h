@@ -211,10 +211,13 @@ struct ZoneWeather {
   }
   float morning_mist = 0.f;
   bool game_dust = false;
-  // the distance fog and the volumetric mist: a fixed amount, or spells (period > 0) that are
-  // clear, light or full
-  float fog = 1.f;
-  float fog_period = 0.f, fog_clear = 0.f, fog_light = 0.f, fog_light_amount = 0.35f;
+  // the light fog (Enhanced's, Jak 3): how much of it, fixed, or its own spells (period > 0: none,
+  // a little of it, all of it); the heavy fog is a weather spell
+  float fog = 0.f;
+  float fog_period = 0.f, fog_clear = 0.f, fog_light = 0.f, fog_light_amount = 0.5f;
+  // the streets damp at night without rain (Jak 3): the chance of a damp night, and how damp one
+  // is, from..to (as the composite's wet ground, 0..1: its patches grow with it)
+  float damp_chance = 0.f, damp_from = 0.35f, damp_to = 0.7f;
 };
 // the zone's ambient sound loops (0..1): crickets and wind_night at night, birds by day, frogs
 // mostly at night, wind, waves and city always
@@ -244,14 +247,26 @@ struct World {
   std::vector<std::pair<std::string, int>> prefixes[3];
   // levels under a roof (temples, palace halls): their fires burn at night strength by day
   std::vector<std::string> enclosed[3];
+  // rooms inside an outdoor zone (a bar, a shooting range): Enhanced's fog stays out of them
+  std::vector<std::string> no_fog[3];
   Season seasons[4];
 };
 inline World g_world;
 
-// Enhanced's own fog (the distance fog, the ground mist, the morning fog) is off for now: it gave
-// trouble in all three games. Off, the weather never brings it and the menu doesn't offer it; the
-// game's own fog is untouched.
-constexpr bool kFogOff = true;
+// Enhanced's own fog (the haze with the distance, the low fog on the ground, the drifting mist of
+// the volume pass, the morning's fog). It gave trouble in all three games and was switched off
+// (2026-11-06); it is back in Jak 3 in two strengths: a very light one, common, and a heavy one, a
+// rare weather spell. Jak 1 and 2: still off, the weather never brings it and the menu doesn't
+// offer it. The game's own fog is untouched everywhere.
+inline bool enhanced_fog_game() {
+  return g_game_version == GameVersion::Jak3;
+}
+// the menu's Fog (Settings::fog_mode)
+enum FogMode { kFogWeather, kFogNone, kFogAlwaysLight, kFogAlwaysHeavy, kFogModes };
+// the fog the weather may bring: the game has it and the menu hasn't switched it off
+inline bool enhanced_fog_on(const EnhancedPost::Settings& s) {
+  return enhanced_fog_game() && s.fog_mode != kFogNone;
+}
 
 // the lamps' and fires' light in the air (volume local lights M1): the volume pass scatters the
 // nearest lights (g_enhanced_smoke_lights, last frame's, in world space) in a thin air of its own,
@@ -278,25 +293,28 @@ constexpr float kCloseUp = 3.f * 4096.f;  // 3 m
 constexpr WeatherPreset kWeatherPresets[] = {
     {"Clear", {0, 0, 0, 0, 0, 0, 0, 0, -1, 0.1f}},                           // 0
     {"Automatic", {0, 0, 0, 0, 0, 0, 0, 0, -1, 0.15f}},            // 1
-    {"Rain", {1, 0, 0.6f, 0, 0, 0, 0.95f, 0, -1, 0.35f}},                    // 2
-    {"Sandstorm", {0, 0, 0.3f, 0, 0, 1, 0.3f, 0, -1, 1.f}},                  // 3
-    {"Thunderstorm", {1, 1, 0.7f, 0, 0, 0, 1, 0, -1, 0.9f}},                 // 4
-    {"After rain", {0, 0, 0.3f, 0, 0, 0, 0.55f, 1, 0.85f, 0.2f}},        // 5 (not in the menu)
-    {"Morning fog", {0, 0, 0.6f, 1, 0, 0, 0.4f, 0, 0.25f, 0.05f}},           // 6
+    // (the fog's two: how much of the light fog, 0..1, and of the heavy one, 0..1. Rain, dust and
+    // clouds bring none: they have their own grey distance, and the lamps' halos in the rain were
+    // tuned without it)
+    {"Rain", {1, 0, 0, 0, 0, 0, 0.95f, 0, -1, 0.35f}},                       // 2
+    {"Sandstorm", {0, 0, 0, 0, 0, 1, 0.3f, 0, -1, 1.f}},                     // 3
+    {"Thunderstorm", {1, 1, 0, 0, 0, 0, 1, 0, -1, 0.9f}},                    // 4
+    {"After rain", {0, 0, 0, 0, 0, 0, 0.55f, 1, 0.85f, 0.2f}},           // 5 (not in the menu)
+    {"Morning fog", {0, 0, 1, 0.5f, 0, 0, 0.4f, 0, 0.25f, 0.05f}},     // 6 (not in the menu)
     {"Partly cloudy", {0, 0, 0, 0, 0, 0, 0.25f, 0, -1, 0.2f}},               // 7
-    {"Snow", {0, 0, 0.6f, 0.4f, 1, 0, 0.8f, 0, -1, 0.25f}},                  // 8
-    {"Cloudy", {0, 0, 0.2f, 0, 0, 0, 0.95f, 0, -1, 0.3f}},                   // 9
-    {"Drizzle", {0.3f, 0, 0.3f, 0, 0, 0, 0.9f, 0, -1, 0.2f}},                // 10
-    {"Heavy rain", {1.3f, 0.3f, 0.8f, 0, 0, 0, 1, 0, -1, 0.6f}},             // 11
-    {"Foggy storm", {1, 1, 1, 0.6f, 0, 0, 1, 0, -1, 0.7f}},             // 12
-    {"Light fog", {0, 0, 0.4f, 0, 0, 0, 0.5f, 0, -1, 0.05f}},                // 13
-    {"Fog", {0, 0, 1, 0.3f, 0, 0, 0.7f, 0, -1, 0.05f}},                      // 14
-    {"Dense fog", {0, 0, 1, 1, 0, 0, 0.9f, 0, 0.3f, 0}},                     // 15
-    {"Foggy rain", {0.6f, 0, 1, 0.5f, 0, 0, 0.95f, 0, -1, 0.3f}},          // 16
-    {"Light snow", {0, 0, 0.3f, 0, 0.4f, 0, 0.7f, 0, -1, 0.15f}},            // 17
-    {"Blizzard", {0, 0, 1, 0.8f, 1.4f, 0, 1, 0, -1, 1.2f}},                  // 18
-    {"Dust haze", {0, 0, 0.4f, 0, 0, 0.35f, 0.3f, 0, -1, 0.5f}},             // 19
-    {"Clearing", {0, 0, 0, 0.2f, 0, 0, 0.4f, 0.8f, 0.7f, 0.3f}},  // 20 (not in the menu)
+    {"Snow", {0, 0, 1, 0, 1, 0, 0.8f, 0, -1, 0.25f}},                        // 8
+    {"Cloudy", {0, 0, 0, 0, 0, 0, 0.95f, 0, -1, 0.3f}},                      // 9
+    {"Drizzle", {0.3f, 0, 0, 0, 0, 0, 0.9f, 0, -1, 0.2f}},                   // 10
+    {"Heavy rain", {1.3f, 0.3f, 0, 0, 0, 0, 1, 0, -1, 0.6f}},                // 11
+    {"Foggy storm", {1, 1, 1, 0.6f, 0, 0, 1, 0, -1, 0.7f}},            // 12 (not in the menu)
+    {"Light fog", {0, 0, 1, 0, 0, 0, 0.5f, 0, -1, 0.05f}},                   // 13
+    {"Heavy fog", {0, 0, 1, 1, 0, 0, 0.7f, 0, 0.3f, 0.05f}},                 // 14
+    {"Dense fog", {0, 0, 1, 1, 0, 0, 0.9f, 0, 0.3f, 0}},                // 15 (not in the menu)
+    {"Foggy rain", {0.6f, 0, 1, 0.5f, 0, 0, 0.95f, 0, -1, 0.3f}},      // 16 (not in the menu)
+    {"Light snow", {0, 0, 0.5f, 0, 0.4f, 0, 0.7f, 0, -1, 0.15f}},            // 17
+    {"Blizzard", {0, 0, 1, 0.5f, 1.4f, 0, 1, 0, -1, 1.2f}},                  // 18
+    {"Dust haze", {0, 0, 0, 0, 0, 0.35f, 0.3f, 0, -1, 0.5f}},                // 19
+    {"Clearing", {0, 0, 0.5f, 0, 0, 0, 0.4f, 0.8f, 0.7f, 0.3f}},  // 20 (not in the menu)
     {"Custom", {0, 0, 0, 0, 0, 0, 0.3f, 0, -1, 0.15f}},                      // 21
     {"Windy", {0, 0, 0, 0, 0, 0, 0.35f, 0, -1, 1.f}},                        // 22
 };
@@ -308,10 +326,11 @@ static_assert(kWeatherCount == 23, "weather ids are saved: only append presets")
 static_assert(kWeatherPresets[kWeatherCustom].name[0] == 'C' &&
                   kWeatherPresets[kWeatherCustom].name[1] == 'u',
               "kWeatherCustom must be the Custom preset");
-// the Weather combo's order (ids): classic first, fog presets after them when the fog is on; 5 and
-// 20 are left out but stay valid (a saved or scripted one still shows its name)
+// the Weather combo's order (ids): classic first, the two fogs after them where the fog is on (Jak
+// 3, the menu's Fog not off); 5, 6, 12, 15, 16 and 20 are left out but stay valid (a saved or
+// scripted one still shows its name)
 constexpr int kWeatherMenuOrder[] = {1, 0, 7, 9, 22, 10, 2, 11, 4, 3, 19, 17, 8, 18, 21};
-constexpr int kWeatherMenuFog[] = {6, 12, 13, 14, 15, 16};
+constexpr int kWeatherMenuFog[] = {13, 14};
 
 // photo mode's filters: a grade over the area's (saturation times, contrast and warmth plus, the
 // highlights tinted, the shadows lifted)
@@ -674,7 +693,7 @@ inline void log_weather_menu() {
   for (int i : kWeatherMenuOrder) {
     list += (list.empty() ? "" : ", ") + std::string(kWeatherPresets[i].name);
   }
-  if (!kFogOff) {
+  if (enhanced_fog_game()) {
     for (int i : kWeatherMenuFog) {
       list += ", " + std::string(kWeatherPresets[i].name);
     }
@@ -701,7 +720,7 @@ inline void weather_menu(EnhancedPost::Settings& s, const char* id) {
     for (int i : kWeatherMenuOrder) {
       item(i);
     }
-    if (!kFogOff) {
+    if (enhanced_fog_on(s)) {
       for (int i : kWeatherMenuFog) {
         item(i);
       }
@@ -731,13 +750,13 @@ inline void weather_menu(EnhancedPost::Settings& s, const char* id) {
     ImGui::Unindent();
     return;
   }
-  const char* names[10] = {"Rain", "Thunderstorm", "Fog",  "Ground mist",    "Snow",
+  const char* names[10] = {"Rain", "Thunderstorm", "Light fog", "Heavy fog",    "Snow",
                            "Dust", "Clouds",       "Sun after rain", "Wet ground", "Wind"};
   const float top[10] = {1.5f, 1.f, 1.f, 1.f, 1.5f, 1.f, 1.f, 1.f, 1.f, 1.5f};
   ImGui::Indent();
   for (int i = 0; i < 10; i++) {
-    if (kFogOff && (i == 2 || i == 3)) {
-      continue;  // fog, ground mist
+    if (!enhanced_fog_on(s) && (i == 2 || i == 3)) {
+      continue;  // the light fog, the heavy fog
     }
     ImGui::SetNextItemWidth(160);
     float v = s.weather_mix[i];
@@ -890,7 +909,17 @@ inline void load_world() {
             we.fog_period = f.value("period", 480.f);
             we.fog_clear = f.value("clear", 0.f);
             we.fog_light = f.value("light", 0.f);
-            we.fog_light_amount = f.value("light_amount", 0.35f);
+            we.fog_light_amount = f.value("light_amount", 0.5f);
+          }
+        }
+        if (wj.contains("damp")) {
+          const auto& d = wj["damp"];
+          if (d.is_number()) {
+            we.damp_chance = d.get<float>();
+          } else {
+            we.damp_chance = d.value("chance", 0.f);
+            we.damp_from = d.value("from", 0.35f);
+            we.damp_to = d.value("to", 0.7f);
           }
         }
       }
@@ -962,6 +991,11 @@ inline void load_world() {
       if (j.contains("enclosed") && j["enclosed"].contains(games[g])) {
         for (const auto& prefix : j["enclosed"][games[g]]) {
           w.enclosed[g].push_back(prefix.get<std::string>());
+        }
+      }
+      if (j.contains("no_fog") && j["no_fog"].contains(games[g])) {
+        for (const auto& prefix : j["no_fog"][games[g]]) {
+          w.no_fog[g].push_back(prefix.get<std::string>());
         }
       }
     }
