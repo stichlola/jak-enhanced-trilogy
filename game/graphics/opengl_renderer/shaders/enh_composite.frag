@@ -1233,6 +1233,26 @@ float sun_shadow_rough(vec3 w) {
   return 1.0 - lit * 0.25;
 }
 
+// the same look for the water's body: the light scatters in it, and a wall's shade lies on it with
+// an edge meters wide. Four taps on a disc that wide, turned per pixel and frame (the TAA makes
+// the ramp). The four fixed taps above drew a canal wall's shadow as a big dark shape with a hard,
+// two-step edge across the water (Haven's ctygenb canal at noon, seen from above)
+const float k_water_shade_soft_m = 2.5;
+float sun_shadow_water(vec3 w) {
+  float a = pixel_angle();
+  vec3 s = (light_mvp * vec4(w, 1.0)).xyz * 0.5 + 0.5;
+  if (any(lessThan(s, vec3(0.0))) || any(greaterThan(s, vec3(1.0)))) {
+    // (past the near map: the mid map's look from a point on that disc)
+    return sun_shadow_mid(w + vec3(cos(a), 0.0, sin(a)) *
+                              (k_water_shade_soft_m * 4096.0 * sqrt(fract(a * 3.7))));
+  }
+  vec2 d = vec2(cos(a), sin(a)) * (k_water_shade_soft_m / shadow_params.y);
+  vec2 e = vec2(-d.y, d.x);
+  float zr = s.z - NEAR_BIAS;
+  return 1.0 - 0.25 * (texture(tex_T9, vec3(s.xy + d, zr)) + texture(tex_T9, vec3(s.xy - d * 0.75, zr)) +
+                       texture(tex_T9, vec3(s.xy + e * 0.5, zr)) + texture(tex_T9, vec3(s.xy - e * 0.25, zr)));
+}
+
 // the same look for the faces turned from the sun: only the shade of something wide counts. Four
 // taps on a ring of k_wide_shade_m around the point, turned per pixel and frame (the TAA makes the
 // edge a soft ramp), and all four must be blocked: a character's or a pole's shadow is narrower
@@ -3907,7 +3927,9 @@ void composite_unused() {
     bool water_shaded = abs(tune_water_dbg - 16.0) > 0.5;
     float wsh = 0.0;
     if (water_shaded && shadow_strength > 0.0 && sun_dir.w > 0.0) {
-      wsh = sun_shadow_rough(view_to_world * (p + sun_dir.xyz * (0.5 * 4096.0 + z * 0.005)) + cam_pos);
+      vec3 wsp = view_to_world * (p + sun_dir.xyz * (0.5 * 4096.0 + z * 0.005)) + cam_pos;
+      // (soft: the light scatters in the water, see sun_shadow_water. tune_water_dbg 76: the hard look)
+      wsh = abs(tune_water_dbg - 76.0) < 0.5 ? sun_shadow_rough(wsp) : sun_shadow_water(wsp);
     }
     // what's under shallow water, bent by the waves (refraction), where the bent ray still lands
     // under water (not on something above the surface); lit by caustics where the sun gets in
