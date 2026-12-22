@@ -431,7 +431,8 @@ uniform int tune_hiz_iters = 40;          // the water's Hi-Z reflection: tiles 
 uniform float tune_hiz_range_m = 400.0;   // ...on water up to this far (faded over its last quarter)
 uniform float tune_hiz_len_m = 400.0;     // ...rays this long
 uniform float tune_hiz_dbg = 0.0;         // (test: 1 the old march on the left half, 2 hits magenta,
-                                          // 3 old metal/glass reflections, 4 their trust in grey)
+                                          // 3 old metal/glass reflections, 4 their trust in grey,
+                                          // 5 a hit at its tile's middle, as before)
 uniform int hiz_surf;      // puddles, metal, glass: their reflection on Hi-Z too (post.hiz_surf)
 uniform float tune_hiz_surf_len_m = 150.0;  // ...rays this long (the march: ~25 m)
 uniform sampler2D tex_T27;  // the level's albedo (lights.albedo; a: baked light / 2, 0 = none)
@@ -1535,7 +1536,12 @@ float hiz_trace(vec3 p, vec3 r, float z0, float max_len, float jitter, out vec2 
     // water, not a wall far in front of the ray)
     float z_front = 1.0 / max(k_in, k_out);
     if (zc > z0 * 0.97 && z_front - zc < 4096.0 + 0.05 * zc) {
-      uv = (vec2(c) + 0.5) / hiz_size;
+      // (where along the ray it gets as deep as that surface, not the tile's middle: a tile is
+      // two pixels of the picture or more, and a mirrored edge came out in hard steps of that size,
+      // a pool's far wall in the water. tune_hiz_dbg 5: the middle, as before)
+      float t_hit = abs(k1 - k0) > 1e-20 ? clamp((1.0 / zc - k0) / (k1 - k0), t, t_exit) : t;
+      uv = abs(tune_hiz_dbg - 5.0) < 0.5 ? (vec2(c) + 0.5) / hiz_size
+                                           : clamp(s0 + d * t_hit, lo + 0.02, hi - 0.02) / hiz_size;
       return 1.0;
     }
     t = t_exit + eps;
