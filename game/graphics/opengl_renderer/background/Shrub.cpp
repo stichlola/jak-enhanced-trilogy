@@ -3,6 +3,7 @@
 #include <chrono>
 
 #include "game/graphics/enhanced_state.h"
+#include "game/graphics/opengl_renderer/EnhancedGpuSpan.h"
 #include "game/graphics/opengl_renderer/EnhancedPost.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedGrass.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedScenery.h"
@@ -293,6 +294,9 @@ void Shrub::render_tree(int idx,
   Timer tree_timer;
   auto& tree = m_trees.at(idx);
   tree.perf.draws = 0;
+  // (the shrubs and all that's drawn with them: the grass and the scenery's own spans are inside)
+  static EnhancedGpuSpan span("shrub-all");
+  EnhancedGpuSpan::Scope span_scope(span, render_state->frame_idx);
   EnhancedNormalTarget normals;
   tree.perf.wind_draws = 0;
   if (!m_has_level) {

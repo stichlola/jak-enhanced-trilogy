@@ -90,6 +90,8 @@ bool enhanced_has_piazza() {
   return has;
 }
 
+bool EnhancedNormalTarget::s_any_on = false;
+
 EnhancedNormalTarget::EnhancedNormalTarget() {
   if (!g_enhanced_normals.fbo || !g_enhanced_normals.enabled) {
     return;
@@ -102,12 +104,19 @@ EnhancedNormalTarget::EnhancedNormalTarget() {
   const GLenum all[3] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
   glDrawBuffers(g_enhanced_normals.albedo ? 3 : 2, all);
   m_on = true;
+  m_inner = s_any_on;
+  s_any_on = true;
 }
 
 EnhancedNormalTarget::~EnhancedNormalTarget() {
   if (m_on) {
-    const GLenum color = GL_COLOR_ATTACHMENT0;
-    glDrawBuffers(1, &color);
+    // (an inner one, a TIE tree's wind draws, leaves them on: what the tree draws after them, its
+    // detailed models, kept the normals and colors of what's behind and looked see-through)
+    if (!m_inner) {
+      const GLenum color = GL_COLOR_ATTACHMENT0;
+      glDrawBuffers(1, &color);
+      s_any_on = false;
+    }
     glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glColorMaski(2, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   }

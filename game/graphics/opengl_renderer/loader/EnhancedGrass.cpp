@@ -5,7 +5,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <future>
 #include <list>
@@ -19,6 +21,7 @@
 
 #include "game/graphics/enhanced_state.h"
 #include "game/graphics/opengl_renderer/BucketRenderer.h"
+#include "game/graphics/opengl_renderer/EnhancedGpuSpan.h"
 #include "game/graphics/opengl_renderer/EnhancedPost.h"
 #include "game/graphics/opengl_renderer/EnhancedTune.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedScenery.h"
@@ -42,6 +45,16 @@ constexpr float kNoFloor = -1e7f;
 constexpr std::array<int, 3> kBlades = {1536, 640, 160};
 constexpr std::array<int, 3> kSegs = {6, 4, 2};
 constexpr std::array<float, 3> kReach = {26.f, 60.f, 170.f};
+// A tile is drawn with only as many of its blades as can show at its distance. v2: each blade has
+// its own reach by its place in the tile's sequence (shrub_grass.vert reach_of), the later ones
+// reach less: a tile 22 m away shows 68% of a level's 1536, one at 55 m a third of its 640, one at
+// 150 m 20 of its 160. The rest ran the whole vertex shader, 13 / 9 / 5 times each, only to be
+// hidden: about half of the grass's vertex work. The counts a tile may get, per level (the first:
+// all of them), so the tiles still go in a few instanced draws:
+constexpr int kCountSteps = 7;
+constexpr int kCounts[3][kCountSteps] = {{1536, 1344, 1152, 992, 848, 736, 640},
+                                         {640, 512, 400, 304, 240, 192, 160},
+                                         {160, 120, 88, 60, 40, 24, 12}};
 
 struct Zone {
   float x = 0, z = 0, radius = 50;  // m
@@ -199,6 +212,8 @@ struct GrassField {
   int n = 0;            // heights per side
   std::vector<float> heights;  // game units, kNoFloor where there's none
   std::vector<float> lush;     // 0..1: how full and tall the grass is there (0: none)
+  // (a brush's field: 1 where another ground lies over its floor, bake_user_field; else empty)
+  std::vector<u8> covered;
   std::vector<float> tile_lush;  // the most of it in each 4 m tile (nt x nt, from the corner)
   int nt = 0;
   size_t zone = 0;
@@ -234,6 +249,52 @@ std::atomic<u64> g_next_field = 1;
 struct Lush {
   std::vector<float> spots, tiles;
 };
+// A painted meadow's border, softened over grass.edge_soft meters (1.5 each way: two box blurs, a
+// smooth ramp about 3 m wide; 0: as it was). Two things ended a meadow like a carpet, at full height
+// and density up to a clean line:
+//  - the ground of another level (or the dunes' height field) lying over the meadow's floor: the
+//    blades stood on the floor under the sand and came out of it cut. Now there's none where the
+//    floor is covered, and the grass thins out and shortens over the last meters before it;
+//  - an edge stroke touching a lush one (the brush used as an eraser, a path kept clear): from full
+//    to none within one 0.5 m spot.
+// (shrub_grass.vert: density and height by lushness, ragged by its noise)
+float edge_soft() {
+  static const EnhancedTune k_soft("grass.edge_soft", 1.5f);
+  return std::clamp((float)k_soft, 0.f, 8.f);
+}
+void soften_lush(std::vector<float>& spots, int n) {
+  const int r = (int)std::lround(edge_soft() / kStep);
+  if (r <= 0 || n <= 2 * r) {
+    return;
+  }
+  std::vector<float> tmp(spots.size());
+  const float inv = 1.f / (2 * r + 1);
+  for (int pass = 0; pass < 2; pass++) {
+    // rows into tmp, then columns back (a running sum; the border's spots repeat past it)
+    for (int k = 0; k < n; k++) {
+      const float* row = &spots[k * n];
+      float sum = 0;
+      for (int i = -r; i <= r; i++) {
+        sum += row[std::clamp(i, 0, n - 1)];
+      }
+      for (int i = 0; i < n; i++) {
+        tmp[k * n + i] = sum * inv;
+        sum += row[std::min(i + r + 1, n - 1)] - row[std::max(i - r, 0)];
+      }
+    }
+    for (int i = 0; i < n; i++) {
+      float sum = 0;
+      for (int k = -r; k <= r; k++) {
+        sum += tmp[std::clamp(k, 0, n - 1) * n + i];
+      }
+      for (int k = 0; k < n; k++) {
+        spots[k * n + i] = sum * inv;
+        sum += tmp[std::min(k + r + 1, n - 1) * n + i] - tmp[std::max(k - r, 0) * n + i];
+      }
+    }
+  }
+}
+
 Lush bake_lush(const GrassField& f, const Zone& zone) {
   Lush out;
   out.spots.assign(f.n * f.n, 0.f);
@@ -296,6 +357,22 @@ Lush bake_lush(const GrassField& f, const Zone& zone) {
       out.spots[k * f.n + i] = v;
     }
   }
+  if (painted) {
+    soften_lush(out.spots, f.n);
+  }
+  if (!f.covered.empty()) {
+    // (how open the floor is around each spot: none left at the covered ground's border, all of
+    // it from a ramp's width before)
+    std::vector<float> open(f.covered.size());
+    for (size_t i = 0; i < open.size(); i++) {
+      open[i] = f.covered[i] ? 0.f : 1.f;
+    }
+    soften_lush(open, f.n);
+    for (size_t i = 0; i < open.size(); i++) {
+      const float t = std::clamp(open[i] * 2.f - 1.f, 0.f, 1.f);
+      out.spots[i] *= f.covered[i] ? 0.f : t * t * (3.f - 2.f * t);
+    }
+  }
   out.tiles.assign(f.nt * f.nt, 0.f);
   for (int k = 0; k < f.n; k++) {
     for (int i = 0; i < f.n; i++) {
@@ -339,8 +416,12 @@ std::unordered_map<size_t, Host> g_hosts;
 std::unordered_map<size_t, u64> g_user_drawn;  // a brush zone's field: the frame it was last drawn in
 
 // the last few loaded levels' floors (for the brush's zones), and the bakes going on
+struct KeptFloor {
+  std::string level;
+  GrassFloorNear floor, ground;
+};
 std::mutex g_floor_mutex;
-std::list<std::pair<std::string, GrassFloorNear>> g_floors;
+std::list<KeptFloor> g_floors;
 constexpr size_t kKeptFloors = 10;
 std::mutex g_bake_mutex;
 std::list<std::future<void>> g_bakes;
@@ -383,6 +464,7 @@ struct FieldGl {
   double last_used = 0;
   // repainted while playing: the new lushness being baked (on a worker), then in use
   u64 paint_version = 0;
+  float soft = -1.f;  // the border's softness its lushness was baked with (grass.edge_soft)
   std::future<Lush> job;
   std::vector<float> tile_lush;
 };
@@ -391,7 +473,7 @@ struct GrassGl {
   GLuint vao = 0, vbo = 0, white = 0;
   GLuint noise = 0;  // shrub_grass.vert's smooth noise (enh_noise)
   std::unordered_map<u64, FieldGl> fields;
-  std::vector<math::Vector4f> tiles[3];
+  std::vector<math::Vector4f> tiles[3][kCountSteps];  // by level of detail and blade count
   std::vector<math::Vector4f> all;
 };
 GrassGl g_gl;
@@ -479,12 +561,21 @@ FieldGl& field_gl(const std::shared_ptr<const GrassField>& fp, double now) {
       }
     }
     std::lock_guard<std::mutex> lock(g_paint_mutex);
-    if (!gl.job.valid() && gl.paint_version != g_paint_version) {
+    // (also when the border's softness is tuned: grass.edge_soft, live)
+    const float soft = edge_soft();
+    if (gl.soft < 0.f) {
+      gl.soft = soft;  // (the field's own bake had it)
+    }
+    if (!gl.job.valid() && (gl.paint_version != g_paint_version || gl.soft != soft)) {
+      const bool repainted = g_paint_version > 0;
       gl.paint_version = g_paint_version;
+      gl.soft = soft;
       Zone zone = zones()[f.zone];
-      zone.lush = g_paint_lush;
-      zone.edge = g_paint_edge;
-      zone.fade = g_paint_fade;
+      if (repainted) {
+        zone.lush = g_paint_lush;
+        zone.edge = g_paint_edge;
+        zone.fade = g_paint_fade;
+      }
       gl.job = std::async(std::launch::async, [fp, zone] { return bake_lush(*fp, zone); });
     }
   }
@@ -659,11 +750,14 @@ void save_user_zones() {
 
 std::shared_ptr<GrassField> bake_user_field(size_t zi) {
   const Zone zone = zones()[zi];
-  std::vector<GrassFloorNear> floors;
+  std::vector<GrassFloorNear> floors, grounds;
   {
     std::lock_guard<std::mutex> lock(g_floor_mutex);
     for (const auto& f : g_floors) {
-      floors.push_back(f.second);
+      floors.push_back(f.floor);
+      if (f.ground) {
+        grounds.push_back(f.ground);
+      }
     }
   }
   // (a level from scratch: only its own ground, the game's world under it doesn't count)
@@ -711,6 +805,40 @@ std::shared_ptr<GrassField> bake_user_field(size_t zi) {
       }
     }
   }
+  // where a ground lies over this floor, up to 6 m above it (the dunes over the oasis' own ground
+  // at its border; not a TIE: under a palm's leaves or a rock's overhang the grass stays): no grass,
+  // bake_lush. Not a layer just over it (a decal, a path's strip: 25 cm)
+  // (off: 5 to 90 ms a zone at every bake, 9 s of the loader's time in one session, for at most 1.6%
+  // of a zone's spots, under the sand where they aren't seen)
+  static const EnhancedTune k_cover("grass.cover", 0.f);
+  int covered = 0;
+  const auto cover_start = std::chrono::steady_clock::now();
+  if (!grounds.empty() && k_cover > 0.f) {
+    field->covered.assign(field->n * field->n, 0);
+    for (int k = 0; k < field->n; k++) {
+      for (int i = 0; i < field->n; i++) {
+        const float h = field->heights[k * field->n + i];
+        if (h <= kNoFloor) {
+          continue;
+        }
+        const float x = field->x0 + i * kStep * kMeter, z = field->z0 + k * kStep * kMeter;
+        for (const auto& g : grounds) {
+          float y;
+          // (the ground nearest 3 m above: one within 6 m over the floor is nearer than the floor)
+          if (g(x, z, h + 3.f * kMeter, &y) && y > h + 0.25f * kMeter && y < h + 6.f * kMeter) {
+            field->covered[k * field->n + i] = 1;
+            covered++;
+            break;
+          }
+        }
+      }
+    }
+    if (!covered) {
+      field->covered.clear();
+    }
+  }
+  const float cover_ms =
+      std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - cover_start).count();
   field->nt = (int)std::ceil(2.f * zone.radius / kTile);
   field->zone = zi;
   {
@@ -731,17 +859,51 @@ std::shared_ptr<GrassField> bake_user_field(size_t zi) {
   field->water = zone.water * kMeter;
   field->density = zone.density;
   lg::info("[enhanced] grass: the brush's zone {} at {:.0f}, {:.0f} baked ({} of {} heights on a floor, {} "
-           "levels' floors)",
-           zi, zone.x, zone.z, filled, field->n * field->n, floors.size());
+           "under another ground in {:.1f} ms, {} levels' floors)",
+           zi, zone.x, zone.z, filled, field->n * field->n, covered, cover_ms, floors.size());
+  // (test: JAK_ENHANCED_GRASS_PROBE="x0,z0,x1,z1[;...]" (m): along those lines, what each zone's
+  // field has and the floors there: its height, its lushness, the highest floor of all and the
+  // highest ground)
+  for (const char* probe = std::getenv("JAK_ENHANCED_GRASS_PROBE"); probe && *probe;) {
+    float px0 = 0, pz0 = 0, px1 = 0, pz1 = 0;
+    if (std::sscanf(probe, "%f,%f,%f,%f", &px0, &pz0, &px1, &pz1) == 4) {
+      for (int s = 0; s <= 16; s++) {
+        const float x = (px0 + (px1 - px0) * s / 16.f) * kMeter, z = (pz0 + (pz1 - pz0) * s / 16.f) * kMeter;
+        const int i = (int)std::lround((x - field->x0) / (kStep * kMeter));
+        const int k = (int)std::lround((z - field->z0) / (kStep * kMeter));
+        if (i < 0 || k < 0 || i >= field->n || k >= field->n) {
+          continue;
+        }
+        float top = kNoFloor, ground_top = kNoFloor, y;
+        for (const auto& fl : floors) {
+          if (fl(x, z, 1e8f, &y)) {
+            top = std::max(top, y);
+          }
+        }
+        for (const auto& g : grounds) {
+          if (g(x, z, 1e8f, &y)) {
+            ground_top = std::max(ground_top, y);
+          }
+        }
+        const size_t at = (size_t)k * field->n + i;
+        lg::info("[enhanced] grass probe: zone {} at {:.1f} {:.1f}: height {:.2f} lush {:.2f} covered {} "
+                 "top floor {:.2f} top ground {:.2f} (m)",
+                 zi, x / kMeter, z / kMeter, field->heights[at] / kMeter, field->lush[at],
+                 field->covered.empty() ? 0 : (int)field->covered[at], top / kMeter, ground_top / kMeter);
+      }
+    }
+    probe = std::strchr(probe, ';');
+    probe = probe ? probe + 1 : nullptr;
+  }
   return field;
 }
 }  // namespace
 
-void enhanced_grass_keep_floor(const std::string& level, GrassFloorNear floor) {
+void enhanced_grass_keep_floor(const std::string& level, GrassFloorNear floor, GrassFloorNear ground) {
   {
     std::lock_guard<std::mutex> lock(g_floor_mutex);
-    g_floors.remove_if([&](const auto& f) { return f.first == level; });
-    g_floors.emplace_back(level, std::move(floor));
+    g_floors.remove_if([&](const auto& f) { return f.level == level; });
+    g_floors.push_back({level, std::move(floor), std::move(ground)});
     while (g_floors.size() > kKeptFloors) {
       g_floors.pop_front();
     }
@@ -1371,15 +1533,40 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
   // the tiles near and in view, each with its level of detail (by its nearest point)
   const float tile = kTile * kMeter;
   const int nt = f.nt;
-  for (auto& t : g_gl.tiles) {
-    t.clear();
+  for (auto& lod_tiles : g_gl.tiles) {
+    for (auto& t : lod_tiles) {
+      t.clear();
+    }
   }
+  // (the blades' reach by their rank, as shrub_grass.vert's reach_of / rank_of: the levels' reaches
+  // at the ranks where their blades end, log-interpolated; v2 only: the old grass's blades reach
+  // as far as their level. grass.by_reach 0: every tile all its level's blades, as before)
+  static const EnhancedTune k_by_reach("grass.by_reach", 1.f);
+  static const EnhancedTune k_v2("shaders.tune_grass_v2", 1.f);
+  static const EnhancedTune k_lod_near("shaders.tune_grass_lod_near", 18.f);
+  const bool by_reach = k_by_reach > 0.5f && k_v2 > 0.5f;
+  const float reach_log[4] = {std::log(kReach[2] * kMeter), std::log(kReach[1] * kMeter),
+                              std::log(kReach[0] * kMeter),
+                              std::log(std::max((float)k_lod_near, 0.1f) * kMeter)};
+  const float k2 = (float)kBlades[2] / kBlades[0], k1 = (float)kBlades[1] / kBlades[0];
+  // (a brush zone's field is its circle: a later zone leaves an earlier one's circle alone
+  // (bake_lush), the brush makes a new zone outside them, but the heights and the strokes fill the
+  // whole square around it: in its corners the neighbor zones' blades were drawn twice, the same
+  // ones on the same spots. Only the tiles within the circle, and the strokes' fade past it)
+  static const EnhancedTune k_zone_clip("grass.zone_clip", 1.f);
+  const bool clip = !f.ground_class && f.zone < zones().size() && zones()[f.zone].user &&
+                    k_zone_clip > 0.5f;
+  const float clip_r = f.radius + (f.zone < zones().size() ? zones()[f.zone].fade : 12.f) * kMeter;
   for (int i = 0; i < nt; i++) {
     for (int k = 0; k < nt; k++) {
       float x0 = f.cx - f.radius + i * tile, z0 = f.cz - f.radius + k * tile;
       float mx = x0 + tile * 0.5f, mz = z0 + tile * 0.5f;
       // (none of it there)
       if (tile_lush[k * nt + i] < 0.02f) {
+        continue;
+      }
+      if (clip && std::hypot(std::max(std::abs(mx - f.cx) - tile * 0.5f, 0.f),
+                             std::max(std::abs(mz - f.cz) - tile * 0.5f, 0.f)) > clip_r) {
         continue;
       }
       float y = f.height_at(mx, mz);
@@ -1401,12 +1588,31 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
       if (!sphere_in_view_ref(sphere, settings.camera.planes)) {
         continue;
       }
-      g_gl.tiles[lod].emplace_back(x0, z0, (float)lod, 0.f);
+      int step = 0;
+      if (by_reach) {
+        // (the blades that can show: those whose reach is past the tile's nearest point, level
+        // with the camera at the least (no blade is nearer than that; a blade is drawn up to
+        // 12% of a clump's cell off its tile); the smallest count that has them all)
+        const float flat = std::max(std::sqrt(dx * dx + dz * dz) - 0.25f * kMeter, 1.f);
+        const float l = std::log(flat);
+        const float rank =
+            l >= reach_log[1]   ? k2 * (reach_log[0] - l) / (reach_log[0] - reach_log[1])
+            : l >= reach_log[2] ? k2 + (k1 - k2) * (reach_log[1] - l) / (reach_log[1] - reach_log[2])
+                                : k1 + (1.f - k1) * (reach_log[2] - l) /
+                                           std::max(reach_log[2] - reach_log[3], 1e-3f);
+        const int need = (int)std::ceil(std::clamp(rank, 0.f, 1.f) * kBlades[0]) + 2;
+        while (step + 1 < kCountSteps && kCounts[lod][step + 1] >= need) {
+          step++;
+        }
+      }
+      g_gl.tiles[lod][step].emplace_back(x0, z0, (float)lod, 0.f);
     }
   }
   g_gl.all.clear();
-  for (const auto& t : g_gl.tiles) {
-    g_gl.all.insert(g_gl.all.end(), t.begin(), t.end());
+  for (const auto& lod_tiles : g_gl.tiles) {
+    for (const auto& t : lod_tiles) {
+      g_gl.all.insert(g_gl.all.end(), t.begin(), t.end());
+    }
   }
   if (g_gl.all.empty() || !render_state->shaders[ShaderId::SHRUB_GRASS].okay()) {
     return;
@@ -1415,6 +1621,8 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
   if (!g_gl.made) {
     make_gl();
   }
+  static EnhancedGpuSpan span("grass");
+  EnhancedGpuSpan::Scope span_scope(span, render_state->frame_idx);
   GLuint heights = fgl.tex;
   // (ground-class fields: the floor's color as drawn, from the frame so far)
   static const EnhancedTune k_screen("grass.ground_screen", 1.f);
@@ -1437,13 +1645,16 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
     static const EnhancedTune k_tag("grass.ground_tag", 1.f);
     glUniform1f(glGetUniformLocation(id, "enh_tag_len"), screen && k_tag > 0.f ? 0.97f : 0.f);
   }
-  if (screen) {
+  {
+    // (without the frame's copy: a plain texture on its units, not what the post left there. A
+    // shadow map (depth compare on) under these samplers is undefined behavior to the driver, which
+    // said so for every draw: thousands of warnings a minute in the log over a painted meadow)
     glActiveTexture(GL_TEXTURE0 + kSceneColorUnit);
-    glBindTexture(GL_TEXTURE_2D, g_scene.color);
+    glBindTexture(GL_TEXTURE_2D, screen ? g_scene.color : g_gl.white);
     glActiveTexture(GL_TEXTURE0 + kSceneDepthUnit);
-    glBindTexture(GL_TEXTURE_2D, g_scene.depth);
+    glBindTexture(GL_TEXTURE_2D, screen ? g_scene.depth : g_gl.white);
     glActiveTexture(GL_TEXTURE0 + kSceneNormalUnit);
-    glBindTexture(GL_TEXTURE_2D, g_scene.normal);
+    glBindTexture(GL_TEXTURE_2D, screen ? g_scene.normal : g_gl.white);
     glActiveTexture(GL_TEXTURE0);
   }
   glUniform1f(glGetUniformLocation(id, "enh_tile"), tile);
@@ -1474,7 +1685,13 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
       }
       s.density = 1.f;
     }
-    glUniform4f(glGetUniformLocation(id, "enh_style"), s.height, s.width, s.wind, 0.f);
+    // (the shore: Jak 3's zones only, the oasis's meadow has its water line 12 m up the banks
+    // of its pond (no grass on the sand below); Jak 1's and 2's keep their hard line at the water)
+    static const EnhancedTune k_shore("grass.shore", 1.2f);  // m of height
+    const float shore = render_state->version == GameVersion::Jak3 && f.water > -900.f * kMeter
+                            ? std::max((float)k_shore, 0.f) * kMeter
+                            : 0.f;
+    glUniform4f(glGetUniformLocation(id, "enh_style"), s.height, s.width, s.wind, shore);
     {
       static const EnhancedTune k_tint("grass.ground_tint", {1.7f, 1.7f, 1.7f});
       static const EnhancedTune k_spot("grass.ground_spot", 1.f);  // 0: the field's mean color
@@ -1486,7 +1703,12 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
     glUniform4f(glGetUniformLocation(id, "enh_zone"), f.cx, f.cz, f.radius,
                 std::min(f.density * s.density * density_mul, 1.f) * g_enhanced_grass);
   }
-  glUniform1f(glGetUniformLocation(id, "enh_time"), now);
+  {
+    // (test: grass.test_time >= 0 holds the blades' clock there: two variants photographed with
+    // the wind's sway frozen can be compared pixel by pixel)
+    static const EnhancedTune k_test_time("grass.test_time", -1.f);
+    glUniform1f(glGetUniformLocation(id, "enh_time"), k_test_time >= 0.f ? (float)k_test_time : now);
+  }
   glUniform1f(glGetUniformLocation(id, "enh_wind"),
               g_enhanced_wind.enabled ? g_enhanced_wind.now() : 0.f);
   const auto& pl = g_enhanced_player;
@@ -1542,21 +1764,43 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
   glBufferData(GL_ARRAY_BUFFER, g_gl.all.size() * sizeof(math::Vector4f), g_gl.all.data(),
                GL_STREAM_DRAW);
   glDisable(GL_PRIMITIVE_RESTART);
+  // (tests, live: grass.test_lods: a mask of the levels drawn, 7 all; grass.test_discard 1: the
+  // blades' vertices only, nothing rasterized: the span's time is then the vertex work alone)
+  static const EnhancedTune k_test_lods("grass.test_lods", 7.f);
+  static const EnhancedTune k_test_discard("grass.test_discard", 0.f);
+  const int lod_mask = (int)(float)k_test_lods;
+  const bool discard = k_test_discard > 0.5f;
+  if (discard) {
+    glEnable(GL_RASTERIZER_DISCARD);
+  }
   size_t offset = 0;
+  const GLint blades_loc = glGetUniformLocation(id, "enh_blades");
+  const GLint segs_loc = glGetUniformLocation(id, "enh_segs");
   for (int lod = 0; lod < 3; lod++) {
-    const size_t count = g_gl.tiles[lod].size();
-    if (!count) {
-      continue;
+    glUniform1i(segs_loc, kSegs[lod]);
+    for (int step = 0; step < kCountSteps; step++) {
+      const size_t count = g_gl.tiles[lod][step].size();
+      if (!count) {
+        continue;
+      }
+      if (!(lod_mask & (1 << lod))) {
+        offset += count;
+        continue;
+      }
+      const int blades = kCounts[lod][step];
+      glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(math::Vector4f),
+                            (void*)(offset * sizeof(math::Vector4f)));
+      glVertexAttribDivisor(0, blades);
+      glUniform1i(blades_loc, blades);
+      glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 2 * kSegs[lod] + 1, count * blades);
+      prof.add_draw_call();
+      prof.add_tri(count * blades * (2 * kSegs[lod] - 1));
+      span.count(count * blades);
+      offset += count;
     }
-    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(math::Vector4f),
-                          (void*)(offset * sizeof(math::Vector4f)));
-    glVertexAttribDivisor(0, kBlades[lod]);
-    glUniform1i(glGetUniformLocation(id, "enh_blades"), kBlades[lod]);
-    glUniform1i(glGetUniformLocation(id, "enh_segs"), kSegs[lod]);
-    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 2 * kSegs[lod] + 1, count * kBlades[lod]);
-    prof.add_draw_call();
-    prof.add_tri(count * kBlades[lod] * (2 * kSegs[lod] - 1));
-    offset += count;
+  }
+  if (discard) {
+    glDisable(GL_RASTERIZER_DISCARD);
   }
   glEnable(GL_PRIMITIVE_RESTART);
   glBindVertexArray(0);
@@ -1568,6 +1812,11 @@ void enhanced_draw_grass(const tfrag3::ShrubTree& tree,
                          SharedRenderState* render_state,
                          ScopedProfilerNode& prof) {
   if (g_enhanced_grass <= 0.f) {
+    return;
+  }
+  // (test: grass.test_off 1 draws no dense grass, for its cost on/off in one run)
+  static const EnhancedTune k_test_off("grass.test_off", 0.f);
+  if (k_test_off > 0.5f) {
     return;
   }
   if (tree.enh_grass && !g_enhanced_menu.blank_world) {

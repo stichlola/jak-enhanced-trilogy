@@ -1,9 +1,13 @@
 """Bake the impostors of scenery models again from their .glb (after a change in how the views are laid out).
 
     blender -b --factory-startup -P scripts/enhanced/impostor_rebake.py -- OUT_DIR MODEL.glb [MODEL.glb ...]
+    ... -- --grid 16 --cell 128 OUT_DIR TREE.glb      (a tree's: 16 x 16 views of 128 px)
 
 Writes OUT_DIR/<model>_imp.png and <model>_nrm.png; a model whose pictures are there already is skipped,
 so several of these can share a list and a run can be picked up again. Bakes as scenery_import.py does.
+With --grid 16 the files are <model>_imp16.png and _nrm16.png, which the game takes before the 12 x 12
+ones (EnhancedScenery.cpp, load_impostor): for trees, still a hundred pixels tall where the pictures
+take over from the far version.
 """
 
 import sys
@@ -15,10 +19,18 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 args = sys.argv[sys.argv.index("--") + 1:]
+IMP_GRID, IMP_CELL = 12, 85
+while args and args[0] in ("--grid", "--cell"):
+    if args[0] == "--grid":
+        IMP_GRID = int(args[1])
+    else:
+        IMP_CELL = int(args[1])
+    args = args[2:]
+if IMP_GRID not in (12, 16):
+    sys.exit("--grid: 12 or 16 (the game reads _imp.png as 12 x 12 and _imp16.png as 16 x 16)")
+TAIL = "" if IMP_GRID == 12 else str(IMP_GRID)
 out_dir, models = Path(args[0]).resolve(), [Path(a).resolve() for a in args[1:]]
 out_dir.mkdir(parents=True, exist_ok=True)
-
-IMP_GRID, IMP_CELL = 12, 85
 
 
 def hemi_oct_dir(u: float, v: float) -> Vector:
@@ -101,7 +113,9 @@ def bake_impostor(obj: bpy.types.Object, path: Path) -> None:
                 bpy.data.images.remove(img)
     tmp.unlink()
     scene.display.shading.color_type = "TEXTURE"
-    for kind, out_path in (("VERTEX", path.with_name(path.stem.replace("_imp", "_nrm") + ".png")), ("TEXTURE", path)):
+    # (the name's last "_imp": tree_imp16.png -> tree_nrm16.png)
+    nrm_path = path.with_name("_nrm".join(path.name.rsplit("_imp", 1)))
+    for kind, out_path in (("VERTEX", nrm_path), ("TEXTURE", path)):
         out = bpy.data.images.new(out_path.stem, size, size, alpha=True)
         out.pixels[:] = atlases[kind].ravel()
         out.filepath_raw = str(out_path)
@@ -111,7 +125,7 @@ def bake_impostor(obj: bpy.types.Object, path: Path) -> None:
 
 
 for model in models:
-    path = out_dir / f"{model.stem}_imp.png"
+    path = out_dir / f"{model.stem}_imp{TAIL}.png"
     if path.exists():
         continue
     t0 = time.time()

@@ -9,6 +9,7 @@
 #include <map>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "common/log/log.h"
 #include "common/util/FileUtil.h"
@@ -18,6 +19,7 @@
 
 #include "game/graphics/enhanced_state.h"
 #include "game/graphics/opengl_renderer/BucketRenderer.h"
+#include "game/graphics/opengl_renderer/EnhancedGpuSpan.h"
 #include "game/graphics/opengl_renderer/EnhancedPost.h"
 #include "game/graphics/opengl_renderer/EnhancedTune.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedTerrain.h"
@@ -39,6 +41,10 @@ namespace {
 constexpr float kMeter = 4096.f;
 constexpr int kFarLods = 1;  // far versions per model, each drawn over one more detailed distance
 constexpr float kImpReach = 500.f;  // m: the impostors (past the far versions) reach this far
+// m: a tree's model with a far picture never turns back into the game's own tree while it can be made
+// out. Over the crossfade both show, each through the other's holes: not seen on a rock, on a tree of
+// another shape a doubled, stippled one (there are at most some hundreds: a quad each)
+constexpr float kTreeReach = 1500.f;
 constexpr float kTiltedReach = 250.f;  // m: how far a tilted copy keeps its far version
 constexpr float kThinKeep = 0.5f;  // the share of impostors left at kImpReach (thinned from half way)
 constexpr int kImpGrid = 12;  // impostor atlas: views per side (tools/blender/grass_variants.py)
@@ -81,7 +87,9 @@ struct Mesh {
   // past where an upright one is a picture (theirs would show the part the ground hides)
   int coarse = -1;
   // its impostor (<file>_imp.png): pictures of it from kImpGrid^2 directions, drawn past them all
-  int imp_w = 0, imp_h = 0;
+  // (<file>_imp16.png, if there: 16 x 16 of them, a tree's, which is still big on screen where
+  // its pictures take over; imp_views 0: by the picture's size, an older import's 8 x 8)
+  int imp_w = 0, imp_h = 0, imp_views = 0;
   std::vector<u8> imp_rgba, imp_nrm;  // the pictures, their normals (<file>_nrm.png, may be missing)
   GLuint imp_tex = 0, imp_nrm_tex = 0;
   GLuint vao = 0, vbo = 0, ibo = 0, tex = 0;
@@ -97,6 +105,10 @@ struct Batch {
   int mesh = -1;
   DrawMode mode;
   bool foliage = false;
+  bool sways = false;  // a tree's model, by its own wind weights (as the placed ones)
+  // a tree's model with a far picture: drawn out to kTreeReach, its protos and wind instances hidden
+  // that far, whatever the level's other models have
+  bool far_imp = false;
   bool stone = false;  // a stone's model: tagged rock for the post pass (its detail and light)
   int proto = -1;      // TIE: its proto, which the game can hide (else -1)
   float base_rgb[3] = {0.5f, 0.5f, 0.5f};
@@ -154,6 +166,15 @@ struct Library {
   std::unordered_map<std::string, std::vector<int>> protos;  // proto name -> meshes
   // protos whose models get their own colors: the average they're brought to (rgb)
   std::unordered_map<std::string, std::array<float, 3>> own_colors;
+  // whole trees ("with"): a proto whose model also stands for its parts, the other protos' copies
+  // within the radius (m) of a copy of it
+  struct With {
+    std::vector<std::string> parts;
+    float radius = 8.f;
+  };
+  std::unordered_map<std::string, With> with;
+  std::unordered_set<std::string> part_names;  // every proto that's a part of one
+  bool wind_listed = false, wind_parts = false;  // any "wind:<texture>" with models, as a part
   std::vector<Mesh> meshes;
   std::unordered_map<u64, GLuint> textures;  // by the texture's content
   GLuint instance_vbo = 0;
@@ -374,10 +395,18 @@ bool load_mesh(Mesh& mesh) {
   return true;
 }
 
-// its impostor, if it has one (<file>_imp.png, <file>_nrm.png)
+// its impostor, if it has one (<file>_imp.png, <file>_nrm.png; or _imp16.png, _nrm16.png: more
+// and bigger pictures, scripts/enhanced/impostor_rebake.py --grid 16 --cell 128)
 void load_impostor(Mesh& mesh) {
   const auto stem = fs::path(mesh.file).stem().string();
-  auto imp_path = scenery_file(stem + "_imp.png");
+  std::string tail = "16";
+  auto imp_path = scenery_file(stem + "_imp16.png");
+  if (mesh.ok && fs::exists(imp_path)) {
+    mesh.imp_views = 16;
+  } else {
+    tail.clear();
+    imp_path = scenery_file(stem + "_imp.png");
+  }
   if (!mesh.ok || !fs::exists(imp_path)) {
     return;
   }
@@ -390,7 +419,7 @@ void load_impostor(Mesh& mesh) {
   mesh.imp_h = h;
   mesh.imp_rgba.assign(px, px + (size_t)w * h * 4);
   stbi_image_free(px);
-  auto nrm_path = scenery_file(stem + "_nrm.png");
+  auto nrm_path = scenery_file(stem + "_nrm" + tail + ".png");
   int nw = 0, nh = 0;
   u8* npx = fs::exists(nrm_path) ? stbi_load(nrm_path.string().c_str(), &nw, &nh, nullptr, 4) : nullptr;
   if (npx && nw == w && nh == h) {
@@ -468,13 +497,20 @@ void load_config(Library& lib) {
     return;
   }
   lib.loaded_config = true;
-  auto path = scenery_dir() / "scenery.json";
+  std::unordered_map<std::string, int> by_file;
+  // (scenery.json, then a test's own list over it: JAK_ENHANCED_SCENERY_EXTRA, a file of the same
+  // form, e.g. to try trees with the editor's kit models, which never ship)
+  std::vector<fs::path> paths = {scenery_dir() / "scenery.json"};
+  if (const char* extra = std::getenv("JAK_ENHANCED_SCENERY_EXTRA")) {
+    fs::path p(extra);
+    paths.push_back(p.is_absolute() ? p : file_util::get_jak_project_dir() / p);
+  }
+  for (const auto& path : paths) {
   if (!fs::exists(path)) {
-    return;
+    continue;
   }
   try {
     auto j = parse_commented_json(file_util::read_text_file(path), path.string());
-    std::unordered_map<std::string, int> by_file;
     for (auto& [proto, files] : j.items()) {
       if (proto == "own_colors") {
         for (const auto& [p, rgb] : files.items()) {
@@ -482,6 +518,21 @@ void load_config(Library& lib) {
         }
         continue;
       }
+      if (proto == "with") {
+        // "with": {"<proto>": {"parts": ["<proto>", "wind:<texture>", ...], "radius": 8}}
+        for (const auto& [p, w] : files.items()) {
+          Library::With entry;
+          entry.radius = w.value("radius", entry.radius);
+          for (const auto& n : w.at("parts")) {
+            entry.parts.push_back(n.get<std::string>());
+            lib.part_names.insert(entry.parts.back());
+            lib.wind_parts = lib.wind_parts || entry.parts.back().rfind("wind:", 0) == 0;
+          }
+          lib.with[p] = std::move(entry);
+        }
+        continue;
+      }
+      lib.wind_listed = lib.wind_listed || proto.rfind("wind:", 0) == 0;
       for (const auto& f : files) {
         auto file = f.get<std::string>();
         auto it = by_file.find(file);
@@ -519,6 +570,7 @@ void load_config(Library& lib) {
     }
   } catch (const std::exception& e) {
     lg::warn("[enhanced] scenery: bad {}: {}", path.string(), e.what());
+  }
   }
 }
 
@@ -797,8 +849,13 @@ void prepare_tree(tfrag3::ShrubTree& tree,
 
 // The same for a TIE tree: crates, barrels, lamps, small rocks. Each copy of a proto has a matrix of
 // its own, its strips cut into several matrix groups; which proto they are comes from the draws.
-// Not for: protos in the wind (their draws are instanced, not in static_draws) or with an
-// environment map or in the water (other shaders, that don't know the crossfade)
+// Not for: protos with an environment map or in the water (other shaders, that don't know the
+// crossfade).
+// The protos in the wind (tie-wind instances, their draws apart from static_draws) have no name in
+// the levels, only their textures: they're listed as "wind:<texture>". A proto listed under "with" brings
+// its parts: a palm is a trunk, a head and leaves, each its own proto, a forest tree has its
+// foliage in the wind and its trunk not. The parts' copies that reach a copy of it through touching
+// boxes are hidden with it, and the model stands upright on its foot, as tall as them all.
 void prepare_tie_tree(tfrag3::TieTree& tree,
                       const std::vector<tfrag3::Texture>& textures,
                       u32 tree_idx,
@@ -811,13 +868,16 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
     group_first[g + 1] = group_first[g] + groups[g].end_vert - groups[g].start_vert;
   }
 
-  std::vector<char> listed(tree.proto_names.size(), 0);
-  for (size_t p = 0; p < listed.size(); p++) {
+  // the protos that matter: with models, or a part of one that has
+  const size_t np = tree.proto_names.size();
+  std::vector<char> listed(np, 0), part(np, 0);
+  for (size_t p = 0; p < np; p++) {
     listed[p] = models_for(lib, tree.proto_names[p]) != nullptr;
+    part[p] = lib.part_names.count(proto_key(tree.proto_names[p])) > 0;
   }
   std::vector<s32> group_proto(groups.size(), -1);
   std::unordered_map<u32, const tfrag3::StripDraw*> normal_draw;  // the first one of each proto
-  std::vector<char> other_shader(listed.size(), 0);
+  std::vector<char> other_shader(np, 0);
   const auto& indices = tree.unpacked.indices;
   for (int c = 0; c < tfrag3::kNumTieCategories; c++) {
     const auto category = (tfrag3::TieCategory)c;
@@ -826,7 +886,7 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
       size_t at = draw.unpacked.idx_of_first_idx_in_full_buffer;
       for (const auto& vis : draw.vis_groups) {
         const u32 proto = vis.tie_proto_idx;
-        if (proto < listed.size() && listed[proto]) {
+        if (proto < np && (listed[proto] || part[proto])) {
           if (category == tfrag3::TieCategory::NORMAL) {
             normal_draw.emplace(proto, &draw);
           } else if (category != tfrag3::TieCategory::TRANS) {
@@ -844,95 +904,330 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
       }
     }
   }
-  for (u32 p = 0; p < listed.size(); p++) {
-    if (listed[p] && other_shader[p]) {
+  for (u32 p = 0; p < np; p++) {
+    if ((listed[p] || part[p]) && other_shader[p]) {
       lg::warn("[enhanced] scenery: {} has an environment map or is in the water: not replaced",
                tree.proto_names[p]);
     }
   }
 
-  // the copies
-  struct Copy {
-    u32 proto = 0;
-    std::vector<u32> groups;
-    Vec3 lo = Vec3(1e30f, 1e30f, 1e30f), hi = Vec3(-1e30f, -1e30f, -1e30f);  // proto's own space
+  // the copies: a static proto's, or a wind instance
+  struct Piece {
+    bool wind = false;
+    std::string key;        // its name in scenery.json
+    u32 proto = 0;          // static: its proto
+    s32 matrix_idx = -1;    // static: its matrix
+    u32 instance = 0;       // wind: its instance
+    std::vector<u32> groups;  // static: its matrix groups
+    Vec3 lo = Vec3(1e30f, 1e30f, 1e30f), hi = Vec3(-1e30f, -1e30f, -1e30f);    // proto's own space
+    Vec3 wlo = Vec3(1e30f, 1e30f, 1e30f), whi = Vec3(-1e30f, -1e30f, -1e30f);  // the world's
+    u16 color = 0;          // a time of day color of it
+    DrawMode mode;          // its (first) draw's settings and texture
+    s32 tex = -1;
+    bool has_models = false;
+    int anchor = -1;        // a part: the piece it's hidden with
+    bool parts = false;     // an anchor with parts found: the model in the place of them all
   };
-  std::map<s32, Copy> copies;
-  for (u32 g = 0; g < groups.size(); g++) {
-    const s32 proto = group_proto[g];
-    if (proto < 0 || groups[g].matrix_idx < 0 || other_shader[proto] || !normal_draw.count(proto)) {
-      continue;
-    }
-    auto& copy = copies[groups[g].matrix_idx];
-    copy.proto = proto;
-    copy.groups.push_back(g);
-    for (u32 v = groups[g].start_vert; v < groups[g].end_vert; v++) {
-      const auto& pv = tree.packed_vertices.vertices[v];
-      copy.lo = Vec3(std::min(copy.lo.x(), pv.x), std::min(copy.lo.y(), pv.y),
-                     std::min(copy.lo.z(), pv.z));
-      copy.hi = Vec3(std::max(copy.hi.x(), pv.x), std::max(copy.hi.y(), pv.y),
-                     std::max(copy.hi.z(), pv.z));
+  auto grow = [](Vec3& lo, Vec3& hi, float x, float y, float z) {
+    lo = Vec3(std::min(lo.x(), x), std::min(lo.y(), y), std::min(lo.z(), z));
+    hi = Vec3(std::max(hi.x(), x), std::max(hi.y(), y), std::max(hi.z(), z));
+  };
+  std::vector<Piece> pieces;
+  {
+    std::map<s32, size_t> by_matrix;
+    for (u32 g = 0; g < groups.size(); g++) {
+      const s32 proto = group_proto[g];
+      if (proto < 0 || groups[g].matrix_idx < 0 || other_shader[proto] ||
+          (listed[proto] && !normal_draw.count(proto))) {
+        continue;
+      }
+      auto it = by_matrix.find(groups[g].matrix_idx);
+      if (it == by_matrix.end()) {
+        it = by_matrix.emplace(groups[g].matrix_idx, pieces.size()).first;
+        Piece p;
+        p.key = proto_key(tree.proto_names[proto]);
+        p.proto = proto;
+        p.matrix_idx = groups[g].matrix_idx;
+        p.has_models = listed[proto];
+        p.color = tree.packed_vertices.color_indices.at(group_first[g]);
+        if (normal_draw.count(proto)) {
+          p.mode = normal_draw.at(proto)->mode;
+          p.tex = normal_draw.at(proto)->tree_tex_id;
+        }
+        pieces.push_back(std::move(p));
+      }
+      auto& p = pieces[it->second];
+      p.groups.push_back(g);
+      for (u32 v = groups[g].start_vert; v < groups[g].end_vert; v++) {
+        const auto& pv = tree.packed_vertices.vertices[v];
+        grow(p.lo, p.hi, pv.x, pv.y, pv.z);
+      }
+      // (unpacked: in the world already)
+      for (u32 v = group_first[g]; v < group_first[g + 1] && v < verts.size(); v++) {
+        grow(p.wlo, p.whi, verts[v].x, verts[v].y, verts[v].z);
+      }
     }
   }
-  if (copies.empty()) {
+  if (!tree.wind_instance_info.empty() && (lib.wind_listed || lib.wind_parts)) {
+    // (a wind instance is in one draw per texture: it goes by the first of them with models, else
+    // the first that's a part)
+    std::unordered_map<u32, size_t> by_instance;
+    for (const auto& draw : tree.instanced_wind_draws) {
+      std::string key;
+      if (draw.tree_tex_id >= 0 && (size_t)draw.tree_tex_id < textures.size()) {
+        key = "wind:" + textures[draw.tree_tex_id].debug_name;
+      }
+      const bool models = !key.empty() && models_for(lib, key) != nullptr;
+      const bool is_part = !key.empty() && lib.part_names.count(key) > 0;
+      size_t at = 0;
+      for (const auto& grp : draw.instance_groups) {
+        const size_t from = at;
+        at += grp.num;
+        if (grp.instance_idx >= tree.wind_instance_info.size()) {
+          continue;
+        }
+        auto it = by_instance.find(grp.instance_idx);
+        if (it == by_instance.end()) {
+          it = by_instance.emplace(grp.instance_idx, pieces.size()).first;
+          Piece p;
+          p.wind = true;
+          p.instance = grp.instance_idx;
+          pieces.push_back(std::move(p));
+        }
+        auto& p = pieces[it->second];
+        if ((models && !p.has_models) || (is_part && p.key.empty())) {
+          p.key = key;
+          p.has_models = models;
+          p.mode = draw.mode;
+          p.tex = draw.tree_tex_id;
+        }
+        bool first = p.lo.x() > p.hi.x();
+        for (size_t k = from; k < at && k < draw.vertex_index_stream.size(); k++) {
+          const u32 v = draw.vertex_index_stream[k];
+          if (v != UINT32_MAX && v < verts.size()) {
+            grow(p.lo, p.hi, verts[v].x, verts[v].y, verts[v].z);
+            if (first) {
+              p.color = verts[v].color_index;
+              first = false;
+            }
+          }
+        }
+      }
+    }
+    for (auto& p : pieces) {
+      if (!p.wind || p.lo.x() > p.hi.x()) {
+        continue;
+      }
+      const auto& mat = tree.wind_instance_info[p.instance].matrix;
+      for (int c = 0; c < 8; c++) {
+        const float x = (c & 1) ? p.hi.x() : p.lo.x(), y = (c & 2) ? p.hi.y() : p.lo.y(),
+                    z = (c & 4) ? p.hi.z() : p.lo.z();
+        grow(p.wlo, p.whi, mat[0].x() * x + mat[1].x() * y + mat[2].x() * z + mat[3].x(),
+             mat[0].y() * x + mat[1].y() * y + mat[2].y() * z + mat[3].y(),
+             mat[0].z() * x + mat[1].z() * y + mat[2].z() * z + mat[3].z());
+      }
+    }
+  }
+  pieces.erase(std::remove_if(pieces.begin(), pieces.end(),
+                              [](const Piece& p) { return p.key.empty() || p.lo.x() > p.hi.x(); }),
+               pieces.end());
+
+  // the parts, each to the tree it's a part of: the copies of a proto listed with models and
+  // "with" are the trees, and a part belongs to the one it reaches through touching boxes (a palm:
+  // its trunk, the head on the trunk, the leaves on the head; 26 m up and 12 m to the side of the
+  // trunk's middle in the oasis, so not by distance from it), within the radius of the trunk seen
+  // from above. Level by level from all the trees at once, so a leaf goes to the palm whose head
+  // it's on, not to the neighbor it brushes; the others stay the game's
+  {
+    std::vector<size_t> front;
+    for (size_t i = 0; i < pieces.size(); i++) {
+      if (pieces[i].has_models && lib.with.count(pieces[i].key)) {
+        front.push_back(i);
+      }
+    }
+    auto tree_of = [&](size_t i) { return pieces[i].has_models ? i : (size_t)pieces[i].anchor; };
+    auto middle = [&](const Piece& p) { return (p.wlo + p.whi) * 0.5f; };
+    const float gap = 0.5f * kMeter;
+    while (!front.empty()) {
+      std::vector<std::pair<size_t, size_t>> found;  // a part, the piece it was reached from
+      for (size_t i = 0; i < pieces.size(); i++) {
+        auto& p = pieces[i];
+        if (p.has_models || p.anchor >= 0) {
+          continue;
+        }
+        const Vec3 pm = middle(p);
+        float best = 1e30f;
+        size_t from = 0;
+        for (size_t f : front) {
+          const auto& q = pieces[f];
+          const auto& a = pieces[tree_of(f)];
+          const auto& w = lib.with.at(a.key);
+          if (p.wlo.x() > q.whi.x() + gap || q.wlo.x() > p.whi.x() + gap || p.wlo.y() > q.whi.y() + gap ||
+              q.wlo.y() > p.whi.y() + gap || p.wlo.z() > q.whi.z() + gap || q.wlo.z() > p.whi.z() + gap ||
+              std::find(w.parts.begin(), w.parts.end(), p.key) == w.parts.end()) {
+            continue;
+          }
+          const Vec3 am = middle(a);
+          if (std::hypot(pm.x() - am.x(), pm.z() - am.z()) > w.radius * kMeter) {
+            continue;
+          }
+          const float d = (pm - middle(q)).length();
+          if (d < best) {
+            best = d;
+            from = f;
+          }
+        }
+        if (best < 1e30f) {
+          found.emplace_back(i, from);
+        }
+      }
+      front.clear();
+      for (const auto& [i, from] : found) {
+        pieces[i].anchor = (int)tree_of(from);
+        front.push_back(i);
+      }
+    }
+  }
+  // (an anchor's place: all of its parts' too. The parts first, each into its anchor's box)
+  std::vector<std::pair<Vec3, Vec3>> whole(pieces.size());
+  for (size_t i = 0; i < pieces.size(); i++) {
+    whole[i] = {pieces[i].wlo, pieces[i].whi};
+  }
+  int hidden_parts = 0;
+  for (auto& p : pieces) {
+    if (p.anchor >= 0) {
+      auto& [lo, hi] = whole[p.anchor];
+      grow(lo, hi, p.wlo.x(), p.wlo.y(), p.wlo.z());
+      grow(lo, hi, p.whi.x(), p.whi.y(), p.whi.z());
+      pieces[p.anchor].parts = true;
+      hidden_parts++;
+    }
+  }
+  bool any = false;
+  for (const auto& p : pieces) {
+    any = any || p.has_models;
+  }
+  if (!any) {
     return;
   }
 
   auto data = std::make_shared<SceneryTree>();
-  std::unordered_map<u64, size_t> batch_of;  // (proto, mesh) -> batch
-  for (const auto& [matrix_idx, copy] : copies) {
-    const auto& meshes = *models_for(lib, tree.proto_names[copy.proto]);
-    const int m = meshes[std::min<size_t>(hash01(tree_idx, matrix_idx, 1) * meshes.size(),
-                                          meshes.size() - 1)];
+  tree.enh_wind_replaced.assign(tree.wind_instance_info.size(), math::Vector4f(0, 0, 0, 0));
+  tree.enh_wind_far.assign(tree.wind_instance_info.size(), 0);
+  std::map<std::pair<std::string, int>, size_t> batch_of;  // (proto, mesh) -> batch
+  std::vector<math::Vector4f> piece_sphere(pieces.size(), math::Vector4f(0, 0, 0, 0));
+  std::vector<int> piece_batch(pieces.size(), -1);
+  int wind_replaced = 0;
+  for (size_t pi = 0; pi < pieces.size(); pi++) {
+    const auto& copy = pieces[pi];
+    if (!copy.has_models) {
+      continue;
+    }
+    const auto& meshes = *models_for(lib, copy.key);
+    const u32 id = copy.wind ? (0x80000000u | copy.instance) : (u32)copy.matrix_idx;
+    const int m = meshes[std::min<size_t>(hash01(tree_idx, id, 1) * meshes.size(), meshes.size() - 1)];
     const auto& mesh = lib.meshes[m];
-    const u64 key = ((u64)copy.proto << 32) | (u32)m;
-    auto it = batch_of.find(key);
+    const bool whole_tree = lib.with.count(copy.key) > 0;
+    auto it = batch_of.find({copy.key, m});
     if (it == batch_of.end()) {
       Batch b;
       b.mesh = m;
-      b.proto = copy.proto;
-      const auto& draw = *normal_draw.at(copy.proto);
-      b.mode = draw.mode;
-      b.foliage = draw.mode.get_at_enable() && mesh.cutout;
-      {
-        const auto name = proto_key(tree.proto_names[copy.proto]);
-        b.stone = !mesh.cutout && (name.find("pebble") != std::string::npos ||
-                                   name.find("rock") != std::string::npos ||
-                                   name.find("stone") != std::string::npos);
+      b.proto = copy.wind ? -1 : (int)copy.proto;
+      b.mode = copy.mode;
+      b.foliage = copy.mode.get_at_enable() && mesh.cutout;
+      if (whole_tree || copy.wind) {
+        // (a tree, as the placed ones (enhanced_draw_placed): its leaves cut out whatever the
+        // trunk's or the wind instance's own draw was, swayed by the model's wind weights)
+        b.foliage = mesh.cutout;
+        b.sways = mesh.cutout || mesh.has_wind;
+        b.far_imp = !mesh.imp_rgba.empty() || mesh.imp_tex;
+        // (the draw's settings are the game's foliage's: blended over what's behind it, which left
+        // the model's trunk see-through. Its own: opaque, in the depth buffer, cut out if it has holes)
+        b.mode.disable_ab();
+        b.mode.enable_depth_write();
+        b.mode.enable_zt();
+        b.mode.set_depth_test(GsTest::ZTest::GEQUAL);
+        b.mode.disable_decal();
+        b.mode.set_at(mesh.cutout);
+        if (mesh.cutout) {
+          b.mode.set_alpha_test(DrawMode::AlphaTest::GEQUAL);
+          b.mode.set_alpha_fail(GsTest::AlphaFail::KEEP);
+          b.mode.set_aref(0x26);
+        }
       }
+      b.stone = !mesh.cutout && !b.sways &&
+                (copy.key.find("pebble") != std::string::npos ||
+                 copy.key.find("rock") != std::string::npos ||
+                 copy.key.find("stone") != std::string::npos);
       // TIE has no baked light of its own: time of day x 2, which is shrub_inst's x 4 x this
-      auto own = lib.own_colors.find(proto_key(tree.proto_names[copy.proto]));
+      // (a model in the place of several protos keeps its own colors: brought to its trunk's
+      // texture, a tree's leaves would turn brown)
+      auto own = lib.own_colors.find(copy.key);
       if (own != lib.own_colors.end()) {
         for (int c = 0; c < 3; c++) {
           b.tint[c] = std::clamp(own->second[c] / std::max(mesh.avg[c], 0.02f), 0.2f, 2.5f);
         }
-      } else if (draw.tree_tex_id >= 0 && (size_t)draw.tree_tex_id < textures.size()) {
-        Vec3 want = texture_average(textures[draw.tree_tex_id]);
+      } else if (!whole_tree && copy.tex >= 0 && (size_t)copy.tex < textures.size()) {
+        Vec3 want = texture_average(textures[copy.tex]);
         for (int c = 0; c < 3; c++) {
           b.tint[c] = std::clamp(want[c] / std::max(mesh.avg[c], 0.02f), 0.4f, 2.5f);
         }
       }
-      it = batch_of.emplace(key, data->batches.size()).first;
+      it = batch_of.emplace(std::make_pair(copy.key, m), data->batches.size()).first;
       data->batches.push_back(std::move(b));
     }
 
-    // into the proto's place as it is, the foot on its foot, as tall (not turned at random, not
-    // sunk, unlike a plant: a crate has a front and stands on its bottom)
     Vec3 msize = mesh.hi - mesh.lo;
     msize = Vec3(msize.x(), mesh.hi.y() - mesh.foot_y, msize.z());
-    float h = std::max(copy.hi.y() - copy.lo.y(), 1.f);
-    float w = std::max(std::max(copy.hi.x() - copy.lo.x(), copy.hi.z() - copy.lo.z()), 1.f);
-    float s = std::min(h / std::max(msize.y(), 1.f),
-                       1.6f * w / std::max(std::max(msize.x(), msize.z()), 1.f));
     Vec3 mfoot((mesh.lo.x() + mesh.hi.x()) * 0.5f, mesh.foot_y, (mesh.lo.z() + mesh.hi.z()) * 0.5f);
-    Vec3 pfoot((copy.lo.x() + copy.hi.x()) * 0.5f, copy.lo.y(), (copy.lo.z() + copy.hi.z()) * 0.5f);
-    Affine fit = yaw_scale(0.f, s, Vec3(0, 0, 0));
-    fit.t = pfoot - fit.turn(mfoot);
-    const auto& mat = tree.packed_vertices.matrices[matrix_idx];
-    Affine place{{Vec3(mat[0].x(), mat[0].y(), mat[0].z()), Vec3(mat[1].x(), mat[1].y(), mat[1].z()),
-                  Vec3(mat[2].x(), mat[2].y(), mat[2].z())},
-                 Vec3(mat[3].x(), mat[3].y(), mat[3].z())};
-    Affine full = place.after(fit);
+    const auto& mat = copy.wind ? tree.wind_instance_info[copy.instance].matrix
+                                : tree.packed_vertices.matrices[copy.matrix_idx];
+    Affine full;
+    if (whole_tree) {
+      // upright in the place of them all: as tall as they reach, turned as the copy is, its foot
+      // where the copy's own is (the middle of its lowest vertices: a leaning palm's box has its
+      // middle meters from where the palm stands)
+      const auto& [lo, hi] = whole[pi];
+      Vec3 foot((copy.wlo.x() + copy.whi.x()) * 0.5f, copy.wlo.y(), (copy.wlo.z() + copy.whi.z()) * 0.5f);
+      if (!copy.wind) {
+        const float low =
+            copy.wlo.y() + std::max((copy.whi.y() - copy.wlo.y()) * 0.04f, 0.25f * kMeter);
+        double sx = 0, sz = 0;
+        int n = 0;
+        for (u32 g : copy.groups) {
+          for (u32 v = group_first[g]; v < group_first[g + 1] && v < verts.size(); v++) {
+            if (verts[v].y <= low) {
+              sx += verts[v].x;
+              sz += verts[v].z;
+              n++;
+            }
+          }
+        }
+        if (n) {
+          foot = Vec3(sx / n, copy.wlo.y(), sz / n);
+        }
+      }
+      float h = std::max(hi.y() - foot.y(), 1.f);
+      float w = std::max(std::max(hi.x() - lo.x(), hi.z() - lo.z()), 1.f);
+      float s = std::min(h / std::max(msize.y(), 1.f),
+                         1.6f * w / std::max(std::max(msize.x(), msize.z()), 1.f));
+      full = yaw_scale(std::atan2(-mat[0].z(), mat[0].x()), s, Vec3(0, 0, 0));
+      full.t = foot - full.turn(mfoot);
+    } else {
+      // into the proto's place as it is, the foot on its foot, as tall (not turned at random, not
+      // sunk, unlike a plant: a crate has a front and stands on its bottom)
+      float h = std::max(copy.hi.y() - copy.lo.y(), 1.f);
+      float w = std::max(std::max(copy.hi.x() - copy.lo.x(), copy.hi.z() - copy.lo.z()), 1.f);
+      float s = std::min(h / std::max(msize.y(), 1.f),
+                         1.6f * w / std::max(std::max(msize.x(), msize.z()), 1.f));
+      Vec3 pfoot((copy.lo.x() + copy.hi.x()) * 0.5f, copy.lo.y(), (copy.lo.z() + copy.hi.z()) * 0.5f);
+      Affine fit = yaw_scale(0.f, s, Vec3(0, 0, 0));
+      fit.t = pfoot - fit.turn(mfoot);
+      Affine place{{Vec3(mat[0].x(), mat[0].y(), mat[0].z()), Vec3(mat[1].x(), mat[1].y(), mat[1].z()),
+                    Vec3(mat[2].x(), mat[2].y(), mat[2].z())},
+                   Vec3(mat[3].x(), mat[3].y(), mat[3].z())};
+      full = place.after(fit);
+    }
 
     auto& b = data->batches[it->second];
     GpuInstance inst;
@@ -942,7 +1237,7 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
       inst.col[c][2] = full.c[c].z();
       inst.col[c][3] = 0;
     }
-    inst.col[0][3] = tree.packed_vertices.color_indices.at(group_first[copy.groups[0]]);
+    inst.col[0][3] = copy.color;
     inst.col[3][0] = full.t.x();
     inst.col[3][1] = full.t.y();
     inst.col[3][2] = full.t.z();
@@ -950,18 +1245,45 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
     b.instances.push_back(inst);
     Vec3 center = full.apply((mesh.lo + mesh.hi) * 0.5f);
     float scale = std::max({full.c[0].length(), full.c[1].length(), full.c[2].length()});
-    b.spheres.emplace_back(center.x(), center.y(), center.z(),
-                           scale * (mesh.hi - mesh.lo).length() * 0.5f);
+    piece_sphere[pi] = math::Vector4f(center.x(), center.y(), center.z(),
+                                      scale * (mesh.hi - mesh.lo).length() * 0.5f);
+    b.spheres.push_back(piece_sphere[pi]);
     b.tiers.push_back(0);
+    piece_batch[pi] = (int)it->second;
     (*replaced)++;
+    wind_replaced += copy.wind;
+  }
 
-    // the proto's vertices fade out where the model is drawn: flagged in the normal's 2 unused bits
-    // (normal_in.w in tfrag3.vert), which nothing else reads
-    for (u32 g : copy.groups) {
-      for (u32 v = group_first[g]; v < group_first[g + 1]; v++) {
-        verts[v].nor = (verts[v].nor & 0x3fffffffu) | (1u << 30);
+  // the game's own go where the model is drawn. A static proto's vertices fade out: flagged in the
+  // normal's 2 unused bits (normal_in.w in tfrag3.vert), which nothing else reads. A wind instance
+  // isn't drawn within the model's reach (Tie3::render_tree_wind): kept for that, the sphere of the
+  // model that stands in for it (a trunk's, if it's a part) and which reach that one has
+  int wind_hidden = 0;
+  for (size_t pi = 0; pi < pieces.size(); pi++) {
+    const auto& p = pieces[pi];
+    const int owner = p.has_models ? (int)pi : p.anchor;
+    if (owner < 0) {
+      continue;
+    }
+    const bool far_imp = piece_batch[owner] >= 0 && data->batches[piece_batch[owner]].far_imp;
+    if (p.wind) {
+      tree.enh_wind_replaced[p.instance] = piece_sphere[owner];
+      tree.enh_wind_far[p.instance] = far_imp;
+      wind_hidden++;
+    } else {
+      // (01: back past the level's models' reach, 11: past a tree's, kTreeReach)
+      const u32 flag = far_imp ? 3u : 1u;
+      for (u32 g : p.groups) {
+        for (u32 v = group_first[g]; v < group_first[g + 1] && v < verts.size(); v++) {
+          verts[v].nor = (verts[v].nor & 0x3fffffffu) | (flag << 30);
+        }
       }
     }
+  }
+  if (wind_replaced || hidden_parts) {
+    lg::info("[enhanced] scenery: TIE tree {}: {} wind instances get a model, {} parts hidden with their tree "
+             "({} of them in the wind)",
+             tree_idx, wind_replaced, hidden_parts, wind_hidden - wind_replaced);
   }
   data->impostors = !data->batches.empty();
   for (const auto& b : data->batches) {
@@ -977,6 +1299,9 @@ void upload_cutout(const std::vector<u8>& rgba, int w, int h, bool keep_color = 
 
 // its atlas's pictures per side (a model imported earlier has 8 x 8 of 128 pixels)
 int imp_grid(const Mesh& mesh) {
+  if (mesh.imp_views > 0) {
+    return mesh.imp_views;
+  }
   return mesh.imp_w % 128 == 0 ? 8 : kImpGrid;
 }
 
@@ -1400,6 +1725,13 @@ math::Vector2f enhanced_scenery_fade(const tfrag3::TieTree& tree) {
   return scenery_fade(tree.enh_scenery);
 }
 
+math::Vector2f enhanced_scenery_fade_far(const tfrag3::TieTree& tree) {
+  if (!tree.enh_scenery || g_enhanced_scenery_dist <= 0.f) {
+    return math::Vector2f(0, 0);
+  }
+  return math::Vector2f(kTreeReach * kMeter * 0.85f, kTreeReach * kMeter);
+}
+
 void enhanced_draw_scenery(const tfrag3::ShrubTree& tree,
                            const TfragRenderSettings& settings,
                            SharedRenderState* render_state,
@@ -1458,10 +1790,15 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
   static const EnhancedTune k_tilt_reach("scenery.tilt_reach", kTiltedReach);  // m
   static const EnhancedTune k_tilt_size("scenery.tilt_size", 0.f);
   static const EnhancedTune k_coarse("scenery.coarse", 1.f);
-  const float far_end = data.impostors ? kImpReach * kMeter : step * kFarReach;
-  const float thin_from = std::max(far_end * 0.5f, (kFarLods + 1.5f) * step);
+  // (m of radius: bigger copies are never thinned out far away. A stone of a few pixels isn't
+  // missed, a tree gone at 300 m is: its own proto is hidden out to the impostors' reach)
+  static const EnhancedTune k_thin_size("scenery.thin_size", 4.f);
+  const float tree_far_end = data.impostors ? kImpReach * kMeter : step * kFarReach;
   const auto& cam = settings.camera.trans;
-  auto fade = scenery_fade(scenery);
+  const auto tree_fade = scenery_fade(scenery);
+  const math::Vector2f far_fade =
+      tree_fade.y() > 0.f ? math::Vector2f(kTreeReach * kMeter * 0.85f, kTreeReach * kMeter)
+                          : math::Vector2f(0, 0);
   using clock = std::chrono::steady_clock;
   static const auto start = clock::now();
   const float now = std::chrono::duration<float>(clock::now() - start).count();
@@ -1481,6 +1818,8 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
       continue;  // (the game has hidden this proto just now, as it's done with the level's own)
     }
     const int last = last_version(lib, b.mesh);
+    const float far_end = b.far_imp ? kTreeReach * kMeter : tree_far_end;
+    const float thin_from = std::max(far_end * 0.5f, (kFarLods + 1.5f) * step);
     for (size_t i = 0; i < b.instances.size(); i++) {
       const auto& s = b.spheres[i];
       float dx = s.x() - cam.x(), dy = s.y() - cam.y(), dz = s.z() - cam.z();
@@ -1517,14 +1856,17 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
           // (scenery.coarse 1: past its far version's reach a stone's coarse version, not that
           // far version out to the tilted reach: 1190 copies of 1000 triangles each landing at the
           // desert's east cliffs)
-          coarse = k_coarse > 0.f && mesh.coarse >= 0;
+          // (a tree its far version: seen from the ground it's always from below its horizon, and a
+          // coarse version's few big leaves swapped with the picture's in holes)
+          coarse = b.far_imp || (k_coarse > 0.f && mesh.coarse >= 0);
           if (!coarse) {
             last_here = kFarLods;
           }
         }
       }
       // the slot a version goes to: a tilted copy's picture is its coarse version
-      auto slot = [&](int v) { return coarse && v == kImp ? kCoarse : v; };
+      const int held = b.far_imp ? kFarLods : kCoarse;
+      auto slot = [&](int v) { return coarse && v == kImp ? held : v; };
       int k = std::min((int)(d / st), last_here);
       if (last_here != last && d >= kImp * st) {
         tilt_held++;  // (a tilted copy kept a far version where it'd be a picture)
@@ -1545,13 +1887,13 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
         if (into_imp > 0.f) {
           inst.col[1][3] = std::min(into_imp / coarse_band, 1.f);
           inst.col[2][3] = -1.f;
-          out[kCoarse].push_back(inst);
+          out[held].push_back(inst);
           inst.col[2][3] = 1.f;
           out[kImp].push_back(inst);
         } else {
-          out[kCoarse].push_back(inst);
+          out[held].push_back(inst);
         }
-      } else if (k == kImp && d > thin_from) {
+      } else if (k == kImp && d > thin_from && s.w() < k_thin_size * kMeter) {
         // far out fewer copies (the ones a stable hash ranks last go first, fading out over a
         // band): a few pixels each, most of them are just cost there
         float keep = 1.f - (1.f - kThinKeep) * std::min((d - thin_from) / (far_end - thin_from), 1.f);
@@ -1619,8 +1961,15 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
           const auto& b = data.batches[bi];
           const auto& mesh = lib.meshes[b.mesh];
           const int f = mesh.far_lod;
-          lg::info("[enhanced] scenery batch {}: {} tris {} / {}, radius {:.2f} m, copies {} / {} / {}",
-                   bi, mesh.file, mesh.indices.size() / 3,
+          // (and its nearest copy, m: where a level's models end)
+          float near2 = 1e30f;
+          for (const auto& s : b.spheres) {
+            const float dx = s.x() - cam.x(), dy = s.y() - cam.y(), dz = s.z() - cam.z();
+            near2 = std::min(near2, dx * dx + dy * dy + dz * dz);
+          }
+          lg::info("[enhanced] scenery batch {}: {}{} nearest {:.0f} m, tris {} / {}, radius {:.2f} m, "
+                   "copies {} / {} / {}",
+                   bi, mesh.file, b.far_imp ? " (far)" : "", std::sqrt(near2) / kMeter, mesh.indices.size() / 3,
                    f >= 0 ? lib.meshes[f].indices.size() / 3 : 0,
                    b.spheres.empty() ? 0.f : b.spheres[0].w() / kMeter, lib.copies[bi][0].size(),
                    lib.copies[bi][1].size(), lib.copies[bi][2].size());
@@ -1632,6 +1981,8 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
       !render_state->shaders[ShaderId::SHRUB_IMP].okay()) {
     return;
   }
+  static EnhancedGpuSpan span("scenery");
+  EnhancedGpuSpan::Scope span_scope(span, render_state->frame_idx);
 
   // the models and their far versions
   bool setup = false;
@@ -1667,7 +2018,6 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
     if (!setup) {
       setup = true;
       first_tfrag_draw_setup(settings.camera, render_state, ShaderId::SHRUB_INST);
-      glUniform2f(glGetUniformLocation(sh.id(), "enh_lod"), fade.x(), fade.y());
       glUniform1f(glGetUniformLocation(sh.id(), "enh_wet"), g_enhanced_wind.wet);
       glUniform1i(glGetUniformLocation(sh.id(), "tex_T10"), 10);
       // wind and the push of Jak and whoever is near him, as the shrubs
@@ -1692,6 +2042,11 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
       glBindTexture(GL_TEXTURE_2D, cr.tex);
       glActiveTexture(GL_TEXTURE0);
     }
+    {
+      // (where the game's own protos come back: per batch, a tree's far pictures reach further)
+      const auto& fade = b.far_imp ? far_fade : tree_fade;
+      glUniform2f(glGetUniformLocation(sh.id(), "enh_lod"), fade.x(), fade.y());
+    }
     glUniform3f(glGetUniformLocation(sh.id(), "enh_base_rgb"), b.base_rgb[0] * b.tint[0],
                 b.base_rgb[1] * b.tint[1], b.base_rgb[2] * b.tint[2]);
     glUniform3f(glGetUniformLocation(sh.id(), "enh_model_avg"), mesh.avg.x(), mesh.avg.y(),
@@ -1701,7 +2056,7 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
     glUniform1f(glGetUniformLocation(sh.id(), "enh_foliage"), b.foliage ? 1.f : 0.f);
     glUniform1f(glGetUniformLocation(sh.id(), "enh_stone"), b.stone ? 1.f : 0.f);
     glUniform1f(glGetUniformLocation(sh.id(), "enh_wind"),
-                b.foliage && g_enhanced_wind.enabled ? g_enhanced_wind.now() : 0.f);
+                (b.foliage || b.sways) && g_enhanced_wind.enabled ? g_enhanced_wind.now() : 0.f);
     setup_tfrag_shader(render_state, b.mode, ShaderId::SHRUB_INST);
 
     glDisable(GL_PRIMITIVE_RESTART);
@@ -1721,6 +2076,7 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
                               copies.size());
       prof.add_draw_call();
       prof.add_tri(m.indices.size() / 3 * copies.size());
+      span.count(m.indices.size() / 3 * copies.size());
     }
     glEnable(GL_PRIMITIVE_RESTART);
   }
@@ -1741,11 +2097,14 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
     if (!imp_setup) {
       imp_setup = true;
       first_tfrag_draw_setup(settings.camera, render_state, ShaderId::SHRUB_IMP);
-      glUniform2f(glGetUniformLocation(ish.id(), "enh_lod"), fade.x(), fade.y());
       glUniform1f(glGetUniformLocation(ish.id(), "enh_wet"), g_enhanced_wind.wet);
       glUniform1i(glGetUniformLocation(ish.id(), "tex_T10"), 10);
       glUniform1f(glGetUniformLocation(ish.id(), "enh_time"), now);
       glUniform1i(glGetUniformLocation(ish.id(), "tex_T1"), 1);
+    }
+    {
+      const auto& fade = b.far_imp ? far_fade : tree_fade;
+      glUniform2f(glGetUniformLocation(ish.id(), "enh_lod"), fade.x(), fade.y());
     }
     glUniform3f(glGetUniformLocation(ish.id(), "enh_base_rgb"), b.base_rgb[0] * b.tint[0],
                 b.base_rgb[1] * b.tint[1], b.base_rgb[2] * b.tint[2]);

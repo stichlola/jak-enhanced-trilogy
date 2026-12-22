@@ -33,7 +33,7 @@ out vec3 tex_coord;
 out float fogginess;
 out vec3 enh_normal;
 out vec3 enh_pos;
-flat out int enh_lod_kind;  // Enhanced: 1 = a detailed model stands in near the camera (TIE only)
+flat out int enh_lod_kind;  // Enhanced: 1 = a detailed model stands in near the camera (TIE only), 2 = a tree's (further)
 out float enh_leaf;  // Enhanced: 1 on a TIE tree's leaves (their flutter flag), for the post's backlight
 
 void main() {
@@ -134,6 +134,7 @@ void main() {
   tex_coord = tex_coord_in;
   enh_normal = normal_in.xyz;
   enh_pos = vert;
-  enh_lod_kind = normal_in.w > 0.5 ? 1 : 0;
+  // (the normal's 2 spare bits: 01 a model stands in, 11 a tree's, with its far pictures)
+  enh_lod_kind = normal_in.w > 0.5 ? 1 : normal_in.w < -0.5 ? 2 : 0;
   enh_leaf = (tod_sway.y & 0x8000) != 0 ? 1.0 : 0.0;
 }

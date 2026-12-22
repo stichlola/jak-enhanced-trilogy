@@ -12,6 +12,7 @@
 #include "game/graphics/opengl_renderer/DirectRenderer.h"
 #include "game/graphics/opengl_renderer/EnhancedEditor.h"
 #include "game/graphics/opengl_renderer/EnhancedFrameProbe.h"
+#include "game/graphics/opengl_renderer/EnhancedGpuSpan.h"
 #include "game/graphics/opengl_renderer/EnhancedPost.h"
 #include "game/graphics/opengl_renderer/EnhancedTune.h"
 #include "game/graphics/opengl_renderer/EyeRenderer.h"
@@ -1277,6 +1278,13 @@ void OpenGLRenderer::render(DmaFollower dma, const RenderOptions& settings) {
           // (a silent failure shows: timers off ("debug": {"pass_timers": 0}), JAK_ENHANCED_PROFILE,
           // or no timestamp came back)
           lg::info("[enhanced] passes none (n=0)");
+        }
+      }
+      {
+        // (the GPU time of the vegetation's draws, spread over the frame: EnhancedGpuSpan.h)
+        const std::string spans = enhanced_gpu_spans_report();
+        if (!spans.empty()) {
+          lg::info("[enhanced] spans {}", spans);
         }
       }
       if (settings.gpu_sync && std::getenv("JAK_ENHANCED_PROFILE")) {
