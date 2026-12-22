@@ -268,11 +268,10 @@ class EnhancedPost {
     bool auto_quality = true;
     // variable rate shading in the composite: flat, plain parts of the picture shaded once per
     // 2x2 (or 4x4) pixels; off = every pixel shaded (post.vrs 0 turns it off too)
-    // (off by default since 2026-12-07: coarse blocks on Haven's paving, worse with the auto
-    // quality's lower resolution; saved as "vrs_on", so v0.17.1's saved "vrs": true is ignored)
-    // (2026-12-22: the TAA rebuilds the coarse tiles, post.vrs_recon in EnhancedPostScene.cpp, and
-    // those blocks are gone from the paving. Still off by default: the user decides)
-    bool vrs = false;
+    // (off by default from 2026-12-07 to 12-22: coarse blocks on Haven's paving. The TAA rebuilds
+    // the coarse tiles now, post.vrs_recon in EnhancedPostScene.cpp, and they are gone. Saved as
+    // "vrs_taa", so the "vrs_on": false every older version wrote doesn't keep it off)
+    bool vrs = true;
     float shadow_softness = 0.02f;  // penumbra per meter between caster and receiver
     bool clouds = true;            // a drifting cloud layer in the sky, lit by the sun
     float cloud_amount = 1.0f;

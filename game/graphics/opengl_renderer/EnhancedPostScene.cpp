@@ -74,7 +74,7 @@ LagProbe g_lag_start{"start"}, g_lag_composite{"composite"}, g_lag_blit{"blit"},
 // the tile's mean luma step, a relative depth step; 0 = depth not used). post.vrs_log 1:
 // "[enhanced] vrs" in the log every 5 s, share of the tiles at each rate (it waits for the GPU:
 // test only).
-// The menu's switch (m_settings.vrs, saved as "vrs_on") is off by default; post.vrs 2 turns it on
+// The menu's switch (m_settings.vrs, saved as "vrs_taa") is on by default; post.vrs 2 turns it on
 // whatever the switch says (tests). A coarse fragment's 2 or 4 pixels, all alike, showed as cells
 // on flat fine ground (Haven's port paving, the Hip Hog's sand): post.vrs_recon 1 (default) has
 // the TAA rebuild them, see State::px and enh_taa.frag; post.vrs_keep and post.vrs_clip tune it.

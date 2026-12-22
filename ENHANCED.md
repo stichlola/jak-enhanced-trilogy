@@ -518,8 +518,8 @@ samplers). Cost probe: tuning `"debug": {"composite_probe": 1}` (each new value 
 boot keeps it off) times the composite with each `JAK_ENHANCED_COMPOSITE_OFF` group zeroed in turn,
 `JAK_ENHANCED_COMPOSITE_SLOT` seconds a slot (default 3).
 
-VRS rebuilt by the TAA (2026-12-22, `post.vrs_recon` 1; the menu's VRS switch, `vrs_on`, is still off by
-default). A coarse fragment used to shade the middle of its 2 or 4 pixels and give all of them that color:
+VRS rebuilt by the TAA (2026-12-22, `post.vrs_recon` 1; the menu's VRS switch, saved as `vrs_taa`, is on by
+default again). A coarse fragment used to shade the middle of its 2 or 4 pixels and give all of them that color:
 2-pixel cells on flat fine ground (Haven's port paving, the Hip Hog's paving), which no rate mask removed
 without losing the gain. Now it shades one of its pixels, another one each frame, and `enh_taa.frag` gives
 the frame to that pixel only; the others keep their history (while the picture moves they take what lies

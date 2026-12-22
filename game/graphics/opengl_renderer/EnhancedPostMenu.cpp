@@ -1041,7 +1041,7 @@ std::string EnhancedPost::menu_settings_json() const {
   j["area_grading"] = s.area_grading;
   j["soft_shadows"] = s.soft_shadows;
   j["auto_quality"] = s.auto_quality;
-  j["vrs_on"] = s.vrs;
+  j["vrs_taa"] = s.vrs;
   j["clouds"] = s.clouds;
   j["cine_dof"] = s.cine_dof;
   j["blast_sparks"] = s.blast_sparks;
@@ -1157,7 +1157,7 @@ void EnhancedPost::apply_menu_settings(const std::string& text) {
   get("area_grading", s.area_grading);
   get("soft_shadows", s.soft_shadows);
   get("auto_quality", s.auto_quality);
-  get("vrs_on", s.vrs);
+  get("vrs_taa", s.vrs);
   get("clouds", s.clouds);
   get("cine_dof", s.cine_dof);
   get("blast_sparks", s.blast_sparks);
