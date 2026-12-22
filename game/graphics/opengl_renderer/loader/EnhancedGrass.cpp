@@ -808,8 +808,11 @@ std::shared_ptr<GrassField> bake_user_field(size_t zi) {
   // where a ground lies over this floor, up to 6 m above it (the dunes over the oasis' own ground
   // at its border; not a TIE: under a palm's leaves or a rock's overhang the grass stays): no grass,
   // bake_lush. Not a layer just over it (a decal, a path's strip: 25 cm)
-  static const EnhancedTune k_cover("grass.cover", 1.f);
+  // (off: 5 to 90 ms a zone at every bake, 9 s of the loader's time in one session, for at most 1.6%
+  // of a zone's spots, under the sand where they aren't seen)
+  static const EnhancedTune k_cover("grass.cover", 0.f);
   int covered = 0;
+  const auto cover_start = std::chrono::steady_clock::now();
   if (!grounds.empty() && k_cover > 0.f) {
     field->covered.assign(field->n * field->n, 0);
     for (int k = 0; k < field->n; k++) {
@@ -834,6 +837,8 @@ std::shared_ptr<GrassField> bake_user_field(size_t zi) {
       field->covered.clear();
     }
   }
+  const float cover_ms =
+      std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - cover_start).count();
   field->nt = (int)std::ceil(2.f * zone.radius / kTile);
   field->zone = zi;
   {
@@ -854,8 +859,8 @@ std::shared_ptr<GrassField> bake_user_field(size_t zi) {
   field->water = zone.water * kMeter;
   field->density = zone.density;
   lg::info("[enhanced] grass: the brush's zone {} at {:.0f}, {:.0f} baked ({} of {} heights on a floor, {} "
-           "under another ground, {} levels' floors)",
-           zi, zone.x, zone.z, filled, field->n * field->n, covered, floors.size());
+           "under another ground in {:.1f} ms, {} levels' floors)",
+           zi, zone.x, zone.z, filled, field->n * field->n, covered, cover_ms, floors.size());
   // (test: JAK_ENHANCED_GRASS_PROBE="x0,z0,x1,z1[;...]" (m): along those lines, what each zone's
   // field has and the floors there: its height, its lushness, the highest floor of all and the
   // highest ground)
