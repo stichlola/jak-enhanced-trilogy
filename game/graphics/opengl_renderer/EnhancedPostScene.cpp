@@ -1085,9 +1085,21 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     static const EnhancedTune t_blast_punch("look.blast_punch", 1.f);
     const int bits = ((float)t_sky_extras > 0.5f ? 1 : 0) | ((float)t_blast_day > 0.5f ? 2 : 0) |
                      ((float)t_blast_punch > 0.5f ? 4 : 0);
-    glUniform4f(glGetUniformLocation(id, "fog"), m_settings.fog_density / kMeter,
-                m_settings.fog_height / kMeter, have_scene ? m_settings.fog_amount * m_fog : 0.f,
-                (float)bits);
+    // (Enhanced's fog, fog_now: how thick the air's haze is at the camera, how fast it thins with
+    // height, its share of the picture at most; 0 with no fog)
+    const FogNow f = fog_now();
+    glUniform4f(glGetUniformLocation(id, "fog"), f.density / kMeter, 1.f / (f.height * kMeter),
+                have_scene ? f.amount : 0.f, (float)bits);
+    // (test: tuning fog.log 1 logs the fog's numbers and the game's fog color every half second)
+    static const EnhancedTune t_log("fog.log", 0.f);
+    static int log_frame = 0;
+    if ((float)t_log > 0.5f && ++log_frame % 30 == 0) {
+      lg::info("[enhanced] fog now: level {:.2f}, haze 1/{:.0f} m, height {:.0f} m, amount {:.2f}, low {:.2f}, "
+               "volume {:.4f} /m (mist {}), night {:.2f}, game fog color {} {} {}",
+               m_fog, f.density > 0.f ? 1.f / f.density : 0.f, f.height, f.amount, f.mist, f.vol_density,
+               m_vol_mist ? 1 : 0, m_night, (int)render_state->fog_color[0], (int)render_state->fog_color[1],
+               (int)render_state->fog_color[2]);
+    }
   }
   glUniform3f(glGetUniformLocation(id, "fog_color"), render_state->fog_color[0] / 255.f,
               render_state->fog_color[1] / 255.f, render_state->fog_color[2] / 255.f);

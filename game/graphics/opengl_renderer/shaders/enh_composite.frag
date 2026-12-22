@@ -171,7 +171,10 @@ uniform vec3 lawn_feet;         // or (no field drawn) the small plants' feet ma
 uniform float vignette;
 
 uniform vec3 up_view;   // world up in view space
-uniform vec4 fog;       // density (1/game unit), height falloff (1/game unit), max amount, w: look bits
+// Enhanced's fog (Jak 3; EnhancedPost::fog_now): the air's haze, its density at the camera (1/game
+// unit), how fast it thins with height (1/game unit), its share of the picture at most (0: none);
+// w: look bits
+uniform vec4 fog;
 // (fog.w, no new uniform: bit 1 the richer day sky (look.sky_extras), bit 2 explosions by day kept
 // under the highlights (look.blast_day))
 int look_bits() { return int(fog.w + 0.5); }
@@ -476,6 +479,22 @@ uniform float tune_dusk_floor_end = 1.0;  // that floor after the grade, in the 
 uniform float tune_dusk_floor_soft = 0.3;  // how far under the floor before the game's hue takes over fully
 uniform float tune_fog_floor_m = 2.0;  // the low fog no denser than this far under the camera (0: off)
 uniform float tune_fog_max = 1.0;  // and never more than this (1: no cap)
+// Enhanced's fog (the haze of `fog`; the heavy one's low layer and lamps come by weather2.y)
+uniform float tune_fog_night = 0.5;   // its color at night: this share of the game's fog color (the volume
+                                      // pass' mist too: EnhancedPostLight.cpp reads the same key)
+uniform float tune_fog_glow = 0.04;   // ...plus a lit city's warm glow in it (the same)
+uniform float tune_fog_grey = 0.5;    // its color this much greyer than the game's fog color (a sky blue by day, a
+                                      // deep blue at night: a blue wash over the harbour; the same key in the volume)
+uniform float tune_fog_bloom = 2.0;   // the lights' glow spread in it: this much of the bloom, by the veil
+uniform float tune_fog_sky_m = 2500.0;  // the haze over the sky: as if the sky were this far (m)
+uniform float tune_fog_sun = 0.25;    // by day brighter looking toward the sun
+uniform float tune_fog_sky_lit = 0.8; // over the sky never darker than this share of the sky behind it (a grey
+                                      // of it: the game's dusky fog color lay on a bright dawn sky as smoke)
+uniform float tune_fog_low = 0.0;     // the heavy fog's share of ground_fog's low layer (0: none. It lies
+                                      // under the camera, not on the ground: over a harbour it closed into a slab)
+uniform float tune_fog_keep = 1.0;    // the surfaces' relights let go where the fog hides them (0: off)
+uniform float tune_fog_air = 0.5;     // the heavy fog's weight in the air the lamps glow in (1: four times a clear
+                                      // night's halos, a wide glare over a lit quay; 0.5: two and a half)
 uniform float tune_night_hue = 0.8;  // night: the dim land's hue toward the game's moonlit one (0: off)
 uniform float tune_night_hue_lo = 0.3;
 uniform float tune_night_hue_hi = 0.6;
@@ -5963,14 +5982,35 @@ void composite_unused() {
          clamp(1.0 - sky_sun.w * 1.6, 0.0, 1.0) * (1.0 - clouds.w);
   }
 
-  // fog: thicker with distance and below the camera
-  if (fog.z > 0.0 && z > 0.0) {
-    float amount = 1.0 - exp(-z * fog.x);
-    amount *= clamp(exp(-height * fog.y), 0.0, 1.0);
-    vec3 fc = mix(fog_color, vec3(luma(fog_color)) * vec3(0.82, 0.94, 1.15), 0.55 * weather.x);
-    fc *= 1.0 - 0.85 * night_dark.x;
-    fc += vec3(1.0, 0.55, 0.25) * city_glow * 0.06 * clamp(exp(-height * fog.y), 0.0, 1.0);
-    c = mix(c, fc, amount * fog.z);
+  // Enhanced's fog (Jak 3): the air's haze along the view. As thick as at the camera along the
+  // ground and under it (never denser below: a view down from a height stays as clear as a level
+  // one), thinning by e every 1 / fog.y above it. Over the sky too, as if it were tune_fog_sky_m
+  // away: a far roof and the sky behind it fade alike. At most fog.z of the picture: the light fog
+  // a fifth of the far distance, the heavy one most of it. At night its color goes dark with the
+  // scene (it was the day's: a pale veil over the dark streets), warmed a little by a city's lights
+  float fog_veil = 0.0;
+  if (fog.z > 0.0) {
+    float fdist = z > 0.0 ? length(p) : tune_fog_sky_m * 4096.0;
+    float fk = dot(up_view, ray) * fdist * fog.y;
+    float ftau = fdist * fog.x * (fk > 1e-3 ? (1.0 - exp(-fk)) / fk : 1.0);
+    fog_veil = (1.0 - exp(-ftau)) * fog.z;
+    // (the game's fog color is the clear sky's: greyer, and under a covered sky or as the heavy
+    // fog, a cloud itself, nearly all grey. A sky-blue fog under grey clouds read as paint)
+    vec3 fc = mix(fog_color, vec3(luma(fog_color)) * vec3(0.95, 0.99, 1.04),
+                  max(max(0.55 * min(weather.x, 1.0), tune_fog_grey),
+                      0.9 * max(smoothstep(0.35, 0.85, clouds.y), min(weather2.y, 1.0))));
+    // (dimmed from the late dusk on only: at dawn and dusk the game's fog color is dark already)
+    fc *= mix(1.0, tune_fog_night, smoothstep(0.5, 1.0, clouds.w)) * (1.0 - 0.85 * night_dark.x);
+    fc += vec3(1.0, 0.55, 0.25) * city_glow * tune_fog_glow;
+    if (z <= 0.0) {
+      fc = max(fc, vec3(luma(c)) * vec3(0.95, 0.99, 1.04) * tune_fog_sky_lit);
+    }
+    fc *= 1.0 + tune_fog_sun * pow(max(dot(ray, sky_sun.xyz), 0.0), 6.0) * clamp(sky_sun.w * 2.5, 0.0, 1.0) *
+                    (1.0 - clouds.w);
+    // (fog glows around the lights in it: the bloom, the bright parts' wide blur, taken into the
+    // veil. A dark veil alone only dimmed a lit street at night; the dark between the lights stays)
+    fc += texture(tex_T1, tex_coord).rgb * tune_fog_bloom;
+    c = mix(c, fc, fog_veil);
   }
   // the desert's air: a warm haze lit by the sun, thicker with distance, glowing toward the sun;
   // over the low sky too (the horizon goes golden), not up high
@@ -6070,13 +6110,18 @@ void composite_unused() {
     }
   }
   // low fog on the ground: mornings, and steam off the wet ground when the sun comes back out
-  float low_fog = weather2.y + 0.1 * weather2.z * (1.0 - clouds.w) + 0.12 * dawn_fog * (1.0 - clouds.w);
+  // (the heavy fog, weather2.y, takes none of it by default, tune_fog_low: the haze above and the
+  // volume pass' mist are the fog)
+  float low_fog = weather2.y * tune_fog_low + 0.1 * weather2.z * (1.0 - clouds.w) + 0.12 * dawn_fog * (1.0 - clouds.w);
   if (low_fog > 0.0) {
     float dist = z > 0.0 ? length(p) / 4096.0 : 2500.0;
     float daylight = clamp(sky_sun.w * 2.5, 0.0, 1.0) * (1.0 - clouds.w);
     vec3 fc = mix(fog_color, vec3(luma(fog_color)), 0.3) * 0.85 + vec3(0.06, 0.07, 0.08);
     // brighter looking toward the sun
     fc += vec3(1.0, 0.9, 0.75) * pow(max(dot(ray, sky_sun.xyz), 0.0), 6.0) * 0.35 * daylight;
+    // (the heavy fog's share goes dark at night as the haze does; the steam and the morning's fog
+    // are the day's, as they were)
+    fc *= mix(1.0, mix(1.0, tune_fog_night, smoothstep(0.5, 1.0, clouds.w)), weather2.y * tune_fog_low / low_fog);
     c = mix(c, fc * (1.0 - 0.85 * night_dark.x), ground_fog(ray, dist, low_fog) * 0.9);
   }
   // dust: the game's sandstorm (its intensity and its wind), as a volume in the world: rolling
@@ -6357,7 +6402,7 @@ void composite_unused() {
 
   // headlight beams in the air: a few steps along the view through their cones
   if (spot_count > 0) {
-    float air_b = weather.x * 0.8 + weather2.y + weather.y * 0.6 + weather2.x * 0.3 + clouds.w * 0.3 +
+    float air_b = weather.x * 0.8 + weather2.y * tune_fog_air + weather.y * 0.6 + weather2.x * 0.3 + clouds.w * 0.3 +
                   0.35 * night_dark.x;
     float tmax = min(z > 0.0 ? length(p) : 1e9, 70.0 * 4096.0);
     float beam = 0.0;
@@ -6390,7 +6435,7 @@ void composite_unused() {
   // (and the desert's sand haze: a torch or a town's lamps glow in it)
   // (rain 0.5, was 0.8: with the grey sky's share on top the halos of Haven's lamps and the
   // vehicles' lights in the rain grew into big glaring balls; the user found them too strong)
-  float air = weather.x * 0.35 + weather2.y + weather.y * 0.5 + weather2.x * 0.3 + clouds.w * 0.35 +
+  float air = weather.x * 0.35 + weather2.y * tune_fog_air + weather.y * 0.5 + weather2.x * 0.3 + clouds.w * 0.35 +
               sun_haze * 0.45;
   if (air > 0.02 && light_count > 0) {
     vec3 halo = vec3(0.0);
@@ -6527,7 +6572,7 @@ void composite_unused() {
   // far lights at night: each far glow a point of light with a soft halo that keeps a few pixels
   // however far it is (the game's own glow shrinks to nothing), hidden behind what's in front
   float aspect_px = texel.y / texel.x;
-  float night_air = weather.x * 0.8 + weather2.y + weather.y * 0.5 + weather2.x * 0.3 + sun_haze * 0.4;
+  float night_air = weather.x * 0.8 + weather2.y * tune_fog_air + weather.y * 0.5 + weather2.x * 0.3 + sun_haze * 0.4;
   // (beacon tiles, beacons.tiles: only the beacons whose 40 px square touches this pixel's tile)
   uvec2 bbits = uvec2(beacon_count >= 32 ? 0xffffffffu : (1u << uint(max(beacon_count, 0))) - 1u,
                       beacon_count >= 64 ? 0xffffffffu
@@ -7390,7 +7435,8 @@ void composite_unused() {
       c *= mix(vec3(1.0), mix(vec3(0.8, 0.84, 0.95), vec3(noon_sunlit), max(sun_lit, shade_fill * sand_shade_fill)), k);
     }
   }
-  c = mix(c, pre_relight, dust_veil);
+  // (nor the fog's: a relit rock far in the heavy fog stood out pale through it)
+  c = mix(c, pre_relight, max(dust_veil, fog_veil * tune_fog_keep));
   // the desert at noon: the game's dusty fog and the area's warm grade made everything sepia; the
   // light's white back (the sky's blue kept), a touch brighter
   if (z > 0.0 && WS_DRY) {

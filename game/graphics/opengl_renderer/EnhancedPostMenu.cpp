@@ -615,11 +615,26 @@ void EnhancedPost::draw_menu() {
     if (group("Sky and weather")) {
       check("Clouds", &s.clouds);
       check("Cloud shadows", &s.cloud_shadows);
-      if (!kFogOff) {
+      if (enhanced_fog_game()) {
         check("Volumetric mist", &s.volume);
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip("The heavy fog's drifting mist, lit by the sun and the lamps, and the lamps' glow\n"
+                            "in the night air.");
+        }
       }
       ImGui::SetNextItemWidth(200);
       menu_slider_float("Snow on the ground", &s.snow_cover, 0.f, 1.f, "%.2f");
+      if (enhanced_fog_game()) {
+        // Enhanced's fog: with the weather, or held at none, the light one or the heavy one
+        ImGui::SetNextItemWidth(200);
+        s.fog_mode = std::clamp(s.fog_mode, 0, (int)kFogModes - 1);
+        ImGui::Combo("Fog", &s.fog_mode, "With the weather\0Off\0Always light\0Always heavy\0");
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip("With the weather: a light haze comes and goes often, a heavy fog is a rare\n"
+                            "weather spell (or pick Light fog or Heavy fog as the weather below).\n"
+                            "Never under a roof.");
+        }
+      }
       weather_menu(s, "Weather");
       ImGui::TreePop();
     }
@@ -1029,6 +1044,7 @@ std::string EnhancedPost::menu_settings_json() const {
   j["fx_detail"] = s.fx_detail;
   j["hit_chroma"] = s.hit_chroma;
   j["dawn_fog"] = s.dawn_fog;
+  j["fog_mode"] = s.fog_mode;
   j["cloud_rays"] = s.cloud_rays;
   j["lens_drops"] = s.lens_drops;
   j["vivid"] = s.vivid;
@@ -1149,6 +1165,8 @@ void EnhancedPost::apply_menu_settings(const std::string& text) {
   get("fx_detail", s.fx_detail);
   get("hit_chroma", s.hit_chroma);
   get("dawn_fog", s.dawn_fog);
+  get("fog_mode", s.fog_mode);
+  s.fog_mode = std::clamp(s.fog_mode, 0, (int)kFogModes - 1);
   get("cloud_rays", s.cloud_rays);
   get("lens_drops", s.lens_drops);
   s.season = std::clamp(s.season, 0, 4);
@@ -1295,6 +1313,7 @@ void EnhancedPost::apply_preset(int preset) {
   s.motes = d.motes;
   s.weather = d.weather;
   s.weather_mix = d.weather_mix;
+  s.fog_mode = d.fog_mode;
   s.vivid = d.vivid;
   s.soft_shadows = all && d.soft_shadows;
   s.cine_dof = all && d.cine_dof;

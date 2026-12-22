@@ -43,6 +43,39 @@ void EnhancedPost::pick_evening() {
            m_night_kind);
 }
 
+// Enhanced's fog in numbers, from its level: up to kFogLight the light fog fades in (a thin haze
+// that takes a little of the distance, no low fog, no mist in the volume pass: it costs nothing),
+// past it the heavy one thickens out of it (the haze denser and nearer, the low fog on the ground,
+// the volume pass' drifting mist). Tuning "fog": {"light": {"range_m", "height_m", "amount"},
+// "heavy": {"range_m", "height_m", "amount", "mist", "volume"}}
+EnhancedPost::FogNow EnhancedPost::fog_now() const {
+  // range_m: the haze takes 63% of its share by this far along level ground; height_m: it thins
+  // by e every this much higher; amount: its share of the picture, at most
+  static const EnhancedTune t_l_range("fog.light.range_m", 420.f);
+  static const EnhancedTune t_l_height("fog.light.height_m", 60.f);
+  static const EnhancedTune t_l_amount("fog.light.amount", 0.2f);
+  static const EnhancedTune t_h_range("fog.heavy.range_m", 150.f);
+  static const EnhancedTune t_h_height("fog.heavy.height_m", 70.f);
+  static const EnhancedTune t_h_amount("fog.heavy.amount", 0.85f);
+  // the fog in the air around the lamps and over the stars (the composite's weather2.y: the lamps'
+  // halos and glow grow in it, the stars go)
+  static const EnhancedTune t_h_mist("fog.heavy.mist", 1.f);
+  // the volume pass' drifting mist (times the settings' mist density, 0.006 /m at the ground)
+  static const EnhancedTune t_h_volume("fog.heavy.volume", 1.f);
+  const float l = fog_light(), h = fog_heavy();
+  auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
+  FogNow f;
+  if (l <= 0.f) {
+    return f;
+  }
+  f.density = mix(1.f / std::max((float)t_l_range, 1.f), 1.f / std::max((float)t_h_range, 1.f), h);
+  f.height = std::max(mix(t_l_height, t_h_height, h), 1.f);
+  f.amount = std::clamp(l * mix(t_l_amount, t_h_amount, h), 0.f, 1.f);
+  f.mist = std::max(h * (float)t_h_mist, 0.f);
+  f.vol_density = std::max(h * m_settings.mist_density * (float)t_h_volume, 0.f);
+  return f;
+}
+
 void EnhancedPost::update_scene() {
   std::string level;
   float hour = 12.f;
@@ -217,11 +250,18 @@ void EnhancedPost::update_scene() {
   const bool game_storm = frame - gd.frame.load() < 30;
   const float game_dust = game_storm ? std::clamp(gd.intensity.load(), 0.f, 1.f) : 0.f;
 
-  // what the weather wants: rain, dust, thunderstorm, ground fog, the sun out after the rain, and
-  // whether the ground is wet
+  // what the weather wants: rain, dust, thunderstorm, the sun out after the rain, and whether the
+  // ground is wet; of the fog, how much of the light one (fog) and of the heavy one (mist), 0..1 each
   float rain = 0.f, dust = 0.f, storm = 0.f, mist = 0.f, clear = 0.f, wet = -1.f, sunny = 0.f;
   float snow = 0.f;
-  float fog = 1.f;
+  float fog = 0.f;
+  // (Enhanced's fog: only in Jak 3, and not with the menu's Fog off. Test: tuning fog.mode holds the
+  // menu's Fog, 0 with the weather, 1 off, 2 always light, 3 always heavy; -1: the menu's own)
+  static const EnhancedTune t_fog_mode("fog.mode", -1.f);
+  const int fog_mode = (float)t_fog_mode >= 0.f
+                           ? std::clamp((int)std::lround((float)t_fog_mode), 0, (int)kFogModes - 1)
+                           : s.fog_mode;
+  const bool fog_on = enhanced_fog_game() && fog_mode != kFogNone;
   float wind = 0.15f;  // the weather's wind: 0 still, 1 windy or a sandstorm, 1.5 a blizzard
   // lava levels: the air over it shimmers whatever the weather
   const float heat = zone.weather.heat;
@@ -359,8 +399,8 @@ void EnhancedPost::update_scene() {
             strength = std::clamp((float)t_test_strength, 0.f, 1.f);
           }
         }
-        // (Enhanced's fog is off: a fog spell is an overcast one, not damp ground under no fog)
-        if (kFogOff && kind == kFogSpell) {
+        // (where Enhanced's fog is off a fog spell is an overcast one, not damp ground under no fog)
+        if (!fog_on && kind == kFogSpell) {
           kind = kOvercast;
         }
         auto win = [&](float a, float b) {
@@ -406,8 +446,8 @@ void EnhancedPost::update_scene() {
             m_weather_state = 1;
             break;
           case kFogSpell:
-            // a fog bank rolls in and lies there, the ground damp under it
-            mist = std::max(mist, (0.55f + 0.45f * strength) * win(0.15f, 0.85f));
+            // a fog bank rolls in and lies there, the ground damp under it: the heavy fog
+            mist = std::max(mist, (0.8f + 0.2f * strength) * win(0.15f, 0.85f));
             want.clouds = std::max(want.clouds, 0.7f * win(0.15f, 0.85f));
             wet = std::max(wet, 0.3f * win(0.15f, 0.85f));
             fair = 1.f - win(0.15f, 0.85f);
@@ -425,7 +465,8 @@ void EnhancedPost::update_scene() {
           }
           case kSnowSpell:
             snow = std::max(snow, (0.35f + 0.75f * strength) * win(0.2f, 0.85f));
-            mist = std::max(mist, 0.3f * win(0.2f, 0.85f));
+            // (the snowfall's own haze: the light fog, thicker in a heavy fall)
+            fog = std::max(fog, (0.5f + 0.5f * strength) * win(0.2f, 0.85f));
             want.clouds = std::max(want.clouds, 0.88f * win(0.15f, 0.9f));
             fair = 1.f - win(0.15f, 0.9f);
             wind = std::max(0.15f, (0.2f + 0.6f * strength) * win(0.2f, 0.85f));
@@ -447,22 +488,25 @@ void EnhancedPost::update_scene() {
         }
       }
       sunny = std::max(sunny, w.sunny * fair * (1.f - m_night));
-      // the fog: fixed, or its own spells (clear, a little, full), each its own
-      fog = w.fog;
+      // the light fog: a fixed share of it, or its own spells (none, a little of it, all of it),
+      // each its own. The heavy fog comes only as a weather spell (above) or where the zone has it
+      // always (mist)
+      float zone_fog = w.fog;
       if (w.fog_period > 0.f) {
         const double tt = m_weather_clock + phase0 + m_visit_offset;
         const double period = std::max(30.0, (double)w.fog_period);
         const uint32_t index = (uint32_t)(tt / period);
         const uint32_t spell = index * 2246822519u + 3266489917u;
         const float roll = (float)((spell >> 8) % 1000) / 1000.f;
-        fog = roll < w.fog_clear ? 0.f : roll < w.fog_clear + w.fog_light ? w.fog_light_amount : 1.f;
+        zone_fog = roll < w.fog_clear ? 0.f : roll < w.fog_clear + w.fog_light ? w.fog_light_amount : 1.f;
       }
-      // rain and morning mist bring some of it back
-      fog = std::max(fog, std::max(rain * 0.7f, mist));
-      mist = std::max(mist, w.morning_mist * std::clamp(hour - 4.5f, 0.f, 1.f) *
-                                std::clamp((9.5f - hour) / 1.5f, 0.f, 1.f));
+      // (the zone's morning mist: the light fog on early mornings. Rain brings none: it has its own
+      // grey distance)
+      fog = std::max({fog, zone_fog, std::min(1.f, 2.f * w.morning_mist) * std::clamp(hour - 4.5f, 0.f, 1.f) *
+                                         std::clamp((9.5f - hour) / 1.5f, 0.f, 1.f)});
       if (!outdoors) {
         rain = storm = clear = mist = dust = sunny = snow = 0.f;
+        fog = 0.f;
         wet = 0.f;
       }
       // Spargus, behind its walls: the game never shows its sandstorm in the city (the storm's
@@ -637,14 +681,63 @@ void EnhancedPost::update_scene() {
     }
   }
   ease(m_storm, storm, k_weather);
-  if (kFogOff) {
-    fog = 0.f;
-    mist = 0.f;
-    m_dawn_fog = 0.f;
+  {
+    // Enhanced's fog, one level from what the weather wants: 0 none, kFogLight the light fog, 1 the
+    // heavy one (the light one fades in first, the heavy one thickens out of it). The menu's Fog
+    // holds it (off, always light, always heavy); none under a roof (the indoor zones, the levels
+    // under one, the rooms of world.json's "no_fog"), none where Enhanced's fog is off
+    bool roofed = m_enclosed;
+    for (const auto& prefix : g_world.no_fog[game_index()]) {
+      roofed = roofed || level.rfind(prefix, 0) == 0;
+    }
+    float want_fog = kFogLight * std::max(fog, std::min(1.f, 3.f * mist)) + (1.f - kFogLight) * mist;
+    if (fog_mode == kFogAlwaysLight) {
+      want_fog = kFogLight;
+    } else if (fog_mode == kFogAlwaysHeavy) {
+      want_fog = 1.f;
+    }
+    // (test: tuning fog.test = 0 none, 1 light, 2 heavy, whatever the weather and the menu say (-1:
+    // off); fog.ease_s: how slowly it comes and goes, the three compared in one run with 1)
+    static const EnhancedTune t_test("fog.test", -1.f);
+    static const EnhancedTune t_ease("fog.ease_s", 10.f);
+    const bool test = (float)t_test >= 0.f && enhanced_fog_game();
+    if (test) {
+      want_fog = (float)t_test < 0.5f ? 0.f : (float)t_test < 1.5f ? kFogLight : 1.f;
+    } else if (!fog_on) {
+      want_fog = 0.f;
+    }
+    if (roofed || !enhanced_fog_game()) {
+      want_fog = 0.f;
+    }
+    // (the morning's low fog too: none under a roof, none with the fog off)
+    if (!fog_on || roofed || (test && (float)t_test < 0.5f)) {
+      m_dawn_fog = 0.f;
+    }
+    // fog comes and goes slowly (half a minute); in a few seconds through a door, and when the
+    // menu's Fog or Weather is changed (so the pick shows)
+    const int picked = fog_mode * 64 + weather_mode;
+    if (roofed != m_fog_roofed || picked != m_fog_picked) {
+      m_fog_hurry = 8.f;
+    }
+    m_fog_roofed = roofed;
+    m_fog_picked = picked;
+    m_fog_hurry = std::max(0.f, m_fog_hurry - dt);
+    const float tc = m_fog_hurry > 0.f ? 1.5f : std::max((float)t_ease, 0.05f);
+    ease(m_fog, std::clamp(want_fog, 0.f, 1.f), 1.f - std::exp(-dt / tc));
+    if (m_fog < 0.002f && want_fog <= 0.f) {
+      m_fog = 0.f;  // (gone: the passes that ride on it stop)
+    }
+    m_mist = fog_now().mist;
+    // (one line per change of a tenth: what the fog is doing, and why)
+    static int logged = -1;
+    const int now = (int)std::lround(m_fog * 10.f) * 8 + (roofed ? 4 : 0) + fog_mode;
+    if (now != logged) {
+      lg::info("[enhanced] fog {:.2f} (light {:.2f}, heavy {:.2f}; weather wants {:.2f}, menu {}{}) in {}",
+               m_fog, fog_light(), fog_heavy(), want_fog, fog_mode, roofed ? ", under a roof" : "",
+               level.empty() ? "none" : level);
+      logged = now;
+    }
   }
-  ease(m_mist, mist, k_weather);
-  // fog comes and goes slowly (half a minute)
-  ease(m_fog, fog, 1.f - std::exp(-dt / 10.f));
   ease(m_clear, clear, k_weather);
   ease(m_sunny, sunny, k_weather);
   ease(m_snow, snow, k_weather);
@@ -689,7 +782,8 @@ void EnhancedPost::update_scene() {
   ease(m_puddle, wet, 1.f - std::exp(-dt / (wet > m_puddle ? 20.f : 220.f)));
   g_enhanced_merc.wet = std::max(m_rain, m_wet * 0.5f);
   g_enhanced_play_weather.sand = std::clamp(std::max(m_dust, game_dust), 0.f, 1.f);
-  g_enhanced_play_weather.fog = std::clamp(std::max(m_fog, m_mist), 0.f, 1.f);
+  // (the heavy fog only: the light one hides nothing of the play)
+  g_enhanced_play_weather.fog = fog_heavy();
   g_enhanced_play_weather.own_rain = weather_mode != 0;
 
   // the ambient sound loops (game/sound/common/enhanced_ambience): rain, light and then heavy, the
@@ -3350,12 +3444,74 @@ void EnhancedPost::do_volume(SharedRenderState* render_state,
                 sun ? m_sun_view[1] / len : 0.f, sun ? m_sun_view[2] / len : 0.f,
                 sun ? std::min(1.f, up * 4.f) : 0.f);
   }
-  glUniform3f(glGetUniformLocation(id, "fog_color"), render_state->fog_color[0] / 255.f,
-              render_state->fog_color[1] / 255.f, render_state->fog_color[2] / 255.f);
-  glUniform4f(glGetUniformLocation(id, "mist"), m_settings.mist_density * m_fog, m_settings.mist_height,
-              m_settings.mist_distance, (float)m_time);
-  glUniform4f(glGetUniformLocation(id, "mist_shape"), m_settings.mist_ground,
-              m_settings.mist_noise, m_settings.mist_sun, m_settings.mist_aniso);
+  {
+    // the mist's own color, as the composite's fog (its tune_fog_grey, tune_fog_night and
+    // tune_fog_glow, the same keys and values): the game's fog color, greyer, at night dimmed (a
+    // mist as bright as by day washed the dark streets out) and warmed by a city's lights
+    static const EnhancedTune t_grey("shaders.tune_fog_grey", 0.5f);
+    static const EnhancedTune t_night("shaders.tune_fog_night", 0.5f);
+    static const EnhancedTune t_glow("shaders.tune_fog_glow", 0.04f);
+    const float fc[3] = {render_state->fog_color[0] / 255.f, render_state->fog_color[1] / 255.f,
+                         render_state->fog_color[2] / 255.f};
+    const float luma = 0.2126f * fc[0] + 0.7152f * fc[1] + 0.0722f * fc[2];
+    const float cool[3] = {0.95f, 0.99f, 1.04f};
+    const float covered = std::clamp((m_grade.clouds - 0.35f) / 0.5f, 0.f, 1.f);
+    const float grey = std::clamp(std::max({0.55f * std::min(m_rain, 1.f), (float)t_grey,
+                                            0.9f * covered * covered * (3.f - 2.f * covered),
+                                            0.9f * std::min(m_mist, 1.f)}),
+                                  0.f, 1.f);
+    // (from the late dusk on only, as the composite's)
+    const float late = std::clamp((m_night - 0.5f) * 2.f, 0.f, 1.f);
+    const float dim = 1.f + ((float)t_night - 1.f) * late * late * (3.f - 2.f * late);
+    const float glow = (m_city ? m_night : 0.f) * (float)t_glow;
+    const float warm[3] = {1.f, 0.55f, 0.25f};
+    float out[3];
+    for (int i = 0; i < 3; i++) {
+      out[i] = (fc[i] + (luma * cool[i] - fc[i]) * grey) * dim + warm[i] * glow;
+    }
+    glUniform3f(glGetUniformLocation(id, "fog_color"), out[0], out[1], out[2]);
+  }
+  // (the heavy fog's mist, fog_now; the auto quality thins it away before it drops the pass. At
+  // night its "sun" is the moon: a faint light, fog.moon of the sun's)
+  static const EnhancedTune t_moon("fog.moon", 0.12f);
+  // the ground the mist lies on, in the world: where Jak last stood (on foot, on the board, on
+  // wheels), held while he jumps, flies or hovers, so the mist stays on the street under a jump, a
+  // hover car's high lane or a camera that rises. (It was taken mist_ground under the camera: the
+  // mist rose and fell with the camera, and under a high view it filled the whole drop.) In a
+  // cutscene, or with Jak far off that height, under the camera as before. fog.world_ground 0: off
+  static const EnhancedTune t_world_ground("fog.world_ground", 1.f);
+  float below = m_settings.mist_ground;
+  {
+    const auto& pl = g_enhanced_player;
+    const float jak_y = pl.pos[1] / kMeter;
+    float seat = -1.f;  // Jak's height over the ground (m); < 0: not on it
+    if (pl.valid && (pl.state == 1 || pl.state == 3)) {
+      seat = 0.f;
+    } else if (pl.valid && pl.state == 4) {
+      seat = 0.4f;
+    } else if (pl.valid && pl.state == 2 && (pl.flags & 8) == 0) {
+      seat = 1.f;
+    }
+    if (seat >= 0.f) {
+      const float y = jak_y - seat;
+      // (a new place: at once)
+      m_fog_ground_y = !m_fog_ground_valid || std::abs(y - m_fog_ground_y) > 25.f
+                           ? y
+                           : m_fog_ground_y + (y - m_fog_ground_y) * (1.f - std::exp(-(1.f / 60.f) / 0.4f));
+      m_fog_ground_valid = true;
+    } else if (pl.valid && m_fog_ground_valid && std::abs(jak_y - 2.f - m_fog_ground_y) > 25.f) {
+      // (carried far up or down without touching the ground: slowly after him)
+      m_fog_ground_y += (jak_y - 2.f - m_fog_ground_y) * (1.f - std::exp(-(1.f / 60.f) / 2.f));
+    }
+    if ((float)t_world_ground > 0.5f && m_fog_ground_valid && pl.valid) {
+      const float world_below = std::clamp(cam.trans[1] / kMeter - m_fog_ground_y, 0.3f, 400.f);
+      below += (world_below - below) * (1.f - m_movie);
+    }
+  }
+  glUniform4f(glGetUniformLocation(id, "mist"), m_vol_mist ? fog_now().vol_density * m_fade_volume : 0.f,
+              m_settings.mist_height, m_settings.mist_distance, (float)m_time);
+  glUniform4f(glGetUniformLocation(id, "mist_shape"), below, m_settings.mist_noise,
+              m_settings.mist_sun * (1.f + ((float)t_moon - 1.f) * m_night), m_settings.mist_aniso);
   glUniform1f(glGetUniformLocation(id, "frame"), (float)(m_frame % 64));
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, m_shadow_ready ? m_shadow_tex : m_no_shadow_tex);

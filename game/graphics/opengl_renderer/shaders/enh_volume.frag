@@ -16,8 +16,12 @@ uniform vec3 up_view;      // world up in view space
 uniform vec4 sun_dir;      // view space, w: strength (0 = no sun)
 uniform vec3 fog_color;
 uniform vec4 mist;         // density at the ground (/m), height scale (m), max distance (m), time (s)
-uniform vec4 mist_shape;   // ground below the camera (m), noise amount, sun intensity, anisotropy
+uniform vec4 mist_shape;   // the ground the mist lies on, below the camera (m), noise amount, sun intensity, anisotropy
 uniform float frame;
+// the mist's own light away from the sun, as a share of its color. All of it, as the composite's
+// haze: at 0.6 the heavy fog's mist lay over the haze as a darker band along a bright horizon (the
+// desert's at noon) and as a grey film on a harbour's water
+uniform float tune_mist_ambient = 1.0;
 uniform sampler2DShadow tex_T1;  // sun shadow map
 uniform int shadow_on;
 uniform mat4 light_mvp;          // world (game units) -> shadow map
@@ -59,8 +63,10 @@ float view_z(float d) {
 
 // mist density (/m) at a view-space point (game units)
 float density(vec3 p) {
-  float h = dot(p, up_view) / METER + mist_shape.x;  // meters above the assumed ground
-  float d = mist.x * exp(-max(h, 0.0) / mist.y);
+  float h = dot(p, up_view) / METER + mist_shape.x;  // meters above the ground it lies on
+  // (a layer on that ground, thinning above it and, half as fast, below it: over a drop (a harbour's
+  // water under the dock, a slope down) it was as thick all the way down and filled it into a slab)
+  float d = mist.x * exp(-(h > 0.0 ? h : -0.5 * h) / mist.y);
   if (mist_shape.y > 0.0) {
     vec3 w = (view_to_world * p + cam_pos) / METER;
     vec3 drift = vec3(0.6, 0.05, 0.25) * mist.w;
@@ -120,7 +126,7 @@ void main() {
   vec3 p = step_v * jitter;
 
   // light: fog color all around, the sun with a forward-scattering phase function
-  vec3 ambient = fog_color * 0.6;
+  vec3 ambient = fog_color * tune_mist_ambient;
   vec3 sun_light = mix(fog_color, vec3(1.0, 0.93, 0.8), 0.7) * mist_shape.z * sun_dir.w;
   float g = mist_shape.w;
   float cos_t = dot(normalize(dir), sun_dir.xyz);

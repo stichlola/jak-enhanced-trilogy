@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <future>
 #include <memory>
@@ -171,12 +172,9 @@ class EnhancedPost {
     bool taa = true;          // temporal anti-aliasing (FXAA is skipped while it runs)
     float taa_history = 0.93f;  // history weight when still (fast motion: taa_history_fast)
     float taa_history_fast = 0.75f;
-    float fog_density = 0.0012f;   // per meter
-    float fog_height = 0.02f;      // per meter above the camera
-    float fog_amount = 0.35f;      // at most this much of the fog color
     float haze_strength = 0.0009f;  // heat shimmer over the far ground (uv)
     bool volume = true;            // volumetric mist lit by the sun, with light shafts
-    float mist_density = 0.006f;   // per meter, at the ground
+    float mist_density = 0.006f;   // per meter, at the ground (the heavy fog's; times fog.heavy.volume)
     float mist_height = 4.0f;      // meters: density falls by e every this much higher
     float mist_distance = 120.f;   // meters marched
     float mist_ground = 1.5f;      // meters: where the ground is assumed below the camera
@@ -255,6 +253,9 @@ class EnhancedPost {
     float fx_detail = 1.f;         // richer smoke, fire, explosions, shots and scorch marks (0 = off)
     float hit_chroma = 1.f;        // colors split on a hit and as Dark Jak (0 = off)
     float dawn_fog = 1.f;          // the morning's low fog (0 = off)
+    // Enhanced's own fog (Jak 3; FogMode in EnhancedPostInternal.h): 0 with the weather (the light
+    // one often, the heavy one a rare spell), 1 off, 2 always light, 3 always heavy
+    int fog_mode = 0;
     float cloud_rays = 1.f;        // the low sun's rays through the gaps in the clouds (0 = off)
     float lens_drops = 0.5f;       // raindrops on the lens in a downpour (0 = off)
     float sharpen = 0.25f;
@@ -943,19 +944,40 @@ class EnhancedPost {
   float wall_sun = 0.f;             // and, milder, walls and plain scenery (0..1)
   };
   void update_scene();
+  // Enhanced's fog in numbers, from its level (m_fog): the air's haze for the composite (how thick
+  // at the camera, how fast it thins with height, how much of the picture it may take), the low
+  // fog on the ground, the drifting mist of the volume pass. Tuning "fog": {"light", "heavy"}
+  struct FogNow {
+    float density = 0.f;      // per meter, at the camera
+    float height = 60.f;      // meters: thinner by e every this much higher
+    float amount = 0.f;       // at most this much of the fog's color (0..1)
+    float mist = 0.f;         // the low fog on the ground (0..1; the composite's weather2.y)
+    float vol_density = 0.f;  // the volume pass' mist, per meter at the ground (0: none)
+  };
+  FogNow fog_now() const;
+  // the fog's level: 0 none, kFogLight the light fog (all of it), 1 the heavy one
+  static constexpr float kFogLight = 0.3f;
+  float fog_light() const { return std::min(std::max(m_fog / kFogLight, 0.f), 1.f); }
+  float fog_heavy() const { return std::min(std::max((m_fog - kFogLight) / (1.f - kFogLight), 0.f), 1.f); }
   Grade m_grade;
   float m_rain = 0.f;  // 0..1
   float m_dust = 0.f;
   float m_wet = 0.f;    // the ground: soaks fast in the rain, dries slowly after
   float m_puddle = 0.f; // the puddles' water: fills slower, outlasts the wet ground by minutes
   float m_storm = 0.f;  // thunderstorm: lightning, wind
-  float m_mist = 0.f;   // low fog on the ground
+  float m_mist = 0.f;   // low fog on the ground (the heavy fog's, from fog_now)
   float m_clear = 0.f;  // the sun out after the rain: shafts, rainbow, steam
   float m_snow_cover = 0.f;  // snow lying on the ground (0..1): builds up as it snows, melts after
   float m_snow = 0.f;   // snowfall (0..1)
   std::string m_visit_zone;     // the zone (town) Jak was last in; m_visit_offset: where its weather cycle starts
   double m_visit_offset = 0.0;
-  float m_fog = 0.f;    // how much of the distance fog and the volumetric mist (0..1)
+  float m_fog = 0.f;    // Enhanced's fog, its level: 0 none, kFogLight the light one, 1 the heavy one
+  bool m_vol_mist = false;  // the volume pass holds mist (the heavy fog), not only the lamps' light
+  bool m_fog_roofed = false;  // no fog here: under a roof (the last frame's)
+  int m_fog_picked = -1;      // the menu's Fog and Weather, as last seen
+  float m_fog_hurry = 0.f;    // seconds left of the fog changing fast (a door, a pick in the menu)
+  float m_fog_ground_y = 0.f;       // the ground the mist lies on (world y, meters): where Jak last stood
+  bool m_fog_ground_valid = false;
   float m_heat = 0.f;   // hot air shimmering up from lava (0..1)
   float m_sunny = 0.f;  // a bright summer day: saturated, warm sun, deep blue sky
   float m_flash = 0.f;  // lightning flash, 0..1

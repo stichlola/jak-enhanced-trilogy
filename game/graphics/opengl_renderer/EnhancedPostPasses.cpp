@@ -604,9 +604,10 @@ void EnhancedPost::prepare(GLuint scene_tex,
     // (the auto quality sets aside the volume first, then the indirect light, then the god rays)
     // (also for the lamps' and fires' light in the air, with no mist: volume.local_lights)
     // (the lights alone cost far less than the mist: kept to the auto quality's second level)
-    if (m_settings.volume && m_ssao_ready &&
-        ((m_fade_volume > 0.f && m_fog > 0.01f) ||
-         (m_fade_gi > 0.f && m_fog <= 0.01f && volume_lights_on()))) {
+    // (the mist is the heavy fog's only: the light fog adds nothing to this pass. The auto quality's
+    // first level thins the mist away, its density by m_fade_volume, and leaves the lights' glow)
+    m_vol_mist = fog_now().vol_density * m_fade_volume > 1e-6f;
+    if (m_settings.volume && m_ssao_ready && m_fade_gi > 0.f && (m_vol_mist || volume_lights_on())) {
       ENH_TIMED("enh-volume", do_volume(render_state, screen_vao, prof));
     }
     enh_cpu_split("volume");
@@ -1084,9 +1085,8 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
   glUniformMatrix4fv(glGetUniformLocation(id, "light_mvp"), 1, GL_TRUE, m_light_mvp);
   glUniform1i(glGetUniformLocation(id, "volume"), m_vol_ready);
   // (the volume holds only the lights' glow in the air, no mist: not dimmed by the night)
-  glUniform1f(glGetUniformLocation(id, "vol_lights_only"), m_vol_ready && m_fog <= 0.01f ? 1.f : 0.f);
-  glUniform1f(glGetUniformLocation(id, "volume_fade"),
-              m_vol_ready && m_fog <= 0.01f ? m_fade_gi : m_fade_volume);
+  glUniform1f(glGetUniformLocation(id, "vol_lights_only"), m_vol_ready && !m_vol_mist ? 1.f : 0.f);
+  glUniform1f(glGetUniformLocation(id, "volume_fade"), m_fade_gi);
   glUniform2f(glGetUniformLocation(id, "vol_texel"), m_vol_w ? 1.f / m_vol_w : 0.f,
               m_vol_h ? 1.f / m_vol_h : 0.f);
   glUniform1f(glGetUniformLocation(id, "gi_strength"),

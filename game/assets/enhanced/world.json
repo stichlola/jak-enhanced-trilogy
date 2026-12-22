@@ -56,6 +56,12 @@
     "jak3": ["temp", "tomb", "lprecurc", "waspala"]
   },
 
+  // per game: rooms inside an outdoor zone (a bar, a shooting range, a garage): Enhanced's fog
+  // stays out of them, as it does out of the indoor zones and the levels above
+  "no_fog": {
+    "jak3": ["vinroom", "powergd", "hiphog", "gungame", "freehq", "onintent", "museum", "wasdoors"]
+  },
+
   // the seasons of the "Changing" weather: the computer's calendar (northern hemisphere) or the
   // menu's pick. Each makes some spells likelier (times the zones' odds; 1 = as it is), shifts the
   // grade outdoors (warmth, saturation: plus) and quiets or wakes the animals (times)
@@ -97,16 +103,19 @@
   //     visit), picked by these odds (times the season's): fair (clouds passing), windy (a dry
   //     gale: palms and grass thrashing, clouds racing), overcast, shower (clouds build, rain, the
   //     sun out on the wet ground, drying), thunder (the same with a thunderstorm), fog (a fog
-  //     bank; an overcast spell while Enhanced's fog is off), sandstorm, snow. Every spell blows
+  //     bank: Enhanced's heavy fog, Jak 3; an overcast spell where Enhanced's fog is off, Jak 1
+  //     and 2 or the menu's Fog), sandstorm, snow. Every spell blows
   //     its own wind (the sway of grass, palms and trees, the wind's sound). Zones without
   //     "windy" never get it; tuning weather.time_scale speeds the spells up (tests)
   //   seasons: the zone's own season odds, times the world's: {"winter": {"snow": 3}, ...}
   //   showers: the older form of spells: {"period", "chance" of rain, "thunder" (of those)}
-  //   morning_mist: fog on early mornings (5 to 9)
+  //   morning_mist: the light fog on early mornings (5 to 9; 0.5 or more: all of it)
   //   game_dust: the game's own sandstorms blow the dust up too
-  //   fog: the distance fog and the volumetric mist. A number (fixed: 1 = full, 0 = none) or
-  //     spells {"period": s, "clear": chance of none, "light": chance of a little, "light_amount"}
-  //     (the rest are full); rain and morning mist bring some back. Default: 1
+  //   fog: Enhanced's light fog (Jak 3 only: a thin haze that takes a little of the distance; it
+  //     is off in Jak 1 and 2). A number (fixed: 1 = all of it, 0 = none) or its own spells
+  //     {"period": s, "clear": chance of none, "light": chance of a little of it, "light_amount":
+  //     how much that is (0.5)}, the rest all of it. Default: 0. The heavy fog is the "fog" spell
+  //     above; never under a roof ("outdoors": false, "enclosed", "no_fog")
   // "ambience": the zone's ambient sound loops (game/assets/enhanced/sounds), 0..1 each:
   //   crickets (at night, quiet in the rain), birds (by day, quiet in the rain), frogs (mostly at
   //   night and when wet), wind_night (at night), wind, waves, city (always). Rain, dripping after
@@ -126,7 +135,7 @@
       // (the evening, as the sun goes down: violet shade, amber light, a little more contrast)
       "evening": {"lift": [0.012, -0.004, 0.045], "gain": [1.15, 0.98, 0.8], "saturation": 1.1, "contrast": 0.1, "warmth": 0.05},
       "night": {"lift": [0, 0.006, 0.03], "gain": [1.06, 0.98, 1.02], "saturation": 1.12, "contrast": 0.08, "warmth": -0.02, "clouds": 0.65, "headlights": 0.4, "glows": 0.35, "lamps": 1.0},
-      "weather": {"fog": {"period": 480, "clear": 0.7, "light": 0.2},
+      "weather": {"fog": {"period": 480, "clear": 0.4, "light": 0.3},
                   "spells": {"period": 300, "fair": 0.35, "windy": 0.10, "overcast": 0.12, "shower": 0.24, "thunder": 0.12, "fog": 0.06, "snow": 0.01}},
       "ambience": {"crickets": 0.15, "city": 0.6, "birds": 0.15},
       "reverb": {"preset": "street"}
@@ -138,7 +147,7 @@
       // (its evening as the rest of Haven's, kept a little less red: the district is rust already)
       "evening": {"lift": [0.008, -0.003, 0.045], "gain": [1.08, 0.97, 0.84], "saturation": 0.98, "contrast": 0.1, "warmth": 0.02},
       "night": {"lift": [-0.004, 0.006, 0.03], "gain": [0.97, 0.99, 1.04], "saturation": 0.95, "contrast": 0.08, "warmth": -0.05, "clouds": 0.65, "headlights": 0.4, "glows": 0.35, "lamps": 1.0},
-      "weather": {"fog": {"period": 480, "clear": 0.7, "light": 0.2},
+      "weather": {"fog": {"period": 480, "clear": 0.4, "light": 0.3},
                   "spells": {"period": 300, "fair": 0.35, "windy": 0.10, "overcast": 0.12, "shower": 0.24, "thunder": 0.12, "fog": 0.06, "snow": 0.01}},
       "ambience": {"city": 0.75},
       "reverb": {"preset": "street", "wet": 1.2}
@@ -148,7 +157,7 @@
     "haven-slums": {
       "day": {"lift": [0.006, 0.003, -0.004], "gain": [1.1, 1.06, 0.98], "saturation": 1.04, "contrast": 0.03, "warmth": 0.05, "clouds": 0.5, "day_sky": 1, "sun_max_elev": 32, "light_max_elev": 40, "rock_sun": 0.6, "wall_sun": 0.6, "headlights": 0.4, "glows": 0.35, "lamps": 1.0},
       "night": {"lift": [0, 0.006, 0.03], "gain": [1.06, 0.98, 1.02], "saturation": 1.12, "contrast": 0.08, "warmth": -0.02, "clouds": 0.65, "headlights": 0.4, "glows": 0.35, "lamps": 1.0},
-      "weather": {"fog": {"period": 480, "clear": 0.7, "light": 0.2},
+      "weather": {"fog": {"period": 480, "clear": 0.4, "light": 0.3},
                   "spells": {"period": 300, "fair": 0.35, "windy": 0.10, "overcast": 0.12, "shower": 0.24, "thunder": 0.12, "fog": 0.06, "snow": 0.01}},
       "ambience": {"crickets": 0.15, "city": 0.6, "birds": 0.15},
       "reverb": {"preset": "street", "wet": 0.9}
@@ -157,7 +166,7 @@
     "desert": {
       "day": {"lift": [0.004, 0.0, -0.006], "gain": [1.03, 1.0, 0.95], "saturation": 1.05, "contrast": 0.24, "warmth": 0.02, "clouds": 0.42, "sand": 0.85, "sun_haze": 0.8, "rock_detail": 0.5, "golden": 0.5, "sun_yaw": 105, "morning_yaw": -65, "sun_max_elev": 9, "light_max_elev": 18, "day_sky": 1, "rock_sun": 0.8},
       "night": {"lift": [0, 0.004, 0.02], "gain": [0.98, 0.98, 1.05], "saturation": 0.95, "contrast": 0.04, "warmth": -0.03, "clouds": 0.25, "sand": 0.4, "rock_detail": 0.5},
-      "weather": {"fog": {"period": 480, "clear": 0.25, "light": 0.65, "light_amount": 0.25}, "game_dust": true,
+      "weather": {"fog": {"period": 480, "clear": 0.55, "light": 0.35, "light_amount": 0.4}, "game_dust": true,
                   "spells": {"period": 240, "fair": 0.40, "windy": 0.18, "sandstorm": 0.30, "overcast": 0.05, "shower": 0.02, "thunder": 0.02, "fog": 0.03}},
       "ambience": {"wind_night": 1.0, "wind": 0.15},
       "reverb": {"preset": "dry"}
@@ -166,7 +175,7 @@
     "forest": {
       "day": {"lift": [0, 0.008, 0.004], "gain": [1.07, 1, 0.86], "saturation": 1.12, "contrast": 0.06, "warmth": 0.03, "clouds": 0.45, "day_sky": 1, "sun_max_elev": 32, "light_max_elev": 40, "rock_sun": 0.6},
       "night": {"lift": [0, 0.006, 0.022], "gain": [0.98, 1, 1.04], "saturation": 1.0, "contrast": 0.05, "warmth": -0.02, "clouds": 0.5},
-      "weather": {"fog": {"period": 480, "clear": 0.55, "light": 0.3}, "morning_mist": 0.5,
+      "weather": {"fog": {"period": 480, "clear": 0.4, "light": 0.3}, "morning_mist": 0.5,
                   "spells": {"period": 300, "fair": 0.24, "windy": 0.08, "overcast": 0.1, "shower": 0.28, "thunder": 0.14, "fog": 0.14, "snow": 0.02}},
       "ambience": {"crickets": 1.0, "wind_night": 0.2, "birds": 0.9, "frogs": 0.3},
       "reverb": {"preset": "dry", "wet": 1.4}
