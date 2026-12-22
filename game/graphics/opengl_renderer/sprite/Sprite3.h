@@ -69,6 +69,14 @@ class Sprite3 : public BucketRenderer {
   void flush_sprites(SharedRenderState* render_state, ScopedProfilerNode& prof, bool double_draw);
 
   EnhancedSpriteFx m_enhanced_fx;
+  // Enhanced: the lit signs among this draw's sprites, for the glow lights (EnhancedGlowLights.h)
+  const struct EnhancedSignPicture* glow_sign(SharedRenderState* render_state, u32 tbp, u64 gl_texture);
+  void add_glow_signs(SharedRenderState* render_state,
+                      u32 tbp,
+                      u64 gl_texture,
+                      const std::vector<u32>& ids);
+  std::unordered_map<u64, const struct EnhancedSignPicture*> m_signs;
+  u32 m_sign_generation = 0;
   GlowRenderer m_glow_renderer;
   void glow_dma_and_draw(DmaFollower& dma,
                          SharedRenderState* render_state,

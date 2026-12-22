@@ -28,6 +28,7 @@ uniform int enh_light_count;     // Enhanced: lights near the smoke (world, radi
 uniform vec4 enh_light_pos[8];
 uniform vec4 enh_light_color[8];
 uniform float enh_smoke;         // how much they brighten and tint it
+uniform int enh_sign;            // this draw is a lit sign's picture (Jak 3): not lit by the glow lights
 uniform float tune_smoke_soot = 1.0;      // Enhanced: lit smoke tinted, not burnt white (0: off)
 uniform float tune_smoke_soot_cap = 1.3;  // how much brighter the light may make a puff
 uniform int enh_soot_count;      // Enhanced: the last explosions (world, reach), 0 = none
@@ -296,6 +297,10 @@ void main() {
     // Enhanced: a puff near a lamp or a fire takes its color, by the falloff the post pass uses
     vec3 added = vec3(0.0);
     for (int i = 0; i < enh_light_count; i++) {
+      // (a lit sign: not by the glowing surfaces' lights, kind 1.25, its own among them)
+      if (enh_sign != 0 && abs(enh_light_color[i].a - 1.25) < 0.1) {
+        continue;
+      }
       vec3 d = position - enh_light_pos[i].xyz;
       float r = enh_light_pos[i].w;
       float k = max(1.0 - dot(d, d) / (r * r), 0.0);

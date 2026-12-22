@@ -69,6 +69,12 @@ const GlowTex kTable[] = {
     {-1, "=hip-tredlite01",   kGlowNeon, 0.45f, 4.f, 2.f, 0.3f},
     {-1, "=hip-tgreenlite01", kGlowNeon, 0.45f, 4.f, 2.f, 0.3f},
     {-1, "=hip-blue-light",   kGlowNeon, 0.45f, 4.f, 2.f, 0.3f},
+    // (Jak 3's Haven: the small lamps by the slums' doors, the industrial bulges and warning lights)
+    {2, "=ctyslumc-light-amber",     kGlowLamp, 0.4f, 4.f, 2.5f, 0.3f},
+    {2, "light-self-illuminated",    kGlowLamp, 0.45f, 5.f, 3.f, 0.4f},
+    {2, "=city-ind-redlight",        kGlowLamp, 0.4f, 4.f, 2.5f, 0.3f},
+    {2, "=city-yellow-light-monster", kGlowLamp, 0.4f, 4.f, 2.5f, 0.3f},
+    {2, "=city-red-light-monster",   kGlowLamp, 0.4f, 4.f, 2.5f, 0.3f},
     // lava (Jak II's and Jak 3's level textures keep "lava" for the lava itself)
     {1, "lava",              kGlowLava,    1.0f, 9.f, 7.f, 1.2f, 1.f, 0.42f, 0.12f},
     {2, "lava",              kGlowLava,    1.0f, 9.f, 7.f, 1.2f, 1.f, 0.42f, 0.12f},
@@ -133,7 +139,203 @@ std::string lower(std::string s) {
   return s;
 }
 
+// (a glowing texture is painted pale, near white at its core: its light carries its hue, so the hue
+// is boosted, as the eye reads the glow's color around it)
+void boost_hue(float* color) {
+  const float gray = (color[0] + color[1] + color[2]) / 3.f;
+  float peak = 0.f;
+  for (int k = 0; k < 3; k++) {
+    color[k] = std::max(gray + (color[k] - gray) * 2.5f, 0.f);
+    peak = std::max(peak, color[k]);
+  }
+  for (int k = 0; k < 3; k++) {
+    color[k] = peak > 0.f ? color[k] / peak : 1.f;
+  }
+}
+
+// the signs' pictures (Jak 3): the name's start, its end
+struct SignTex {
+  const char* begin;
+  const char* end;
+};
+const SignTex kSigns[] = {
+    {"sign-", ""},
+    {"baron-neon-", "-on"},  // (the tubes lit; the others are the dark glass)
+    {"hiphog-daxter-neon-on", ""},
+    {"hiphog-neon-clock", ""},
+    {"hiphog-exterior-", "-on"},  // (the Hip Hog's front in the port: its colored tubes)
+    {"city-mark-hangsign", ""},
+};
+
+std::unordered_map<std::string, EnhancedSignPicture> g_sign_pictures;
+
+struct SignPiece {
+  float pos[3];
+  float color[3];  // hue x level
+  float area;      // m2
+};
+std::vector<SignPiece> g_sign_pieces;
+std::vector<EnhancedSignLight> g_sign_lights;
+std::vector<EnhancedSignQuad> g_sign_quads_new;  // this frame's, as the sprites are drawn
+std::vector<EnhancedSignQuad> g_sign_quads;      // the last gathered
+
+// How much of its quad a picture fills: its texels' mean alpha (0x80 is opaque).
+float cover_of(const tfrag3::Texture& tex) {
+  if (tex.data.empty()) {
+    return 0.f;
+  }
+  double sum = 0;
+  for (const u32 px : tex.data) {
+    sum += std::min((px >> 24) / 128.f, 1.f);
+  }
+  return (float)(sum / tex.data.size());
+}
+
 }  // namespace
+
+const EnhancedSignPicture* enhanced_glow_sign_picture(const std::string& page_name) {
+  // (the pool writes a level's page without the slash: "ctyslumb-spritesign-tall-a")
+  std::string key = page_name;
+  key.erase(std::remove(key.begin(), key.end(), '/'), key.end());
+  const auto it = g_sign_pictures.find(key);
+  return it == g_sign_pictures.end() ? nullptr : &it->second;
+}
+
+u32& enhanced_glow_sign_generation() {
+  static u32 gen = 1;
+  return gen;
+}
+
+void enhanced_glow_sign_add(const EnhancedSignPicture& pic,
+                            const float* pos,
+                            const float* side_x,
+                            const float* side_y,
+                            const float* rgba) {
+  if (g_sign_pieces.size() > 512) {
+    return;
+  }
+  const float w = std::sqrt(side_x[0] * side_x[0] + side_x[1] * side_x[1] + side_x[2] * side_x[2]) / kM;
+  const float h = std::sqrt(side_y[0] * side_y[0] + side_y[1] * side_y[1] + side_y[2] * side_y[2]) / kM;
+  const float a = std::min(rgba[3] * 2.f, 1.f);
+  if (w * h < 0.05f || a <= 0.02f) {
+    return;
+  }
+  // (a poster: its quad for the composite, once: both faces of a sign are the same quad)
+  const float keep = a * std::clamp((pic.cover - 0.6f) / 0.3f, 0.f, 1.f);
+  if (keep > 0.05f && g_sign_quads_new.size() < 128) {
+    EnhancedSignQuad q;
+    for (int k = 0; k < 3; k++) {
+      q.pos[k] = pos[k];
+      q.half_x[k] = side_x[k] * 0.5f;
+      q.half_y[k] = side_y[k] * 0.5f;
+    }
+    q.keep = keep;
+    const auto normal = [](const EnhancedSignQuad& s, float* n) {
+      n[0] = s.half_x[1] * s.half_y[2] - s.half_x[2] * s.half_y[1];
+      n[1] = s.half_x[2] * s.half_y[0] - s.half_x[0] * s.half_y[2];
+      n[2] = s.half_x[0] * s.half_y[1] - s.half_x[1] * s.half_y[0];
+      const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+      for (int k = 0; k < 3; k++) {
+        n[k] /= std::max(len, 1e-6f);
+      }
+    };
+    float n[3];
+    normal(q, n);
+    bool twin = false;
+    for (auto& o : g_sign_quads_new) {
+      const float dx = o.pos[0] - q.pos[0], dy = o.pos[1] - q.pos[1], dz = o.pos[2] - q.pos[2];
+      if (dx * dx + dy * dy + dz * dz > 0.5f * kM * 0.5f * kM) {
+        continue;
+      }
+      float on[3];
+      normal(o, on);
+      if (std::abs(on[0] * n[0] + on[1] * n[1] + on[2] * n[2]) > 0.95f) {
+        o.keep = std::max(o.keep, keep);
+        twin = true;
+        break;
+      }
+    }
+    if (!twin) {
+      g_sign_quads_new.push_back(q);
+    }
+  }
+  // (a big sign is a few lights, one every ~7 m of it, not one point in its middle)
+  const int nx = std::clamp((int)std::lround(w / 7.f), 1, 6);
+  const int ny = std::clamp((int)std::lround(h / 7.f), 1, 6);
+  for (int iy = 0; iy < ny; iy++) {
+    for (int ix = 0; ix < nx; ix++) {
+      const float u = (ix + 0.5f) / nx - 0.5f, v = (iy + 0.5f) / ny - 0.5f;
+      SignPiece p;
+      for (int k = 0; k < 3; k++) {
+        p.pos[k] = pos[k] + side_x[k] * u + side_y[k] * v;
+        p.color[k] = pic.color[k] * pic.level * a * std::min(rgba[k] * 2.f, 1.2f);
+      }
+      p.area = w * h / (float)(nx * ny);
+      g_sign_pieces.push_back(p);
+    }
+  }
+}
+
+std::vector<EnhancedSignLight>& enhanced_glow_signs_gather(double time) {
+  struct Sum {
+    float color[3] = {0.f, 0.f, 0.f};
+    float area = 0.f, peak = 0.f;
+  };
+  std::vector<Sum> sums(g_sign_lights.size());
+  for (const auto& p : g_sign_pieces) {
+    // the light nearest to it within 3 m, else a new one here
+    int best = -1;
+    float bd = 3.f * kM * 3.f * kM;
+    for (size_t i = 0; i < g_sign_lights.size(); i++) {
+      const auto& l = g_sign_lights[i];
+      const float dx = l.pos[0] - p.pos[0], dy = l.pos[1] - p.pos[1], dz = l.pos[2] - p.pos[2];
+      const float d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < bd) {
+        bd = d2;
+        best = (int)i;
+      }
+    }
+    if (best < 0) {
+      if (g_sign_lights.size() >= 256) {
+        continue;
+      }
+      EnhancedSignLight l{};
+      std::memcpy(l.pos, p.pos, sizeof(l.pos));
+      g_sign_lights.push_back(l);
+      sums.emplace_back();
+      best = (int)g_sign_lights.size() - 1;
+    }
+    auto& s = sums[best];
+    for (int k = 0; k < 3; k++) {
+      s.color[k] += p.color[k] * p.area;
+    }
+    s.area += p.area;
+    s.peak = std::max(s.peak, p.area);
+  }
+  g_sign_pieces.clear();
+  g_sign_quads.swap(g_sign_quads_new);
+  g_sign_quads_new.clear();
+  for (size_t i = 0; i < g_sign_lights.size(); i++) {
+    const auto& s = sums[i];
+    if (s.area <= 0.f) {
+      continue;
+    }
+    auto& l = g_sign_lights[i];
+    l.seen = time;
+    // (its size: the biggest quad's, the others lie over it: the two faces, the neon's layers)
+    const float side = std::sqrt(s.peak);
+    const float k = std::clamp(side / 4.f, 0.3f, 1.4f) / s.area;
+    for (int c = 0; c < 3; c++) {
+      l.color[c] = s.color[c] * k;
+    }
+    l.radius = std::clamp(4.f + 1.3f * side, 5.f, 13.f) * kM;
+  }
+  return g_sign_lights;
+}
+
+const std::vector<EnhancedSignQuad>& enhanced_glow_sign_quads() {
+  return g_sign_quads;
+}
 
 std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int game) {
   std::vector<EnhancedGlowSource> out;
@@ -149,6 +351,33 @@ std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int gam
   std::vector<int> entry(L.textures.size(), -1);
   for (size_t t = 0; t < L.textures.size(); t++) {
     const std::string n = lower(L.textures[t].debug_name);
+    if (game == 2) {
+      // (the signs' pictures, by page and name, no slash)
+      for (const auto& sg : kSigns) {
+        const std::string end = sg.end;
+        if (n.rfind(sg.begin, 0) != 0 ||
+            (!end.empty() && (n.size() < end.size() || n.compare(n.size() - end.size(), end.size(), end) != 0))) {
+          continue;
+        }
+        const std::string page = L.textures[t].debug_tpage_name + L.textures[t].debug_name;
+        EnhancedSignPicture pic;
+        float hot = 0.f, mean = 0.f;
+        if (!g_sign_pictures.count(page) && bright_color(L.textures[t], pic.color, &hot, &mean)) {
+          const float raw[3] = {pic.color[0], pic.color[1], pic.color[2]};
+          boost_hue(pic.color);
+          pic.level = std::clamp(mean * 2.5f, 0.15f, 1.f);
+          pic.cover = cover_of(L.textures[t]);
+          g_sign_pictures[page] = pic;
+          if (dump) {
+            lg::info("[enhanced] glowdump sign {} bright {:.2f} {:.2f} {:.2f} mean {:.2f} -> {:.2f} {:.2f} "
+                     "{:.2f} level {:.2f} cover {:.2f}",
+                     page, raw[0], raw[1], raw[2], mean, pic.color[0], pic.color[1], pic.color[2], pic.level,
+                     pic.cover);
+          }
+        }
+        break;
+      }
+    }
     if (std::any_of(std::begin(kNever), std::end(kNever),
                     [&](const char* x) { return n.find(x) != std::string::npos; })) {
       continue;
@@ -243,6 +472,24 @@ std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int gam
     add_tris(tree.static_draws, tree.unpacked.indices, tree.unpacked.vertices, tree.use_strips);
   }
   if (dump) {
+    // (the actors' models too: which of them have a glowing picture)
+    for (const auto& m : L.merc_data.models) {
+      std::vector<u32> by_tex(L.textures.size(), 0);
+      for (const auto& e : m.effects) {
+        for (const auto& d : e.all_draws) {
+          if (d.tree_tex_id >= 0 && (size_t)d.tree_tex_id < by_tex.size()) {
+            by_tex[d.tree_tex_id] += d.num_triangles;
+          }
+        }
+      }
+      for (size_t t = 0; t < by_tex.size(); t++) {
+        float c[3] = {0, 0, 0}, hot = 0, mean = 0;
+        if (by_tex[t] && bright_color(L.textures[t], c, &hot, &mean)) {
+          lg::info("[enhanced] glowdump merc {} {} {} tris {} bright {:.2f} {:.2f} {:.2f} hot {:.2f} mean {:.2f}",
+                   L.level_name, m.name, L.textures[t].debug_name, by_tex[t], c[0], c[1], c[2], hot, mean);
+        }
+      }
+    }
     for (size_t t = 0; t < L.textures.size(); t++) {
       if (!tris[t]) {
         continue;
@@ -290,17 +537,7 @@ std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int gam
         it = tex_color.emplace(ce.tex, c).first;
       }
       std::memcpy(s.color, it->second.data(), sizeof(s.color));
-      // (a glowing texture is painted pale, near white at its core: its light carries its hue, so
-      // the hue is doubled, as the eye reads the glow's color around it)
-      const float gray = (s.color[0] + s.color[1] + s.color[2]) / 3.f;
-      float peak = 0.f;
-      for (float& c : s.color) {
-        c = std::max(gray + (c - gray) * 2.5f, 0.f);
-        peak = std::max(peak, c);
-      }
-      for (float& c : s.color) {
-        c = peak > 0.f ? c / peak : 1.f;
-      }
+      boost_hue(s.color);
     }
     // bigger patches glow further and stronger, within limits (sqrt of the area, ~2 m wide = 1)
     const float size_k = std::clamp(std::sqrt(area_m2) / 2.f, 0.35f, 1.3f);

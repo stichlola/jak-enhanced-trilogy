@@ -5,6 +5,7 @@
 #include "game/graphics/enhanced_state.h"
 #include "game/runtime.h"
 #include "game/graphics/opengl_renderer/background/background_common.h"
+#include "game/graphics/opengl_renderer/EnhancedGlowLights.h"
 #include "game/graphics/opengl_renderer/dma_helpers.h"
 
 #include "fmt/format.h"
@@ -590,6 +591,59 @@ void Sprite3::draw_debug_window() {
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // Render (for real)
 
+const EnhancedSignPicture* Sprite3::glow_sign(SharedRenderState* render_state, u32 tbp, u64 gl_texture) {
+  // (which textures are signs, asked again when the levels change: a level's texture ids are given to
+  // another level's once it is gone)
+  if (m_sign_generation != enhanced_glow_sign_generation()) {
+    m_sign_generation = enhanced_glow_sign_generation();
+    m_signs.clear();
+  }
+  const u64 key = (gl_texture << 32) | tbp;
+  auto it = m_signs.find(key);
+  if (it == m_signs.end()) {
+    const auto name = render_state->texture_pool->get_debug_texture_name_from_tbp(tbp);
+    it = m_signs.emplace(key, enhanced_glow_sign_picture(name)).first;
+    static const bool dump = std::getenv("JAK_ENHANCED_GLOW_DUMP") != nullptr;
+    if (dump) {
+      const auto& a = m_frame_data.xyz_array;
+      lg::info("[enhanced] glowdump sprite {} tbp {} sign {} array {} {} {} {}", name, tbp,
+               it->second != nullptr, a[0].x(), a[0].z(), a[2].x(), a[2].z());
+    }
+  }
+  return it->second;
+}
+
+void Sprite3::add_glow_signs(SharedRenderState* render_state,
+                             u32 tbp,
+                             u64 gl_texture,
+                             const std::vector<u32>& ids) {
+  const EnhancedSignPicture* sign = glow_sign(render_state, tbp, gl_texture);
+  if (!sign) {
+    return;
+  }
+  const auto* corner = m_frame_data.xyz_array;
+  const float ex = std::abs(corner[2].x() - corner[0].x());
+  const float ez = std::abs(corner[2].z() - corner[0].z());
+  for (size_t k = 0; k < ids.size(); k += 5) {
+    if (ids[k] >= m_vertices_3d.size()) {
+      continue;
+    }
+    const auto& sv = m_vertices_3d[ids[k]];
+    if (sv.info[3] != Mode3D) {
+      continue;
+    }
+    // (the quad's sides in the world, as sprite3_3d.vert's sprite_quat_to_rot turns it)
+    const float x = sv.quat_sy.x(), y = sv.quat_sy.y(), z = sv.quat_sy.z();
+    const float w = std::sqrt(std::abs(1.f - (x * x + y * y + z * z)));
+    const float sx = sv.xyz_sx.w() * ex, sy = sv.quat_sy.w() * ez;
+    const float side_x[3] = {(1.f - 2.f * (y * y + z * z)) * sx, 2.f * (x * y + z * w) * sx,
+                             2.f * (x * z - y * w) * sx};
+    const float side_y[3] = {2.f * (x * z + y * w) * sy, 2.f * (y * z - x * w) * sy,
+                             (1.f - 2.f * (x * x + y * y)) * sy};
+    enhanced_glow_sign_add(*sign, sv.xyz_sx.data(), side_x, side_y, sv.rgba.data());
+  }
+}
+
 void Sprite3::flush_sprites(SharedRenderState* render_state,
                             ScopedProfilerNode& prof,
                             bool double_draw) {
@@ -651,6 +705,14 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
       bool lit = mode.get_alpha_blend() == DrawMode::AlphaBlend::SRC_DST_SRC_DST && sl.count > 0 &&
                  sl.strength > 0.f;
       glUniform1i(glGetUniformLocation(shader, "enh_light_count"), lit ? sl.count : 0);
+      // (a lit sign's picture, Jak 3: a grey sprite blended as the smoke is, it took the color of the
+      // glow lights near it, its own and its neighbours', and a blue poster turned green. The lamps'
+      // light on it stays)
+      glUniform1i(glGetUniformLocation(shader, "enh_sign"),
+                  lit && !double_draw && render_state->version == GameVersion::Jak3 &&
+                          g_enhanced_glow_sprites.enabled && glow_sign(render_state, tbp, *tex)
+                      ? 1
+                      : 0);
       // (the normally blended dust and smoke, darkened with the hour, enh_scene_light: by the
       // picture's name, so the white splashes, glints and eco that blend the same way keep their color)
       glUniform1i(glGetUniformLocation(shader, "enh_blended"),
@@ -728,6 +790,12 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
           g_enhanced_glow_sprites.add(sv.xyz_sx.data(), sv.rgba.data());
         }
       }
+    }
+
+    // Enhanced: Jak 3's lit signs (Haven's shop signs, the neon), turned quads: their light on the
+    // street around them (EnhancedGlowLights.h)
+    if (!double_draw && render_state->version == GameVersion::Jak3 && g_enhanced_glow_sprites.enabled) {
+      add_glow_signs(render_state, tbp, *tex, bucket->ids);
     }
 
     prof.add_draw_call();
