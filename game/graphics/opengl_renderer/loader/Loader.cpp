@@ -145,6 +145,19 @@ std::vector<LevelData*> Loader::get_in_use_levels() {
   return result;
 }
 
+/*!
+ * The load ids of all levels held in memory, in use or not (they can come back without a new load).
+ */
+std::vector<u64> Loader::get_loaded_load_ids() {
+  std::vector<u64> result;
+  std::unique_lock<std::mutex> lk(m_loader_mutex);
+
+  for (auto& [name, lev] : m_loaded_tfrag3_levels) {
+    result.push_back(lev->load_id);
+  }
+  return result;
+}
+
 void Loader::draw_debug_window() {
   ImGui::Begin("Loader");
 

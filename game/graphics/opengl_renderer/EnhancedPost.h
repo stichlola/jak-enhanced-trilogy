@@ -896,6 +896,7 @@ class EnhancedPost {
     u32 size[3] = {0, 0, 0};    // bytes
     GLuint tex = 0;             // its textures (2D array, one mip level)
     int layers = 0;
+    bool in_use = false;  // false: the loader still holds the level, but the game left it
     // the hierarchy on the CPU too, for the rays traced here (is Jak under a roof?); its colors
     // and textures go once they're on the GPU
     std::shared_ptr<EnhancedRtLevel> cpu;

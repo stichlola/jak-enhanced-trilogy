@@ -803,7 +803,7 @@ float EnhancedPost::trace_cover(const float pos[3]) const {
     bool hit = false;
     for (const auto& [id, level] : m_rt_levels) {
       const EnhancedRtLevel* rt = level.cpu.get();
-      if (!rt || rt->nodes.empty() || hit) {
+      if (!level.in_use || !rt || rt->nodes.empty() || hit) {
         continue;
       }
       u32 stack[64];
@@ -868,12 +868,16 @@ void EnhancedPost::update_rt(SharedRenderState* render_state) {
   const bool on_gpu = m_settings.ray_traced > 0 || rt_ao_on() || sky_map_on() || probes_on();
   auto levels = render_state->loader->get_in_use_levels();
   std::vector<u64> in_use;
+  for (auto& [id, gpu] : m_rt_levels) {
+    gpu.in_use = false;
+  }
   for (auto* lev : levels) {
     if (!m_rt_levels.count(lev->load_id)) {
       // the hierarchy the loader built for it (once)
       m_rt_levels[lev->load_id].cpu = enhanced_take_rt(lev->level->level_name);
     }
     auto& gpu = m_rt_levels[lev->load_id];
+    gpu.in_use = true;
     if (on_gpu && gpu.cpu && !gpu.buf[0]) {
       const auto& rt = gpu.cpu;
       const void* data[3] = {rt->nodes.data(), rt->tris.data(), rt->palettes.data()};
@@ -907,13 +911,11 @@ void EnhancedPost::update_rt(SharedRenderState* render_state) {
       in_use.push_back(lev->load_id);
     }
   }
-  // forget the levels that went away
+  // forget the levels the loader dropped. One it still holds can come back without a new load, and
+  // its hierarchy is handed out only once: keep it until then
+  const auto loaded = render_state->loader->get_loaded_load_ids();
   for (auto it = m_rt_levels.begin(); it != m_rt_levels.end();) {
-    bool used = false;
-    for (auto* lev : levels) {
-      used |= lev->load_id == it->first;
-    }
-    if (!used) {
+    if (std::find(loaded.begin(), loaded.end(), it->first) == loaded.end()) {
       if (it->second.buf[0]) {
         glDeleteBuffers(3, it->second.buf);
       }

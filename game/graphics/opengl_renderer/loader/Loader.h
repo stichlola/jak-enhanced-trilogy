@@ -26,6 +26,7 @@ class Loader {
   void set_want_levels(const std::vector<std::string>& levels);
   void set_active_levels(const std::vector<std::string>& levels);
   std::vector<LevelData*> get_in_use_levels();
+  std::vector<u64> get_loaded_load_ids();
   // Enhanced: the common level's (its textures: the HUD's, level-default-minimap...), null before it loads
   LevelData* get_common_level() { return m_common_level.level ? &m_common_level : nullptr; }
   // Enhanced: publish which levels are ready (g_enhanced_level_ready), once a frame after update()
