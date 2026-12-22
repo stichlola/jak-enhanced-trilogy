@@ -1147,8 +1147,18 @@ inline GLuint make_1x1(u32 rgba) {
   return tex;
 }
 
-// the game's vertex shaders scale y by SCISSOR_ADJUST * HEIGHT_SCALE (jak 2/3 values, Shader.cpp)
-constexpr float kScissorHeightScale = (512.f / 416.f) * 0.5f;
+// the game's vertex shaders scale y by SCISSOR_ADJUST * HEIGHT_SCALE (Shader.cpp: 512/448 * 1 in
+// Jak 1, 512/416 * 0.5 in Jak II and 3)
+// (Jak 1 ran with Jak II's: every position the post passes rebuild from the depth was 1.86x too
+// tall there, so the world's up, the sun's direction and every height no longer fit it: the sea
+// mirrored the coast around a false horizon, nearer the picture's middle than the real one, and
+// the far sea above that line was no water at all)
+inline float scissor_height_scale() {
+  // (debug.jak1_fy_old 1: Jak 1 as it was, for an A/B in one run)
+  static const EnhancedTune t_old("debug.jak1_fy_old", 0.f);
+  return g_game_version == GameVersion::Jak1 && (float)t_old < 0.5f ? 512.f / 448.f
+                                                                      : (512.f / 416.f) * 0.5f;
+}
 // GOAL distance units per meter
 constexpr float kMeter = 4096.f;
 

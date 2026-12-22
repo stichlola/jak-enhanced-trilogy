@@ -4427,7 +4427,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   }
 
   m_prev_camera = cam;
-  m_prev_fy = cam.fy * kScissorHeightScale;
+  m_prev_fy = cam.fy * scissor_height_scale();
   enh_probe::sample(enh_probe::kPost, render_fbo, 0, 0, w, h);
 
   if (lag_probes) {
