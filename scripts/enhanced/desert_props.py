@@ -1,7 +1,8 @@
 """Clean and size one of the desert props (Hunyuan3D models) for the placed scenery.
 
-    blender -b --factory-startup -P scripts/enhanced/desert_props.py -- SRC.glb OUT.glb KIND [--col COL.glb] [--preview PNG]
+    blender -b --factory-startup -P scripts/enhanced/desert_props.py -- SRC.glb|.fbx OUT.glb KIND [--col COL.glb] [--preview PNG] [--faces N] [--trunk SHARE,TIMES]
 
+--trunk: the lowest SHARE of the model made TIMES as long (a palm of the game's slim shape).
 KIND: tree (4 m tall), shrub (1 m tall), boulder (2.5 m across), cart (2 m long). Steps:
   - mesh hygiene (as the mesh-hygiene skill): joined, triangulated, doubles merged (0.1 mm),
     degenerate triangles dissolved, loose vertices/edges and tiny islands removed, normals
@@ -33,11 +34,16 @@ preview = Path(args[args.index("--preview") + 1]) if "--preview" in args else No
 SIZE = {"tree": ("height", 4.0), "shrub": ("height", 1.0), "boulder": ("max", 2.5), "cart": ("length", 2.0)}
 TEX = {"tree": 2048, "boulder": 2048, "shrub": 1024, "cart": 1024}
 FACES = {"tree": 12000, "shrub": 7000, "boulder": 6000, "cart": 8000}
+if "--faces" in args:
+    FACES[kind] = int(args[args.index("--faces") + 1])
 
 
 def load(path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.gltf(filepath=str(path))
+    if path.suffix.lower() == ".fbx":
+        bpy.ops.wm.fbx_import(filepath=str(path))
+    else:
+        bpy.ops.import_scene.gltf(filepath=str(path))
     meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     bpy.ops.object.select_all(action="DESELECT")
     for o in meshes:
@@ -324,6 +330,14 @@ def render_preview(obj, path):
 
 
 obj = load(src)
+if "--trunk" in args:
+    share, times = (float(x) for x in args[args.index("--trunk") + 1].split(","))
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    z = np.array([v.co.z for v in obj.data.vertices])
+    foot, cut = z.min(), share * (z.max() - z.min())
+    for v in obj.data.vertices:
+        h = v.co.z - foot
+        v.co.z = foot + min(h, cut) * times + max(h - cut, 0.0)
 img = base_image(obj)
 before = stats(obj)
 specks = clean(obj)

@@ -491,6 +491,47 @@ Mesh make_coarse(const Mesh& src) {
   return c;
 }
 
+// the time-of-day color of a TIE copy's vertices nearest their average: any single vertex is on the lit
+// or on the shaded side of a trunk, so of three palms side by side one was glaring and one black
+template <typename Groups, typename Firsts>
+float average_color(const tfrag3::TieTree& tree, const Groups& copy_groups, const Firsts& group_first) {
+  const auto& idx = tree.packed_vertices.color_indices;
+  std::array<double, 32> avg{};
+  auto each = [&](auto&& fn) {
+    for (u32 g : copy_groups) {
+      for (u32 v = group_first[g]; v < group_first[g + 1] && v < idx.size(); v++) {
+        if (idx[v] < tree.colors.color_count) {
+          fn(idx[v]);
+        }
+      }
+    }
+  };
+  size_t n = 0;
+  each([&](u32 c) {
+    for (int k = 0; k < 32; k++) {
+      avg[k] += tree.colors.read(c, k / 4, k % 4);
+    }
+    n++;
+  });
+  if (!n) {
+    return 0.f;
+  }
+  double best = 1e30;
+  u32 best_color = 0;
+  each([&](u32 c) {
+    double d = 0;
+    for (int k = 0; k < 32; k++) {
+      const double e = tree.colors.read(c, k / 4, k % 4) - avg[k] / n;
+      d += e * e;
+    }
+    if (d < best) {
+      best = d;
+      best_color = c;
+    }
+  });
+  return (float)best_color;
+}
+
 // scenery.json, once (the loader thread holds the library's lock)
 void load_config(Library& lib) {
   if (lib.loaded_config) {
@@ -1237,7 +1278,9 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
       inst.col[c][2] = full.c[c].z();
       inst.col[c][3] = 0;
     }
-    inst.col[0][3] = copy.color;
+    inst.col[0][3] = whole_tree && !copy.wind
+                         ? average_color(tree, copy.groups, group_first)
+                         : (float)copy.color;
     inst.col[3][0] = full.t.x();
     inst.col[3][1] = full.t.y();
     inst.col[3][2] = full.t.z();
