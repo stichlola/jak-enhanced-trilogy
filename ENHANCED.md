@@ -446,11 +446,16 @@ walked from the hips, no masses, limits as springs) are simulated by a position 
 
 - Steps of at most 1/60 s; bones have masses, elbows and knees are hinges, the rest cones with a twist limit (from the
   joints' names). Every bone's sphere is swept through the background, then held off the plane it touched, with friction.
+- Some types are drawn mirrored half the time (`coin-flip?`: guards, predators, city grunts, frogs...). The game's solver
+  moves the mirror plane with the body, so a push off a wall becomes one through it; here the plane stays put while
+  the body is simulated and the world's side (blow, gravity, collision, root) is reflected (`rd-flip-pos!`/`-dir!`).
 - The blow lands on the bones near the hit point and turns the body about it. Inner damping grows once it lies down; at
   rest it sleeps. A living character starts to get up only after landing (the game's test could pass in mid air).
 - Killed crimson guards, metal head predators and monster frogs only had a death animation: their setup is made from
   their skeleton (`rd-auto-*`); the gun stays in the hand. Never while alive (no animation to get up with).
-- 12 bodies at once; more, and ragdolls hung on animated bones, use the game's solver. About 0.05 ms a body a frame.
+- 12 bodies at once. More, and ragdolls hung on animated bones, use the game's solver (after a direct death their joints
+  now start with the animation's speeds, the game's own only gave them to the first); guards, predators and monster
+  frogs beyond 12 play their death animation. About 0.05 ms a body a frame.
 - `*rd-force*` 0 menu, 1 on, 2 off, live from the REPL.
 
 ## Known issues

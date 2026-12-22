@@ -16,15 +16,24 @@
 ;;     bend one way, hips and shoulders wide cones, the rest a bit wider than the game's);
 ;;   - the blow lands where it hit: the joints near it take more of it, the body's total stays the game's
 ;;     knock-back;
-;;   - each joint is a sphere swept through the collision (never through a floor or wall), with contact
-;;     planes and friction inside the solver, and body parts don't pass through each other;
+;;   - each joint is a sphere swept through the collision, so a fast one still meets floors and walls (the
+;;     bones between two joints aren't), with contact planes and friction inside the solver, and body
+;;     parts don't pass through each other;
 ;;   - internal damping, more when it lies on something, and then sleep.
+;; Guards, predators, city grunts, marauders, frogs and others are drawn mirrored half the time (setup-enemy!,
+;; coin-flip?): their joints are simulated reflected in a plane (the ragdoll's mirror), as the setups'
+;; rotations need. The game moves that plane with the body every frame, which turns a push off a wall into
+;; one through it; here it stays where it was at the blow, and what comes from the world or goes to it (blow,
+;; gravity, collision, water, root) is reflected.
 ;; The menu's "Physical ragdolls" (pc-enhanced-ragdoll?), JAK_ENHANCED_RAGDOLL=0|1. Off: the game's own.
 ;; Only plain ragdolls of enemies: Light Jak's wings and the Terraformer's tentacles keep theirs.
 
-(defconstant RD_BODIES 12)      ;; bodies at once; one more falls back to the game's solver
+;; bodies at once; one more falls back to the game's solver, or for those with a setup made here
+;; (rd-auto-type?) to their death animation
+(defconstant RD_BODIES 12)
 (defconstant RD_PAIRS 160)
 (defconstant RD_SKIN 205.0)     ;; 5 cm: how near a surface already counts as touching
+(defconstant RD_FASTEST 409600.0) ;; a joint's speed is kept under 100 m/s
 
 (defenum rd-kind
   :type int32
@@ -95,6 +104,7 @@
    (center         vector :inline)
    (center-vel     vector :inline)
    (spin           vector :inline)   ;; radians per second
+   (flip           matrix :inline)   ;; the ragdoll's mirror the speeds are in
    (pair-count     int32)
    (steps          int32)            ;; for tests, with the two below
    (worst-stretch  float)
@@ -208,6 +218,15 @@
   (fmax low (fmin high x))
   )
 
+(defun rd-cap-speed! ((vel vector))
+  (let ((len (vector-length vel)))
+    (if (< RD_FASTEST len)
+        (vector-float*! vel vel (/ RD_FASTEST len))
+        )
+    )
+  vel
+  )
+
 (defun rd-body-of ((this ragdoll))
   "The body this ragdoll is simulated with, #f when it runs the game's solver"
   (dotimes (i RD_BODIES)
@@ -226,6 +245,24 @@
     )
   0
   (none)
+  )
+
+(defun rd-flip-pos! ((dst vector) (src vector) (this ragdoll))
+  "A position from the solver's space to the world, or back: the same for all but mirrored characters"
+  (if (logtest? (-> this ragdoll-flags) (ragdoll-flag mirror))
+      (vector-matrix*! dst src (-> this mirror))
+      (vector-copy! dst src)
+      )
+  dst
+  )
+
+(defun rd-flip-dir! ((dst vector) (src vector) (this ragdoll))
+  "The same for a direction or a speed"
+  (if (logtest? (-> this ragdoll-flags) (ragdoll-flag mirror))
+      (vector-rotate*! dst src (-> this mirror))
+      (vector-copy! dst src)
+      )
+  dst
   )
 
 (defun rd-moved! ((this ragdoll) (offset int))
@@ -323,7 +360,9 @@
         )
       )
     (when (> found 0)
-      (vector-normalize! up 1.0)
+      (if (< 0.01 (vector-length up))
+          (vector-normalize! up 1.0)
+          )
       (vector-flatten! ahead ahead up)
       )
     (when (and (> found 0) (< 0.05 (vector-length ahead)))
@@ -730,8 +769,11 @@
                   (when (= (-> c parent) i)
                     (vector-rotate*! from (-> c local) rest)
                     (vector-! to (-> c pos) (-> j pos))
-                    (vector-normalize! to 1.0)
-                    (set! lean (fmax lean (acos (rd-clamp (vector-dot from to) -1.0 1.0))))
+                    ;; (a child right on its joint has no direction)
+                    (when (< 1.0 (vector-length to))
+                      (vector-normalize! to 1.0)
+                      (set! lean (fmax lean (acos (rd-clamp (vector-dot from to) -1.0 1.0))))
+                      )
                     )
                   )
                 )
@@ -748,12 +790,14 @@
               (vector-normalize! (-> j ref) 1.0)
               (vector-rotate*! from (-> c local) rest)
               (vector-! to (-> c pos) (-> j pos))
-              (vector-normalize! to 1.0)
-              (rd-swing! rest rest from to)
-              (vector-rotate*! x (-> j ref) rest)
-              (vector-rotate*! y (-> j ref) (-> j frame))
-              (vector-cross! from x y)
-              (set! (-> j twist) (atan (vector-dot from to) (vector-dot x y)))
+              (when (< 1.0 (vector-length to))
+                (vector-normalize! to 1.0)
+                (rd-swing! rest rest from to)
+                (vector-rotate*! x (-> j ref) rest)
+                (vector-rotate*! y (-> j ref) (-> j frame))
+                (vector-cross! from x y)
+                (set! (-> j twist) (atan (vector-dot from to) (vector-dot x y)))
+                )
               )
             )
           )
@@ -770,12 +814,8 @@
   "How far along move (0..1) a sphere goes before it touches something, -1 if nothing; that surface's
    normal and material"
   (let ((q (new 'stack-no-clear 'collide-query)))
-    (vector-copy! (-> q start-pos) from)
-    (vector-copy! (-> q move-dist) move)
-    (when (logtest? (-> this ragdoll-flags) (ragdoll-flag mirror))
-      (vector-matrix*! (-> q start-pos) from (-> this mirror))
-      (vector-rotate*! (-> q move-dist) move (-> this mirror))
-      )
+    (rd-flip-pos! (-> q start-pos) from this)
+    (rd-flip-dir! (-> q move-dist) move this)
     (set! (-> q start-pos w) 1.0)
     (set! (-> q move-dist w) 0.0)
     (set! (-> q radius) radius)
@@ -790,10 +830,7 @@
     (let ((u (probe-using-line-sphere *collide-cache* q)))
       (cond
         ((>= u 0.0)
-         (vector-copy! normal (-> q best-other-tri normal))
-         (if (logtest? (-> this ragdoll-flags) (ragdoll-flag mirror))
-             (vector-rotate*! normal normal (-> this mirror))
-             )
+         (rd-flip-dir! normal (-> q best-other-tri normal) this)
          (set! (-> normal w) 0.0)
          (set! (-> pat 0) (-> q best-other-tri pat))
          (fmin 1.0 u)
@@ -804,6 +841,31 @@
         )
       )
     )
+  )
+
+(defun rd-gather! ((this ragdoll) (b rd-body) (dt float))
+  "The collision the joints may meet in dt, and the water (ragdoll-method-18: it looks around each
+   ragdoll-joint, as far as its velocity takes it, in the world)"
+  (let ((hips (new 'stack-no-clear 'vector)))
+    (vector-copy! hips (-> this ragdoll-joints 0 velocity))
+    (dotimes (i (-> b count))
+      (let ((j (-> b joints i))
+            (r (-> this ragdoll-joints i))
+            )
+        (rd-flip-pos! (-> r position) (-> j pos) this)
+        (rd-flip-dir! (-> r velocity) (-> j vel) this)
+        (vector-float*! (-> r velocity) (-> r velocity) dt)
+        )
+      )
+    (ragdoll-method-18 this)
+    ;; back to how the game keeps them
+    (vector-copy! (-> this ragdoll-joints 0 velocity) hips)
+    (dotimes (i (-> b count))
+      (vector-copy! (-> this ragdoll-joints i position) (-> b joints i pos))
+      )
+    )
+  0
+  (none)
   )
 
 (defun rd-touch! ((this ragdoll) (b rd-body) (i int))
@@ -1172,6 +1234,7 @@
 (defun rd-step! ((this ragdoll) (b rd-body) (h float))
   (let ((fall (* h h *rd-gravity*))
         (open (fmin 1.0 (* 9.0 h)))
+        (down (rd-flip-dir! (new 'stack-no-clear 'vector) (-> this gravity) this))
         )
     (+! (-> b steps) 1)
     (+! (-> b time) h)
@@ -1192,7 +1255,7 @@
           )
         (vector-copy! (-> j prev) (-> j pos))
         (vector+float*! (-> j pos) (-> j pos) (-> j vel) h)
-        (vector+float*! (-> j pos) (-> j pos) (-> this gravity) (if (zero? (-> j water)) fall (* 0.15 fall)))
+        (vector+float*! (-> j pos) (-> j pos) down (if (zero? (-> j water)) fall (* 0.15 fall)))
         )
       )
     (dotimes (i (-> b count))
@@ -1213,11 +1276,7 @@
         (vector-! (-> j vel) (-> j pos) (-> j prev))
         (vector-float*! (-> j vel) (-> j vel) (/ 1.0 h))
         (set! (-> j vel w) 0.0)
-        (let ((len (vector-length (-> j vel))))
-          (if (< 409600.0 len)
-              (vector-float*! (-> j vel) (-> j vel) (/ 409600.0 len))
-              )
-          )
+        (rd-cap-speed! (-> j vel))
         ;; a hard fall bounces a little
         (if (< 12288.0 into)
             (vector+float*! (-> j vel) (-> j vel) (-> j plane 0) (* 0.15 into))
@@ -1286,12 +1345,14 @@
   )
 
 (defun rd-kick! ((this ragdoll) (b rd-body) (speed vector))
-  "A blow that gives the body this speed (units per second): the joints near where it landed take more of it,
-   the whole body's share stays the same"
-  (let ((add (vector-! (new 'stack-no-clear 'vector) speed (-> b joints 0 vel)))
+  "A blow that gives the body this speed (units per second, in the world): the joints near where it landed
+   take more of it, the whole body's share stays the same"
+  (let ((add (rd-flip-dir! (new 'stack-no-clear 'vector) speed this))
         (sum 0.0)
         (reach 1600.0)
         )
+    (vector-! add add (-> b joints 0 vel))
+    (rd-flip-pos! (-> b hit-pos) (-> b hit-pos) this)
     ;; how far the blow's push spreads: with the body's size
     (dotimes (i (-> b count))
       (set! reach (fmax reach (* 0.35 (vector-vector-distance (-> b joints i pos) (-> b joints 0 pos)))))
@@ -1321,6 +1382,9 @@
         )
       )
     (rd-tumble! b add)
+    (dotimes (i (-> b count))
+      (rd-cap-speed! (-> b joints i vel))
+      )
     (set! (-> b hit?) #f)
     (set! (-> b time) 0.0)
     (set! (-> b calm-time) 0.0)
@@ -1369,13 +1433,36 @@
     (when fresh
       (rd-setup-shape! this b)
       (dotimes (i (-> b count))
-        (vector-float*! (-> b joints i vel) (-> this ragdoll-joints i velocity) 60.0)
+        (let ((v (-> b joints i vel)))
+          ;; the mirror moved with the hips while these were measured: their own speed is the world's, the
+          ;; others' differences from it are already reflected
+          (vector-copy! v (-> this ragdoll-joints i velocity))
+          (when (logtest? (-> this ragdoll-flags) (ragdoll-flag mirror))
+            (let ((hips (new 'stack-no-clear 'vector)))
+              (vector-! v v (-> this ragdoll-joints 0 velocity))
+              (rd-flip-dir! hips (-> this ragdoll-joints 0 velocity) this)
+              (vector+! v v hips)
+              )
+            )
+          (vector-float*! v v 60.0)
+          (rd-cap-speed! v)
+          )
         )
       (set! (-> b steps) 0)
       (set! (-> b worst-stretch) 0.0)
       (set! (-> b worst-gap) 0.0)
       (set! (-> b hit?) #f)
       )
+    ;; the same body, with the mirror ragdoll-method-10 has just taken again
+    (when (not fresh)
+      (dotimes (i (-> b count))
+        (let ((v (-> b joints i vel)))
+          (vector-rotate*! v v (-> b flip))
+          (rd-flip-dir! v v this)
+          )
+        )
+      )
+    (matrix-copy! (-> b flip) (-> this mirror))
     (rd-setup-turns! b)
     (vector-copy! (-> b last-out) (-> this ragdoll-joints 0 velocity))
     (set! (-> b time) 0.0)
@@ -1388,11 +1475,12 @@
     (quaternion-identity! (-> this rotate-vel))
     ;; spheres already in the ground (the feet's are bigger than the feet): small enough to be out of it
     (when fresh
-      (ragdoll-method-18 this)
-      (let ((down (vector-float*! (new 'stack-no-clear 'vector) (-> this gravity) 40.0))
+      (rd-gather! this b 0.0167)
+      (let ((down (rd-flip-dir! (new 'stack-no-clear 'vector) (-> this gravity) this))
             (normal (new 'stack-no-clear 'vector))
             (pat (new 'stack-no-clear 'array 'pat-surface 1))
             )
+        (vector-float*! down down 40.0)
         (dotimes (i (-> b count))
           (let ((j (-> b joints i)))
             (when (< 0.0 (-> j radius))
@@ -1481,7 +1569,7 @@
                 (set! (-> spec reg 0) (the-as uint 127))
                 (set! (-> spec reg 0) (the-as uint (-> r ground-pat material)))
                 )
-            (sound-play-by-spec spec (new-sound-id) (-> r position))
+            (sound-play-by-spec spec (new-sound-id) (rd-flip-pos! (new 'stack-no-clear 'vector) (-> r position) this))
             )
           )
         )
@@ -1497,6 +1585,7 @@
   (dotimes (i (-> b count))
     (let ((j (-> b joints i))
           (r (-> this ragdoll-joints i))
+          (at (new 'stack-no-clear 'vector))
           )
       ;; a hard landing may pull a bone for a step: draw it (and what hangs from it) at most 5 cm off
       (cond
@@ -1517,10 +1606,12 @@
         )
       (set! (-> r position w) 1.0)
       (matrix->quaternion (-> r quat) (-> j frame))
-      (vector-float*! (-> r velocity) (-> j vel) frame-time)
+      (rd-flip-dir! (-> r velocity) (-> j vel) this)
+      (vector-float*! (-> r velocity) (-> r velocity) frame-time)
+      (rd-flip-pos! at (-> j pos) this)
       (if (and (not (logtest? (-> this ragdoll-flags) (ragdoll-flag rf11)))
                (logtest? (water-flag touch-water) (-> this water-info flags))
-               (< (- (-> j pos y) (-> j radius)) (-> this water-info base-height))
+               (< (- (-> at y) (-> j radius)) (-> this water-info base-height))
                )
           (set! (-> j water) 1)
           (set! (-> j water) 0)
@@ -1549,9 +1640,9 @@
         )
       )
     )
-  (vector-copy! (-> proc root trans) (-> b joints 0 pos))
+  (rd-flip-pos! (-> proc root trans) (-> b joints 0 pos) this)
   (set! (-> proc root trans w) 1.0)
-  (vector-copy! (-> proc root transv) (-> b joints 0 vel))
+  (rd-flip-dir! (-> proc root transv) (-> b joints 0 vel) this)
   (set! (-> proc root transv w) 1.0)
   0
   (none)
@@ -1575,7 +1666,7 @@
         )
       (when (and (< 0.0001 dt) (not (logtest? (-> this ragdoll-flags) (ragdoll-flag rf2))))
         (quaternion-identity! (-> this rotate-vel))
-        (ragdoll-method-18 this)
+        (rd-gather! this b (fmin 0.0667 dt))
         (let* ((n (max 1 (min 4 (the int (+ 0.99 (* 60.0 dt))))))
                (h (/ (fmin 0.0667 dt) (the float n)))
                )
@@ -1860,11 +1951,16 @@
 
 (defun rd-info-of ((proc process-drawable))
   "The enemy's ragdoll-setup: its own, or for some that have none, killed, with the physical ragdolls on and
-   a body free, one made from its skeleton"
+   a body free (or already on its ragdoll), one made from its skeleton"
   (let ((this (the-as enemy proc)))
     (cond
       ((-> this enemy-info ragdoll-info)
        (-> this enemy-info ragdoll-info)
+       )
+      ;; already falling: the state it dies in has to find it again, whatever the pool and the menu say now,
+      ;; or the ragdoll blends back to the animation and the dead stand up
+      ((and (rd-auto-type? this) (handle->process (-> this ragdoll-proc)))
+       (rd-auto-setup proc)
        )
       ((and (<= (-> this hit-points) 0.0) (rd-auto-type? this) (enhanced-ragdoll?))
        (dotimes (i RD_BODIES)

@@ -997,7 +997,8 @@
           )
         0
         )
-      (if (logtest? (-> this ragdoll-flags) (ragdoll-flag rf9))
+      ;; Enhanced: a physical ragdoll keeps the mirror it started with
+      (if (and (logtest? (-> this ragdoll-flags) (ragdoll-flag rf9)) (not (rd-body-of this)))
           (ragdoll-method-9 this (-> this mirror) arg0)
           )
       (if (not arg1)
