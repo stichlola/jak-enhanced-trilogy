@@ -221,8 +221,7 @@ const float WATER_DETAIL = 1.0;       // two fine drifting ripple octaves (5.5 a
 const float WATER_DETAIL_SPEED = 1.3; // their drift x
 const float WATER_SPARKLE = 1.0;      // the sun's glitter sharper where the fine ripples are steep
 const float WATER_SHORE_ANIM = 1.0;   // shore foam in bands running up the beach (0: still)
-const float WATER_WALL = 0.5;          // a reflection that leaves the picture: what the sky map knows to stand there, x the scene's tone (dbg 72: the picture's edge instead, 73: where)
-const float WATER_EDGE_FADE = 0.08;    // ...and the picture's sides: what the env sample reads this near them (of its width) gives way to the world's tone
+const float WATER_EDGE_FADE = 0.08;    // a reflection that leaves the picture: what the env sample reads this near the picture's sides (of its width) gives way to the world's tone (dbg 72: the picture's edge instead, 73: where)
 const float WATER_CELL_EDGE_M = 4.0;  // m: the shallows fade to deep this far before the near sea's cells end (0: a hard line; dbg 69)
 uniform float tune_water_hour = 1.0;  // the water's body dims and tints with a low sun (0: fixed)
 uniform float tune_water_env_floor = 1.0;  // far sea under the horizon: the reflected ray's lift follows the calm mirror ray (0: a fixed 0.03, a flat band)
@@ -397,7 +396,7 @@ uniform float chr_occ_on;   // its height span (m); 0: none this frame
 uniform float tune_chr_occ = 0.7;     // characters' ground occlusion: darkening right under them (0: off)
 uniform float tune_chr_occ_r = 0.45;   // ...its soft reach around their silhouette (m)
 uniform float tune_chr_occ_h = 1.2;    // ...and the height gap over which it fades (m)
-uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / a sky-map shape (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before)
+uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before)
 uniform float tune_raw_view = 0.0;  // test: 1 the game's own picture (vanilla's colors, effects included, no post), 2 on the right half
 uniform float tune_night_keep_raw = 1.0;  // the night spares what's bright in the game's own picture (0: after AO/shadows)
 uniform float tune_night_raw_lo = 0.6;    // ...from this luma of it (0.4: as the composite's own)
@@ -1458,49 +1457,6 @@ float sky_fill_at(vec3 w, vec3 n) {
 float water_top_reach(float tr, float te) {
   float c = 1.0 + tr * te;
   return c > 1e-3 ? 1.0 - smoothstep(0.84, 2.75, (tr - te) / c) : 0.0;
-}
-
-// Water: the shapes a reflected ray meets after it leaves the picture (w, d: world space), from
-// the sky map's heights and not from the screen, so they stay put as the camera turns: docks,
-// decks, roofs and rocks, soft and darker than the scene's tone there (tone; the far ones fade
-// to the fog). Haven's house fronts have no roof, the map misses them. With no map, or with
-// the water itself off it (~50 m away: there the ray hardly leaves the picture): the tone alone.
-// a: the shape's cover (the test view)
-vec4 water_world_env(vec3 w, vec3 d, vec3 tone, float jitter) {
-  if (sky_map.w < 1.0) {
-    return vec4(tone, 0.0);
-  }
-  vec2 f = (w.xz - sky_map.xy) / sky_map.z;
-  vec2 e = abs(f / sky_map.w * 2.0 - 1.0);
-  float inside = 1.0 - smoothstep(0.85, 1.0, max(e.x, e.y));
-  if (inside <= 0.0) {
-    return vec4(tone, 0.0);
-  }
-  float cov = 0.0;
-  float cov_t = 0.0;
-  float t = 0.4 * (1.0 + 0.25 * jitter);  // (meters)
-  for (int i = 0; i < 20 && cov < 0.98; i++) {
-    t *= 1.28;
-    vec3 q = w + d * (t * 4096.0);
-    ivec2 c = ivec2(floor((q.xz - sky_map.xy) / sky_map.z));
-    if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, ivec2(sky_map.w)))) {
-      break;
-    }
-    vec4 h = texelFetch(tex_T30, c, 0);
-    float soft = (0.3 + 0.05 * t) * 4096.0;
-    float k = smoothstep(-soft, soft, h.x - q.y);
-    // (a slab, a bridge's or a dock's deck: open under its lower side)
-    if (h.x - h.y < 5.0 * 4096.0 && h.y > w.y + 1024.0) {
-      k *= smoothstep(-soft, soft, q.y - h.y);
-    }
-    if (k > cov) {
-      cov = k;
-      cov_t = t;
-    }
-  }
-  cov *= inside;
-  vec3 wall = mix(tone * WATER_WALL, fog_color, 1.0 - exp(-cov_t / 250.0));
-  return vec4(mix(tone, wall, cov), cov);
 }
 
 // the probes at world point w (game units), n its world normal: the 8 around it, trilinear, each
@@ -4094,7 +4050,6 @@ void composite_unused() {
     // (the picture's share in the env sample read below: the rest is the world's own tone, see there)
     float env_keep = 1.0;
     float env_up = 1.0;  // (...and of that, what the top row's sample holds against the sky above it)
-    float env_cov = 0.0;
     bool env_old = w_old_sky || abs(tune_water_dbg - 72.0) < 0.5;  // (test: the picture's edge stretched, as before)
     // the ray's vanishing point: in the picture it is read there, as before. Past the picture's
     // sides, above its top or behind the camera there is nothing to read
@@ -4306,7 +4261,7 @@ void composite_unused() {
     // the Hi-Z's tiles and the mips of the copy before the sprites (without that copy, Jak 1 and
     // 2 and the night: the fog's color for what stands), in the water's own shade. A whole row's
     // average hardly changes as the camera turns, and it is what the picture's own samples come
-    // to at its sides: nothing slides. Over it the shapes the sky map knows, see water_world_env
+    // to at its sides: nothing slides
     if (!env_old && env_keep < 0.99 && ssr_hit < 0.99) {
       vec4 acc = vec4(env_sky, 1.0) * 0.03;
       if (hiz_levels > 0) {
@@ -4351,13 +4306,10 @@ void composite_unused() {
           acc += vec4(mix(env_sky, pic * (open ? 1.0 : shade_k), water_top_reach(env_tr, tu)), 1.0) * tw;
         }
       }
-      vec4 we = water_world_env(view_to_world * p + cam_pos, normalize(view_to_world * re), acc.rgb / acc.a,
-                                hash1(noise_px() + fract(haze.w * 7.0) * 61.0));
-      refl = mix(we.rgb, refl, env_keep);
-      env_cov = we.a;
+      refl = mix(acc.rgb / acc.a, refl, env_keep);
     }
     if (abs(tune_water_dbg - 73.0) < 0.5) {
-      env_dbg = vec3(1.0 - env_keep, env_cov, ssr_hit);
+      env_dbg = vec3(1.0 - env_keep, 1.0 - env_up, ssr_hit);
     }
     // what the screen doesn't have: traced through the levels (near water only, it's costly)
     // (faded out from 150 to 200 m, no seam)
