@@ -397,7 +397,7 @@ uniform float chr_occ_on;   // its height span (m); 0: none this frame
 uniform float tune_chr_occ = 0.7;     // characters' ground occlusion: darkening right under them (0: off)
 uniform float tune_chr_occ_r = 0.45;   // ...its soft reach around their silhouette (m)
 uniform float tune_chr_occ_h = 1.2;    // ...and the height gap over which it fades (m)
-uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 77 the reflection's fallback as without the mipped picture (Jak 1, 2, the night), 75 that with the fog's color for what stands (as before), 79 the deep water's bank color from any ground near it, a wall's face too (test), 80 the other body (the game's own sea where ours is, ours where the game's is: Jak 1), 81 a sky pixel the game left black mirrors black (as before), 82 the sky's share of the mirror in full where the game's sea is the body
+uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 77 the reflection's fallback as without the mipped picture (Jak 1, 2, the night), 75 that with the fog's color for what stands (as before), 79 the deep water's bank color from any ground near it, a wall's face too (test), 80 the other body (the game's own sea where ours is, ours where the game's is: Jak 1), 81 a sky pixel the game left black mirrors black (as before), 82 the sky's share of the mirror in full where the game's sea is the body, 83 the black plane past the edge of Jak 1's sea stays black (as before)
 uniform float tune_raw_view = 0.0;  // test: 1 the game's own picture (vanilla's colors, effects included, no post), 2 on the right half
 uniform float tune_night_keep_raw = 1.0;  // the night spares what's bright in the game's own picture (0: after AO/shadows)
 uniform float tune_night_raw_lo = 0.6;    // ...from this luma of it (0.4: as the composite's own)
@@ -1496,13 +1496,16 @@ float water_top_reach(float tr, float te) {
 // Where our day sky is drawn over a sky the game left black (Jak 1 by day: its picture has no sky
 // there, only the stars at night), the water mirrored that black: its near part, whose rays end
 // in the sky, went dark, to a hard line where the far part mirrors the far sea. As much of ours
-// as the sky itself shows there; a sky the game drew (any other, and the night's) stays as read.
+// as the sky itself shows there (none of it under a roof); a sky the game drew (any other, and
+// the night's) stays as read. Jak 1 only (water_unify 0): in Jak II and 3 a black pixel without
+// depth is a dark backdrop or a void, and is mirrored as it is.
 // tune_water_dbg 81: off, test
 float water_own_sky(vec3 pic) {
-  if (clouds.x <= 0.0 || abs(tune_water_dbg - 81.0) < 0.5) {
+  if (clouds.x <= 0.0 || water_unify > 0.5 || abs(tune_water_dbg - 81.0) < 0.5) {
     return 0.0;
   }
   return clamp(clouds.x * (1.0 - clouds.w * (1.0 - sky_day)), 0.0, 1.0) *
+         (1.0 - enclosed * tune_sky_enclosed) *
          (1.0 - smoothstep(0.02, 0.08, max(pic.r, max(pic.g, pic.b))));
 }
 
@@ -4078,6 +4081,15 @@ void composite_unused() {
     // with it, and of the reflections only the parts brighter than the game's sea, as loose bars.
     // tune_water_dbg 80: the other body, test)
     float w_unify = abs(tune_water_dbg - 80.0) < 0.5 ? 1.0 - step(0.5, water_unify) : water_unify;
+    // (but not where the game's picture is black there: from high up, past the edge of its sea's
+    // tiles, it draws a black plane with a depth far behind (the lake inland of Sandover, a piece of
+    // the horizon at Rock Village), which became a near-black shape with a hard edge. The far sea's
+    // tone there: our body in the fog, about the share of it the game's own far sea takes. Pure black
+    // only: the game's sea stays above it, its darkest bands at midnight too. tune_water_dbg 83: off)
+    if (water_unify < 0.5 && abs(tune_water_dbg - 83.0) > 0.5) {
+      float w_black = 1.0 - smoothstep(0.004, 0.02, max(c.r, max(c.g, c.b)));
+      c = mix(c, mix(body, fog_color, 0.85 * smoothstep(60.0 * 4096.0, 450.0 * 4096.0, z)), w_black);
+    }
     vec3 wc = mix(body, c, clear_water * 0.3 * w_unify + (1.0 - w_unify));
     if (!w_old_clear && !pond_here) {
       vec3 trans = water_shallow_color / max(max(water_shallow_color.g, water_shallow_color.b), 1e-3);
