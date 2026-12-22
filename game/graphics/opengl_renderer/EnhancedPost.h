@@ -68,6 +68,8 @@ class EnhancedNormalTarget {
 
  private:
   bool m_on = false;
+  bool m_inner = false;  // made while another is on: that one turns the targets off
+  static bool s_any_on;
 };
 
 // Enhanced character shading (merc2): rim light and highlights from the key light.
