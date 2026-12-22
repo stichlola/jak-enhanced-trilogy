@@ -55,4 +55,8 @@ jobs:
         run: cmake --build build --parallel $((`nproc`))
 
       - name: Run Tests
-        run: ./test.sh
+        run: |
+          # (Enhanced: the tests find the repository by a folder called jak-project, or by data/ next
+          # to them; this repository has another name)
+          case "$PWD" in *jak-project*) ;; *) ln -s "$PWD" build/data ;; esac
+          ./test.sh

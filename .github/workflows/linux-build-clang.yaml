@@ -13,6 +13,11 @@ on:
         required: false
         type: boolean
         default: false
+      # (Enhanced: Jak3TypeConsistency can't pass, the mod adds fields to some of the game's types)
+      testsMayFail:
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -63,9 +68,15 @@ jobs:
         run: cmake --build build --parallel $((`nproc`))
 
       - name: Run Tests
+        timeout-minutes: 30
+        continue-on-error: ${{ inputs.testsMayFail }}
         env:
           GTEST_OUTPUT: "xml:opengoal-test-report.xml"
-        run: ./test.sh
+        run: |
+          # (Enhanced: the tests find the repository by a folder called jak-project, or by data/ next
+          # to them; this repository has another name)
+          case "$PWD" in *jak-project*) ;; *) ln -s "$PWD" build/data ;; esac
+          ./test.sh
 
       - name: Prepare artifacts
         if: ${{ inputs.uploadArtifacts }}

@@ -2,11 +2,18 @@
 
     python scripts/enhanced/make_release.py [--bin out/build/Release-static/bin] [--version v1.0] [--installer]
     python scripts/enhanced/make_release.py --light [--version v1.0]
+    python scripts/enhanced/make_release.py --light --platform linux --bin <folder> [--version v1.0]
 
 --light makes Enhanced Light instead, the mod for OpenGOAL's launcher (mods.json): the same programs
 and data/ at the ZIP's root (the launcher unpacks it into its own mod folder and runs the extractor
 itself), with data/enhanced-light switching the single-game build on (enhanced_light.h), and none of
 the trilogy's own launcher, report and update scripts.
+
+--platform linux (with --light only) makes linux-jak-enhanced-light-<version>.tar.gz from the programs
+of the Linux build (gk, goalc, extractor), laid out as OpenGOAL's own Linux releases
+(.github/scripts/releases/extract_build_unix.sh). --bin: a folder with them side by side, or in game/,
+goalc/ and decompiler/ as linux-build-clang.yaml uploads them. .github/workflows/enhanced-light-linux.yaml
+runs it.
 
 Lays out what OpenGOAL's own releases have (.github/scripts/releases/extract_build_windows.sh):
 gk.exe, goalc.exe and extractor.exe (the statically linked build: no runtime DLLs), and next to them
@@ -31,6 +38,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import zipfile
 import zlib
 from pathlib import Path
@@ -92,6 +101,9 @@ SHIPPED = [
 ]
 # the sources of the programs: a program older than these isn't what the commit says
 PROGRAM_SOURCES = ["game", "common", "decompiler", "goalc"]
+WINDOWS_PROGRAMS = ["gk.exe", "goalc.exe", "extractor.exe", "decompiler.exe"]
+# (as OpenGOAL's own Linux releases, no decompiler) and the folder each has in the CI's artifact
+LINUX_PROGRAMS = {"gk": "game", "goalc": "goalc", "extractor": "decompiler"}
 
 
 def git(*args):
@@ -102,7 +114,23 @@ def tracked(folder):
     return [f for f in git("ls-files", "-z", folder).decode().split("\0") if f]
 
 
-def warn_if_stale(folders, bin_dir):
+def find_programs(bin_dir, linux):
+    """The programs to ship. Stops if one is missing, or is Windows' in a Linux package."""
+    if not linux:
+        return [bin_dir / exe for exe in WINDOWS_PROGRAMS]
+    programs = []
+    for name, folder in LINUX_PROGRAMS.items():
+        path = next((p for p in (bin_dir / name, bin_dir / folder / name) if p.is_file()), None)
+        if not path:
+            sys.exit(f"{name}: neither in {bin_dir} nor in its {folder}/. Stopped: --bin wants the Linux build's")
+        with path.open("rb") as f:
+            if f.read(2) == b"MZ":
+                sys.exit(f"{path} is a Windows program. Stopped: --bin wants the Linux build's")
+        programs.append(path)
+    return programs
+
+
+def warn_if_stale(folders, programs):
     """What's going in that isn't the commit: this copies the working tree, not HEAD."""
     dirty = [line for line in git("status", "--porcelain", "--", *folders, *PROGRAM_SOURCES).decode().splitlines()
              if not line.startswith("??")]
@@ -111,16 +139,50 @@ def warn_if_stale(folders, bin_dir):
         for line in dirty[:30]:
             print("   ", line)
     last = int(git("log", "-1", "--format=%ct", "--", *PROGRAM_SOURCES).decode().strip())
-    for exe in ("gk.exe", "goalc.exe", "extractor.exe", "decompiler.exe"):
-        if (bin_dir / exe).stat().st_mtime < last:
-            print(f"WARNING: {bin_dir / exe} is older than the last commit to its sources: build it again")
+    for exe in programs:
+        if exe.stat().st_mtime < last:
+            print(f"WARNING: {exe} is older than the last commit to its sources: build it again")
 
 
-def copy_handmade(dest):
+def unix_line_ends(dest, folders):
+    """A Windows checkout has CRLF in the files git keeps with LF: back to git's bytes."""
+    for folder in folders:
+        for line in git("ls-files", "--eol", "-z", folder).decode().split("\0"):
+            info, _, rel = line.partition("\t")
+            if info.startswith("i/lf") and "w/lf" not in info:
+                target = dest / "data" / rel
+                target.write_bytes(target.read_bytes().replace(b"\r\n", b"\n"))
+
+
+def extract_handmade(package, to):
+    """HANDMADE's folders out of an earlier package (they aren't in git, so a CI checkout lacks them)."""
+    with zipfile.ZipFile(package) as z:
+        for info in z.infolist():
+            rel = info.filename[info.filename.find("data/") + 5:]
+            if info.is_dir() or ".." in rel or not rel.startswith(tuple(f + "/" for f, _ in HANDMADE)):
+                continue
+            target = to / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(info))
+
+
+def write_tar(path, dest):
+    """The Linux package: no top folder, the programs executable (Windows' disk has no such bit)."""
+    def entry(info):
+        info.uid = info.gid = 0
+        info.uname = info.gname = ""
+        info.mode = 0o755 if info.isdir() or info.name in LINUX_PROGRAMS else 0o644
+        return info
+    with tarfile.open(path, "w:gz", compresslevel=9) as tar:
+        for f in sorted(dest.rglob("*")):
+            tar.add(f, f.relative_to(dest).as_posix(), recursive=False, filter=entry)
+
+
+def copy_handmade(dest, root=ROOT):
     """Fails loudly: a release without them would look like one, and lack the models."""
     count = 0
     for folder, at_least in HANDMADE:
-        source = ROOT / folder
+        source = root / folder
         files = sorted(f for f in source.rglob("*") if f.is_file()
                        and not any(f.match(p) for p in NOT_HANDMADE)) if source.is_dir() else []
         if len(files) < at_least:
@@ -128,7 +190,7 @@ def copy_handmade(dest):
                      "would miss what's made by hand")
         taken = sum(f.stat().st_size for f in files)
         for f in files:
-            target = dest / "data" / f.relative_to(ROOT)
+            target = dest / "data" / f.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(f, target)
             count += 1
@@ -234,6 +296,12 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / "out/release")
     parser.add_argument("--installer", action="store_true", help="also the setup .exe (Inno Setup 6)")
     parser.add_argument("--light", action="store_true", help="Enhanced Light, the OpenGOAL launcher mod")
+    parser.add_argument("--platform", choices=["windows", "linux"], default="windows",
+                        help="linux: Enhanced Light's .tar.gz, with the Linux build's gk, goalc and"
+                             " extractor from --bin (only with --light)")
+    parser.add_argument("--handmade-from", type=Path,
+                        help="an earlier release's ZIP to take the HANDMADE folders from, where the disk"
+                             " hasn't them (CI)")
     parser.add_argument("--notes", type=Path, help="the release notes, in the package as CHANGELOG.md")
     parser.add_argument("--patch-from", type=Path, nargs="+", default=[],
                         help="earlier releases' ZIPs: also a patch from each (make_patch), so that a"
@@ -241,6 +309,11 @@ def main():
     parser.add_argument("--skip-shader-check", action="store_true",
                         help="don't stop on shader errors (check_shaders.py: glslang, ASCII only)")
     args = parser.parse_args()
+    linux = args.platform == "linux"
+    if linux and not args.light:
+        parser.error("--platform linux is for --light only")
+    if linux and args.bin == parser.get_default("bin"):
+        parser.error("--platform linux needs --bin, the folder of the Linux build's programs")
 
     # every script the shipped scripts run (HERE / "x.py", "x.ps1") is shipped too: a release once left
     # out pbr_maps.py and every update stopped at the HD textures' 74%
@@ -259,15 +332,16 @@ def main():
             sys.exit("shader check failed (see above); --skip-shader-check to package anyway")
 
     folders = [d for d in DATA if not (args.light and d in FULL_ONLY)]
-    warn_if_stale(folders, args.bin)
+    programs = find_programs(args.bin, linux)
+    warn_if_stale(folders, programs)
 
-    name = LIGHT_NAME if args.light else NAME
+    name = (LIGHT_NAME if args.light else NAME) + ("-linux" if linux else "")
     dest = args.out / name
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
-    for exe in ("gk.exe", "goalc.exe", "extractor.exe", "decompiler.exe"):
-        shutil.copy2(args.bin / exe, dest / exe)
+    for exe in programs:
+        shutil.copy2(exe, dest / exe.name)
 
     count = 0
     for folder in folders:
@@ -276,7 +350,14 @@ def main():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / rel, target)
             count += 1
-    count += copy_handmade(dest)
+    if linux:
+        unix_line_ends(dest, folders)
+    if args.handmade_from:
+        with tempfile.TemporaryDirectory() as tmp:
+            extract_handmade(args.handmade_from, Path(tmp))
+            count += copy_handmade(dest, Path(tmp))
+    else:
+        count += copy_handmade(dest)
     drop_missing_models(dest)
     (dest / "data/launcher").mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / ".github/scripts/releases/error-code-metadata.json",
@@ -296,14 +377,18 @@ def main():
             "Enhanced Light: the single-game build (common/util/enhanced_light.h)\n", encoding="ascii")
         # (named as jakmods.dev's mod list reads a release: windows-*.zip, and metadata.json with the
         # games; its tags are semantic versions, v0.13.0)
-        zip_path = args.out / f"windows-{LIGHT_NAME.lower()}{'-' + args.version if args.version else ''}.zip"
+        zip_path = args.out / (f"{args.platform}-{LIGHT_NAME.lower()}{'-' + args.version if args.version else ''}"
+                               + (".tar.gz" if linux else ".zip"))
         zip_path.unlink(missing_ok=True)
         (args.out / "metadata.json").write_text(json.dumps({"supportedGames": ["jak1", "jak2", "jak3"]}),
                                                 encoding="ascii")
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-            for f in sorted(dest.rglob("*")):
-                # (no top folder: the launcher wants gk.exe and data/ at the root)
-                z.write(f, f.relative_to(dest))
+        if linux:
+            write_tar(zip_path, dest)
+        else:
+            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+                for f in sorted(dest.rglob("*")):
+                    # (no top folder: the launcher wants gk.exe and data/ at the root)
+                    z.write(f, f.relative_to(dest))
         print(f"{count} data files; {zip_path} ({zip_path.stat().st_size / 1e6:.0f} MB)")
         return
 

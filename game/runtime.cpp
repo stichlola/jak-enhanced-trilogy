@@ -466,6 +466,11 @@ RuntimeExitStatus exec_runtime(GameLaunchOptions game_options, int argc, const c
   g_main_thread_id = std::this_thread::get_id();
 
   bool enable_display = !game_options.disable_display;
+  if (!enable_display) {
+    // (Enhanced: no start menu where nothing draws it: the unit tests' games waited on it forever once
+    // out/ held more than one game)
+    g_enhanced_menu.start_menu_shown = true;
+  }
   g_game_version = game_options.game_version;
   g_server_port = game_options.server_port;
 

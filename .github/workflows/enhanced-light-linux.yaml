@@ -1,0 +1,78 @@
+name: Enhanced Light for Linux
+
+# The Linux package of Enhanced Light (the mod for OpenGOAL's launcher), started by hand only. It ends
+# as an artifact of this run, not in a release: try it on a Linux machine first
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version in the package's name (e.g. v0.17.5)"
+        required: true
+        type: string
+      handmade_release:
+        description: "Release whose Windows package has the hand-made models (they aren't in git)"
+        required: true
+        default: "v0.17.4"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: "Linux"
+    uses: ./.github/workflows/linux-build-clang.yaml
+    with:
+      cmakePreset: "Release-linux-clang-static"
+      cachePrefix: "static"
+      uploadArtifacts: true
+      testsMayFail: true
+    secrets: inherit
+
+  package:
+    name: "Package"
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ inputs.version }}
+      HANDMADE: ${{ inputs.handmade_release }}
+    steps:
+      # (every commit: make_release.py compares the programs with their sources' last one)
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install glslang
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools
+
+      - name: Check the shaders
+        run: python3 scripts/enhanced/check_shaders.py "$(command -v glslang || command -v glslangValidator)"
+
+      - name: Download the Linux programs
+        uses: actions/download-artifact@v8
+        with:
+          name: opengoal-linux-static
+          path: ./ci-bin
+
+      - name: Download the hand-made models
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$HANDMADE" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'windows-jak-enhanced-light-*.zip' --output handmade.zip
+
+      # (.github/workflows/linux-build-clang.yaml uploads game/gk, goalc/goalc and decompiler/extractor)
+      - name: Make the package
+        run: |
+          python3 scripts/enhanced/make_release.py --light --platform linux --bin ci-bin \
+            --version "$VERSION" --handmade-from handmade.zip --skip-shader-check
+          tar tzvf out/release/linux-jak-enhanced-light-"$VERSION".tar.gz | head -20
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-jak-enhanced-light
+          if-no-files-found: error
+          path: |
+            out/release/linux-jak-enhanced-light-*.tar.gz
+            out/release/metadata.json

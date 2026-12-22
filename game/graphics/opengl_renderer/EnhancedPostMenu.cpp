@@ -452,7 +452,8 @@ void EnhancedPost::draw_menu() {
     }
   }
   // the report window (scripts\enhanced\report.ps1, also opened by the launcher after a crash),
-  // read as text like update.ps1 so the execution policy doesn't matter
+  // read as text like update.ps1 so the execution policy doesn't matter (PowerShell: Windows only)
+#ifdef _WIN32
   if (!enhanced_light()) {
     const auto proj = file_util::get_jak_project_dir();
     const fs::path ps1 = proj / "scripts" / "enhanced" / "report.ps1";
@@ -470,6 +471,7 @@ void EnhancedPost::draw_menu() {
           "and settings go with it (a window opens over the game: Alt+Tab if you don't see it)");
     }
   }
+#endif
   // the preset last picked, lit in its row until a setting changes (only the look: nothing reads it)
   static int preset_lit = -1;
   static std::string preset_lit_settings;
