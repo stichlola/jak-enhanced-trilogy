@@ -3316,6 +3316,7 @@ bool EnhancedPost::do_motion(SharedRenderState* render_state,
 // char-ground-occlusion: under a roof or at night there is no sun shadow, so the characters stood on
 // the floor with no contact darkening. Their lowest point per column around Jak (an orthographic map
 // looking up, 256^2): the composite darkens what lies just below them, softly by the height gap.
+// The same map gives their contact shadows toward the lamps (the composite's chr_lamp_contact).
 void EnhancedPost::do_chr_occlusion(SharedRenderState* render_state, ScopedProfilerNode& prof) {
   m_chr_occ_ready = false;
   static const EnhancedTune t_half("shadow.chr_occ_m", 6.f);

@@ -780,7 +780,8 @@ class EnhancedPost {
   bool m_lamp_ready = false;  // the live array holds this frame's maps
   double m_lamp_log_time = 0.0;
   // the characters around Jak seen from below (their lowest point per column, a small depth map):
-  // their ground occlusion in the composite, by day and night (tuning shadow.chr_occ_m: half side)
+  // their ground occlusion in the composite, by day and night (tuning shadow.chr_occ_m: half side),
+  // and their contact shadows toward the lamps
   void do_chr_occlusion(SharedRenderState* render_state, ScopedProfilerNode& prof);
   GLuint m_chr_occ_fbo = 0;
   GLuint m_chr_occ_tex = 0;

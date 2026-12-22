@@ -507,6 +507,7 @@ uniform float tune_rain_chars = 1.0;    // characters wet in the rain: darker, a
 uniform float tune_rain_chr_movie = 0.0; // the wet scenery's look (runs, glinting drops, puddles, splashes) on characters in cutscenes (0: none, 1: as in play)
 uniform vec2 tune_rain_chr_near = vec2(1.5, 3.0); // and in play nearer than this (m): it fades out from the second to the first
 uniform float tune_wet_deep = 0.6;      // wet level ground deeper in color at the same luma (0: off)
+uniform float tune_lamp_contact = 0.8;  // the characters' contact shadows at their feet, away from the lamps that cast shadows (0: off)
 uniform float tune_chr_gold_rim = 0.7; // characters at golden hour: a rim of the low sun on their sun-side edges, backlit most (0: off)
 uniform float tune_rock_dawn = 1.0;  // and in the morning's low sun (0: off)
 uniform float tune_morning_sat_cap = 1.1;  // the morning: the land's saturation at most this times the game's (0: off)
@@ -1211,6 +1212,33 @@ vec2 vogel(int i, int n, float rot) {
   float r = sqrt((float(i) + 0.5) / float(n));
   float a = float(i) * 2.39996 + rot;
   return r * vec2(cos(a), sin(a));
+}
+
+// the characters' contact shadow toward a lamp, by the map of their lowest points (tex_T31, the
+// ground occlusion's: the characters alone, the same from every camera): a short ray from the
+// surface toward the lamp through the map; where it passes over a character's underside, that
+// character stands in the light's way. s0: the surface in the map (uv, height), ds: the ray there,
+// rr: 3 cm in the map. Soft: the nearer the blocker the darker, each step blurred a little wider
+// than the last and turned differently every pixel and frame (the TAA averages it). No depth
+// buffer in it: no dark box from Jak's body, no dashes along the bricks, nothing from the paving
+float chr_lamp_contact(vec3 s0, vec3 ds, float rr, float rot) {
+  const int STEPS = 8;
+  float jit = fract(rot * 0.1591549);
+  float sh = 0.0;
+  for (int k = 0; k < STEPS; k++) {
+    // (the steps closer together at the feet: 5 cm there, 15 at the ray's end)
+    float u = (float(k) + jit) / float(STEPS);
+    float t = u * (0.4 + 0.6 * u);
+    vec3 q = s0 + ds * t;
+    q.xy += vogel(k, STEPS, rot) * rr * (0.4 + 1.6 * t);
+    float d = texture(tex_T31, q.xy).r;
+    // (its lowest point under the ray here, and not far below the surface itself: one standing on
+    // a floor below this one isn't in the lamp's way)
+    if (d < 0.9999 && (s0.z - d) * chr_occ_on < 0.25) {
+      sh = max(sh, smoothstep(-0.01, 0.04, (q.z - d) * chr_occ_on) * (1.0 - t * t));
+    }
+  }
+  return sh;
 }
 
 // the normal averaged over about a meter around this pixel (only what lies at about the same depth,
@@ -5249,6 +5277,20 @@ void composite_unused() {
     // a dark box twice his width under his feet at night (the port's pier); his contact shadow is there
     // for that, as vanilla's blob)
     float lamp_jak_keep = 1.0;
+    // (the characters' contact shadows toward the lamps, tune_lamp_contact: the sun has its own
+    // (contact_shadow); a lamp's map starts a few cm off the feet and its march is dropped around
+    // Jak, so by lamplight the feet met the ground with no shadow of their own, only the round
+    // darkening under them. This surface in the map of the characters' lowest points, 1 cm off it)
+    vec3 lc_s = vec3(0.0);
+    float lc_rr = 0.0, lc_rot = 0.0;
+    bool lc_on = tune_lamp_contact > 0.0 && chr_occ_on > 0.0 && light_shadow > 0.0 &&
+                 !(pix_tag > 0.3 && pix_tag < 0.55) && z < 30.0 * 4096.0;
+    if (lc_on) {
+      lc_s = (chr_occ_mvp * vec4(view_to_world * (p + nn * (0.01 * 4096.0)) + cam_pos, 1.0)).xyz * 0.5 + 0.5;
+      lc_on = all(greaterThan(lc_s, vec3(0.0))) && all(lessThan(lc_s, vec3(1.0)));
+      lc_rr = 0.03 * 4096.0 * chr_occ_mvp[0][0] * 0.5;
+      lc_rot = pixel_angle();
+    }
     vec3 map_n = vec3(0.0, 0.0, 2.0);  // the flat normal for the lamps' maps (z 2: not read yet)
     vec3 flash_add = vec3(0.0);  // the explosions' and shots' flash, apart from the lamps
     if (tune_lamp_jak_m > 0.0 && dot(jak_fx.xyz, jak_fx.xyz) > 4096.0 * 4096.0) {
@@ -5354,7 +5396,21 @@ void composite_unused() {
             // (test 2: what each term really darkens, every caster: red the map's, green the march's)
             g_lamp_dbg = max(g_lamp_dbg, vec3(msh * mapw, march * (1.0 - mapw), 0.0) * lsh.x);
           }
-          lit *= 1.0 - light_shadow * lsh.x * mix(march, msh, mapw);
+          // (the characters' contact shadow from this lamp: a ray of at most 80 cm along the floor
+          // and 1 m up toward it; it takes this lamp's light alone, and where the map or the march
+          // already shade, nothing more)
+          float contact = 0.0;
+          if (lc_on) {
+            vec3 lw = view_to_world * (to_light / max(d, 1.0));
+            if (lw.y > 0.05) {
+              float len = min(1.0 / lw.y, 0.8 / sqrt(max(1.0 - lw.y * lw.y, 0.04))) * 4096.0;
+              contact = chr_lamp_contact(lc_s, (chr_occ_mvp * vec4(lw * len, 0.0)).xyz * 0.5, lc_rr, lc_rot);
+              if (tune_lamp_map_dbg > 1.5) {
+                g_lamp_dbg.b = max(g_lamp_dbg.b, contact * lsh.x);  // (test 2: the contact shadows, blue)
+              }
+            }
+          }
+          lit *= 1.0 - light_shadow * lsh.x * max(mix(march, msh, mapw), min(tune_lamp_contact * contact, 1.0));
         }
         added += light_color[i].rgb * (k * k) * lit * 1.35;
         if (flash) {
