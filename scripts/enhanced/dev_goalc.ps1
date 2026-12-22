@@ -61,8 +61,15 @@ if (-not (Up)) {
   if (-not (Test-Path $py)) { $py = 'python' }
   $bin = & ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $Repo 'scripts\enhanced\dev_bin.ps1')))) -Tag "goalc$Instance" -Repo $Repo
   $log = Join-Path $main "local\run\goalc_i$Instance.log"
+  # JAK_DEV_OWN_TREE=1: compile the worktree's own goal_src, but only into its own out\jak3 (obj and iso
+  # copied, not junctioned: (mi) through a junction would overwrite the main tree's objects)
+  $proj = $main
+  if ($env:JAK_DEV_OWN_TREE -eq '1' -and (Test-Path (Join-Path $Repo 'out\jak3\obj')) -and
+      -not @('out', 'out\jak3', 'out\jak3\obj', 'out\jak3\iso' | Where-Object { (Get-Item (Join-Path $Repo $_)).LinkType })) {
+    $proj = $Repo
+  }
   $psi = New-Object Diagnostics.ProcessStartInfo $py
-  $a = "-u `"$(Join-Path $Repo 'scripts\enhanced\dev_goalc.py')`" --instance $Instance --bin `"$bin`" --proj `"$main`" --log `"$log`" --lt"
+  $a = "-u `"$(Join-Path $Repo 'scripts\enhanced\dev_goalc.py')`" --instance $Instance --bin `"$bin`" --proj `"$proj`" --log `"$log`" --lt"
   if (-not $NoMi) { $a += ' --mi' }
   $psi.Arguments = $a
   $psi.WorkingDirectory = $main

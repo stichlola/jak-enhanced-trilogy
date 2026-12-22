@@ -608,7 +608,7 @@
     (if (logtest? (enemy-option knocked-into-water) (-> self fact enemy-options))
         (logior! (-> self enemy-flags) (enemy-flag check-water))
         )
-    (if (and (allow-ragdoll? self) (-> self enemy-info ragdoll-info))
+    (if (and (allow-ragdoll? self) (rd-info-of self))
         (set! (-> self root transv y) 0.0)
         )
     (let ((v1-43 (-> self root)))

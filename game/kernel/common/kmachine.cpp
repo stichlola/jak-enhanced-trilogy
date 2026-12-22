@@ -1566,6 +1566,16 @@ u64 pc_enhanced_smooth_anim() {
   return bool_to_symbol(g_enhanced_menu.smooth_anim);
 }
 
+// Enhanced: Jak 3's more physical ragdolls (engine/physics/ragdoll.gc), the menu's "Physical
+// ragdolls"; JAK_ENHANCED_RAGDOLL=0|1 wins over it
+u64 pc_enhanced_ragdoll() {
+  static const char* env = std::getenv("JAK_ENHANCED_RAGDOLL");
+  if (env && *env) {
+    return bool_to_symbol(std::atoi(env) != 0);
+  }
+  return bool_to_symbol(g_enhanced_menu.ragdoll);
+}
+
 // Enhanced: a marked bed within 3 m of pos (a vector, game units; and 2 m up or down): its place
 // written to out, #f when there's none (g_enhanced_beds)
 u64 pc_enhanced_bed(u32 pos, u32 out) {
@@ -1995,6 +2005,7 @@ void init_common_pc_port_functions(
   make_func_symbol_func("pc-enhanced-desert-hellcat?", (void*)pc_enhanced_desert_hellcat);
   make_func_symbol_func("pc-enhanced-foot-ik?", (void*)pc_enhanced_foot_ik);
   make_func_symbol_func("pc-enhanced-smooth-anim?", (void*)pc_enhanced_smooth_anim);
+  make_func_symbol_func("pc-enhanced-ragdoll?", (void*)pc_enhanced_ragdoll);
   make_func_symbol_func("pc-enhanced-balance?", (void*)pc_enhanced_balance);
   make_func_symbol_func("pc-enhanced-menu-state", (void*)pc_enhanced_menu_state);
   make_func_symbol_func("pc-enhanced-level-ready", (void*)pc_enhanced_level_ready);

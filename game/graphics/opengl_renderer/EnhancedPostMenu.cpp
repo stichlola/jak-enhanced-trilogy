@@ -758,6 +758,15 @@ void EnhancedPost::draw_menu() {
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Characters move on curves between the animations' keys instead of straight lines");
       }
+      bool ragdoll = g_enhanced_menu.ragdoll;
+      if (menu_toggle("Physical ragdolls", &ragdoll)) {
+        g_enhanced_menu.ragdoll = ragdoll;
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "Bodies hit or killed take the blow where it lands, fold at the joints and settle on the ground.\n"
+            "Off: the game's own ragdolls");
+      }
       int character = g_enhanced_menu.player;
       if (ImGui::Combo(
               "Character", &character,
@@ -1052,6 +1061,7 @@ std::string EnhancedPost::menu_settings_json() const {
   j["desert_hellcat"] = g_enhanced_menu.desert_hellcat.load();
   j["foot_ik"] = g_enhanced_menu.foot_ik.load();
   j["smooth_anim"] = g_enhanced_menu.smooth_anim.load();
+  j["ragdoll"] = g_enhanced_menu.ragdoll.load();
   j["audio3d"] = snd::spatial::audio3d();
   j["area_reverb"] = snd::spatial::reverb();
   {
@@ -1191,6 +1201,9 @@ void EnhancedPost::apply_menu_settings(const std::string& text) {
   bool smooth = true;
   get("smooth_anim", smooth);
   g_enhanced_menu.smooth_anim = smooth;
+  bool ragdoll = true;
+  get("ragdoll", ragdoll);
+  g_enhanced_menu.ragdoll = ragdoll;
   bool feet = true;
   get("foot_ik", feet);
   g_enhanced_menu.foot_ik = feet;

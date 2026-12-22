@@ -469,6 +469,7 @@
   "enemy-h.o"
   "nav-enemy-h.o"
   "enemy.o"
+  "enhanced-ragdoll.o" ;; Enhanced: more physical ragdolls
   "enemy-states.o"
   "nav-enemy.o"
   "base-plat.o"

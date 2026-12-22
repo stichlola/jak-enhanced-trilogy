@@ -191,6 +191,10 @@
 ;; WARN: Function (method 23 ragdoll) has a return type of none, but the expression builder found a return statement.
 (defmethod ragdoll-method-23 ((this ragdoll) (arg0 vector) (arg1 vector) (arg2 float) (arg3 symbol))
   (with-pp
+    ;; Enhanced: the physical ragdoll takes the blow where it landed (enhanced-ragdoll.gc)
+    (if (rd-hit! this arg0)
+        (return #f)
+        )
     (cond
       (arg3
         (logclear! (-> this ragdoll-flags) (ragdoll-flag rf2))
@@ -752,7 +756,11 @@
            (quaternion-normalize! (-> s1-0 quat))
            (cond
              ((logtest? (-> this ragdoll-flags) (ragdoll-flag rf5))
-              (logclear! (-> this ragdoll-flags) (ragdoll-flag rf5))
+              ;; Enhanced: cleared after the loop, so every joint gets its speed from the animation (the
+              ;; game's own only gave it to the first)
+              (if (not (enhanced-ragdoll?))
+                  (logclear! (-> this ragdoll-flags) (ragdoll-flag rf5))
+                  )
               (let ((sv-144 (vector<-cspace! (new 'stack-no-clear 'vector) (-> arg0 node-list data (-> s1-0 joint-index)))))
                 (if (logtest? (-> this ragdoll-flags) (ragdoll-flag mirror))
                     (vector-matrix*! sv-144 sv-144 (-> this mirror))
@@ -802,6 +810,8 @@
            )
          )
        (logior! (-> this ragdoll-flags) (ragdoll-flag rf6))
+       (logclear! (-> this ragdoll-flags) (ragdoll-flag rf5))
+       (rd-start! this arg0 arg3)
        )
       )
     (none)
@@ -936,6 +946,7 @@
   )
 
 (defmethod ragdoll-method-17 ((this ragdoll) (arg0 process-drawable))
+  (rd-free! this)
   (logclear! (-> this ragdoll-flags) (ragdoll-flag rf1))
   (when (logtest? (-> this ragdoll-flags) (ragdoll-flag rf6))
     (logclear! (-> this ragdoll-flags) (ragdoll-flag rf6))
@@ -952,7 +963,7 @@
   )
 
 (defmethod ragdoll-method-15 ((this ragdoll) (arg0 process-drawable) (arg1 ragdoll-edit-info))
-  (local-vars (at-0 int) (f0-14 float))
+  (local-vars (at-0 int) (f0-14 float) (physical? symbol))
   (with-pp
     (rlet ((acc :class vf)
            (vf0 :class vf)
@@ -986,7 +997,8 @@
           )
         0
         )
-      (if (logtest? (-> this ragdoll-flags) (ragdoll-flag rf9))
+      ;; Enhanced: a physical ragdoll keeps the mirror it started with
+      (if (and (logtest? (-> this ragdoll-flags) (ragdoll-flag rf9)) (not (rd-body-of this)))
           (ragdoll-method-9 this (-> this mirror) arg0)
           )
       (if (not arg1)
@@ -995,7 +1007,11 @@
       (if (logtest? (-> this ragdoll-flags) (ragdoll-flag rf5))
           (ragdoll-method-10 this arg0 #f (the-as vector #f) #t)
           )
+      ;; Enhanced: simulated by enhanced-ragdoll.gc instead of the chain walk below
+      (set! physical? (if (and (zero? (the-as object arg1)) (rd-body-of this)) #t #f))
       (cond
+        (physical?
+         )
         ((or (zero? (the-as object arg1))
              (and (= (-> arg1 single-step) 1) (cpad-pressed? 0 r2))
              (zero? (-> arg1 single-step))
@@ -1027,7 +1043,11 @@
           )
         (set! (-> this flex-blend) f30-0)
         )
-      (when (and (not (logtest? (-> this ragdoll-flags) (ragdoll-flag rf2)))
+      (if physical?
+          (rd-update! this arg0)
+          )
+      (when (and (not physical?)
+                 (not (logtest? (-> this ragdoll-flags) (ragdoll-flag rf2)))
                  (not (logtest? (-> this ragdoll-flags) (ragdoll-flag rf5)))
                  )
         (let ((s3-1 (new 'stack-no-clear 'matrix))
@@ -1413,7 +1433,7 @@
 
 (defmethod ragdoll-proc-method-19 ((this ragdoll-proc))
   (if (nonzero? (-> this ragdoll))
-      (logtest? (-> this ragdoll ragdoll-flags) (ragdoll-flag rf2))
+      (or (logtest? (-> this ragdoll ragdoll-flags) (ragdoll-flag rf2)) (rd-calm? (-> this ragdoll)))
       #t
       )
   )
@@ -1522,9 +1542,10 @@
 
 ;; WARN: Return type mismatch process vs ragdoll-proc.
 (defmethod relocate ((this ragdoll-proc) (offset int))
-  (if (nonzero? (-> this ragdoll))
-      (&+! (-> this ragdoll) offset)
-      )
+  (when (nonzero? (-> this ragdoll))
+    (rd-moved! (-> this ragdoll) offset)
+    (&+! (-> this ragdoll) offset)
+    )
   (the-as ragdoll-proc ((method-of-type process relocate) this offset))
   )
 
