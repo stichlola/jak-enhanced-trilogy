@@ -507,9 +507,11 @@ void EnhancedPost::draw_menu() {
     menu_toggle("VRS (faster, coarser)", &s.vrs);
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip(
-          "Variable rate shading: the flat, plain parts of the picture are shaded once for 2x2 or\n"
-          "4x4 pixels, edges and detailed textures at full rate. Much faster at high resolutions,\n"
-          "but flat ground can show coarse blocks. Off by default: every pixel shaded.");
+          "Variable rate shading (NVIDIA cards): each frame the flat, plain parts of the picture\n"
+          "shade one pixel of every 2 or 4, each in turn, and the anti-aliasing puts the frames\n"
+          "together; edges and detailed textures stay at full rate. Much faster at high\n"
+          "resolutions. A still picture is the full one; flat ground is a little softer while it\n"
+          "moves. Off by default: every pixel shaded every frame.");
     }
     ImGui::BeginDisabled(!s.enabled);
     // the switches in groups (closed until opened: ImGui remembers which), two columns in each

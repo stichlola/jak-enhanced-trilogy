@@ -283,7 +283,7 @@ void EnhancedPost::do_ssao(GLuint src_fbo,
   glViewport(0, 0, aw, ah);
 
   const auto& cam = g_enhanced_camera;
-  const float fy = cam.fy * kScissorHeightScale;
+  const float fy = cam.fy * scissor_height_scale();
   m_last_proj = {cam.depth_a, cam.depth_b, cam.fx, fy};
 
   // occlusion
