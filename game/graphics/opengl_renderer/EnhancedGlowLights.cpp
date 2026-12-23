@@ -465,7 +465,10 @@ std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int gam
         const s64 cx = (s64)std::floor(c[0] / cell), cy = (s64)std::floor(c[1] / cell),
                   cz = (s64)std::floor(c[2] / cell);
         const u64 key = ((u64)(cx & 0xfffff) << 40) | ((u64)(cy & 0xfffff) << 20) | (u64)(cz & 0xfffff);
-        auto& ce = cells[key ^ ((u64)e << 60)];
+        // (four bits hold 16 entries: two of the table's could share a cell's key, and merge two
+        // places' lights. Six for Jak II, two of them x's top ones, always its sign: its cells stay
+        // within 2^17. Jak 1 and Jak 3 keep theirs, and so their lists)
+        auto& ce = cells[game == 1 ? (key & ~(3ull << 58)) | ((u64)e << 58) : key ^ ((u64)e << 60)];
         ce.entry = e;
         ce.tex = ti;
         ce.area += area;
