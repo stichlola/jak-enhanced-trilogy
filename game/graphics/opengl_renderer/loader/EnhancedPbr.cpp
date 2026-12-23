@@ -11,6 +11,9 @@
 #include "common/util/FileUtil.h"
 #include "common/versions/versions.h"
 
+#include "common/texture/texture_slots.h"
+
+#include "game/graphics/opengl_renderer/loader/EnhancedMaterials.h"
 #include "game/runtime.h"
 
 #include "third-party/stb_image/stb_image.h"
@@ -37,7 +40,9 @@ void read_index() {
   if (e && std::atof(e) <= 0.0) {
     return;
   }
-  const auto dir = file_util::get_jak_project_dir() / "out" / "enhanced" / "pbr" /
+  // (JAK_ENHANCED_PBR_DIR: another folder in place of out/enhanced/pbr, to try new maps)
+  const char* own = std::getenv("JAK_ENHANCED_PBR_DIR");
+  const auto dir = (own ? fs::path(own) : file_util::get_jak_project_dir() / "out" / "enhanced" / "pbr") /
                    game_version_names[g_game_version];
   std::ifstream in((dir / "index.txt").string());
   if (!in) {
@@ -115,6 +120,65 @@ GLuint upload(EnhPbrPixels& p) {
 }
 }  // namespace
 
+namespace {
+std::unordered_map<GLuint, EnhancedTexPbr> g_by_tex;
+}
+
+const EnhancedTexPbr* enhanced_pbr_of(GLuint tex) {
+  const auto it = g_by_tex.find(tex);
+  return it != g_by_tex.end() ? &it->second : nullptr;
+}
+
+void enhanced_pbr_forget(const LevelData& lev) {
+  for (auto tex : lev.textures) {
+    g_by_tex.erase(tex);
+  }
+}
+
+GLuint enhanced_pbr_anim_slot(GameVersion version, int slot) {
+  static std::vector<GLuint> maps;
+  static bool made = false;
+  if (version != GameVersion::Jak2 && version != GameVersion::Jak3) {
+    return 0;
+  }
+  if (!made) {
+    made = true;
+    read_index();
+    // (all at the first draw: a dozen small maps. The slot's picture has the maps of the picture it
+    // rests on, "<name>-norm"; the same one in every page that has it)
+    std::unordered_map<std::string, std::string> keys;
+    for (const auto& [name, key] : g_index) {
+      keys.try_emplace(name.substr(name.find('/') + 1), key);
+    }
+    int found = 0;
+    for (const auto& name : version == GameVersion::Jak2 ? jak2_animated_texture_slots()
+                                                         : jak3_animated_texture_slots()) {
+      GLuint gl = 0;
+      auto it = keys.find(name + "-norm");
+      if (it == keys.end()) {
+        it = keys.find(name);
+      }
+      if (it != keys.end() && enhanced_char_material(name) != kCharDefault) {
+        int w = 0, h = 0, n = 0;
+        u8* px = stbi_load((g_maps_dir / (it->second + ".png")).string().c_str(), &w, &h, &n, 4);
+        if (px) {
+          EnhPbrPixels p;
+          p.w = w;
+          p.h = h;
+          p.px.resize((size_t)w * h);
+          std::memcpy(p.px.data(), px, p.px.size() * 4);
+          stbi_image_free(px);
+          gl = upload(p);
+          found++;
+        }
+      }
+      maps.push_back(gl);
+    }
+    lg::info("[enhanced] pbr: {} maps for the characters' animated textures", found);
+  }
+  return slot >= 0 && slot < (int)maps.size() ? maps[slot] : 0;
+}
+
 int enhanced_pbr_upload_next(LevelData& lev) {
   const size_t i = lev.enh_pbr.size();
   if (i >= lev.textures.size()) {
@@ -127,6 +191,7 @@ int enhanced_pbr_upload_next(LevelData& lev) {
     gl = upload(lev.enh_pbr_pending[i]);
   }
   lev.enh_pbr.push_back(gl);
+  g_by_tex[lev.textures[i]] = {gl, enhanced_char_material(lev.level->textures[i].debug_name)};
   if (lev.enh_pbr.size() == lev.textures.size() && lev.enh_pbr.size() >= lev.level->textures.size()) {
     std::vector<EnhPbrPixels>().swap(lev.enh_pbr_pending);
   }

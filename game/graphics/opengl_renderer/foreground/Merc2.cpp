@@ -12,6 +12,7 @@
 #include "game/graphics/opengl_renderer/EyeRenderer.h"
 #include "game/graphics/enhanced_state.h"
 #include "game/graphics/opengl_renderer/background/background_common.h"
+#include "game/graphics/opengl_renderer/foreground/EnhancedCloth.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedMaterials.h"
 
 #include "third-party/imgui/imgui.h"
@@ -663,6 +664,23 @@ void Merc2::handle_pc_model(const DmaTransfer& setup,
   }
   u32 lights = alloc_lights(current_lights);
   stats->num_lights++;
+  if (render_state->version == GameVersion::Jak3) {
+    // Enhanced: the character's place and key light, for the cloth it wears (EnhancedCloth.h). The
+    // model's own origin carried by a bone: near enough to tell the characters apart
+    for (int i = 0; i < bone_count; i++) {
+      const auto& t = skel_matrix_buffer[i].tmat[3];
+      const float d2 = t.x() * t.x() + t.y() * t.y() + t.z() * t.z();
+      if (d2 > 1.f && d2 < 1e14f) {
+        const auto& cl = current_lights;
+        enhanced_char_light_add(
+            render_state->frame_idx, math::Vector3f(t.x(), t.y(), t.z()),
+            math::Vector3f(cl.direction0.x(), cl.direction1.x(), cl.direction2.x()),
+            math::Vector3f(cl.color0.x(), cl.color0.y(), cl.color0.z()),
+            math::Vector3f(cl.ambient.x(), cl.ambient.y(), cl.ambient.z()));
+        break;
+      }
+    }
+  }
 
   u64 hash = fnv64(model->name);
   if (g_enhanced_casters.capture) {
@@ -1447,8 +1465,9 @@ void Merc2::do_draws(const Draw* draw_array,
   static const std::vector<std::pair<GLuint, u8>> no_relief;
   const auto& level_relief = remade_relief ? enhanced_level_relief(lev) : no_relief;
   // (else the HD texture's PBR map, EnhancedPbr.h: mode 3, normal and roughness)
-  const bool pbr_on = g_enhanced_pbr && !lev->enh_pbr.empty();
+  const bool pbr_on = g_enhanced_pbr;
   const bool relief_on = remade_relief || pbr_on;
+  static const EnhancedTune t_pbr_anim("pbr.anim_slots", 1.f);  // (0: test, none on Jak's skin and hair)
   GLuint last_relief = 0;
   glUniform1i(uniforms.enh_relief, 0);
   bool normal_vtx_buffer_bound = true;
@@ -1598,8 +1617,18 @@ void Merc2::do_draws(const Draw* draw_array,
           lev->enh_pbr[draw.texture]) {
         relief = {lev->enh_pbr[draw.texture], 3};
       }
+      // (Jak's own face, hair and arms: an animated texture, with its map by the slot's name)
+      if (!relief.first && pbr_on && draw.texture < 0 && (draw.texture & 0xffffff00) != 0xefffff00 &&
+          t_pbr_anim > 0.5f) {
+        const GLuint map = enhanced_pbr_anim_slot(render_state->version, -(draw.texture + 1));
+        if (map) {
+          relief = {map, 3};
+        }
+      }
       if (relief.first != last_relief) {
-        glUniform1i(uniforms.enh_relief, relief.second);
+        // (+4: a remade picture's own relief, which wins over the map; the light on it is still PBR)
+        glUniform1i(uniforms.enh_relief,
+                    relief.second && relief.second < 3 && pbr_on ? relief.second + 4 : relief.second);
         if (relief.first) {
           glActiveTexture(GL_TEXTURE1);
           glBindTexture(GL_TEXTURE_2D, relief.first);

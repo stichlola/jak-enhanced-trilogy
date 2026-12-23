@@ -32,7 +32,8 @@ uniform int enh_cloth;      // Enhanced: see-through cloth, shown as the game dr
 uniform float enh_char;     // Enhanced: strength of the relief and materials (0 = off, as without them)
 uniform int enh_mat;        // Enhanced: the part's material (EnhancedMaterials.h; 0 = as without it)
 uniform float enh_eye_lid;  // Enhanced: an eye's eyelid reaches down to this v of its texture (0 = open)
-uniform int enh_relief;     // Enhanced: tex_relief is 0 none, 1 a normal map, 2 a height map
+uniform int enh_relief;     // Enhanced: tex_relief is 0 none, 1 a normal map, 2 a height map,
+                            // 3 a PBR map; +4: 1 or 2 lit as PBR, with the material's own roughness
 
 const int MAT_SKIN = 1;
 const int MAT_HAIR = 2;
@@ -124,13 +125,14 @@ void main() {
   // derivative bump). World space, tilting the smooth normal by bump_g; each of the three heights is
   // its own fetch, so a pixel's slope isn't shared with its 2x2 block
   vec3 bump_g = vec3(0.0);
-  float pbr_r = -1.0;  // (the PBR map's roughness, 0.5 = the material's own; -1: none)
+  int relief = enh_relief & 3;
+  float pbr_r = enh_relief > 4 ? 0.5 : -1.0;  // (the PBR map's roughness, 0.5 = the material's own; -1: none)
   float nrm_len = length(vtx_nrm);
-  if (enh_char > 0.0 && (enh_mat > 0 || enh_relief != 0) && gfx_hack_no_tex == 0 && decal_enable == 0 &&
+  if (enh_char > 0.0 && (enh_mat > 0 || relief != 0) && gfx_hack_no_tex == 0 && decal_enable == 0 &&
       nrm_len > 0.1) {
     // (none far off, where it would only shimmer: 8 to 25 m. None at a cutout's edge either: its
     // see-through texels hold any color)
-    float k = enh_char * (enh_relief != 0 ? 1.0 : BUMP_K[enh_mat]) * (1.0 - smoothstep(32768.0, 102400.0, length(enh_pos))) *
+    float k = enh_char * (relief != 0 ? 1.0 : BUMP_K[enh_mat]) * (1.0 - smoothstep(32768.0, 102400.0, length(enh_pos))) *
               (ignore_alpha != 0 ? 1.0 : smoothstep(0.064, 0.2, T0.a));
     if (k > 0.001) {
       const vec3 lum = vec3(0.3, 0.59, 0.11);
@@ -139,10 +141,10 @@ void main() {
       vec3 r2 = cross(N, p_dx);
       float det = dot(p_dx, r1);
       if (abs(det) > 0.01) {
-        if (enh_relief == 1 || enh_relief == 3) {
+        if (relief == 1 || relief == 3) {
           // a normal map: the picture's axes on the surface (v runs down the picture, green up it)
           vec3 m = textureGrad(tex_relief, vtx_st, st_dx, st_dy).xyz * 2.0 - 1.0;
-          if (enh_relief == 3) {
+          if (relief == 3) {
             // (the HD texture's PBR map, EnhancedPbr.h: x, y, the roughness in b; z rebuilt, the
             // relief scaled by the part's material)
             pbr_r = m.z * 0.5 + 0.5;
@@ -157,7 +159,7 @@ void main() {
         } else {
           // the heights: the map's own, or the picture's brightness
           float h0, hx, hy;
-          if (enh_relief == 2) {
+          if (relief == 2) {
             h0 = textureGrad(tex_relief, vtx_st, st_dx, st_dy).r;
             hx = textureGrad(tex_relief, vtx_st + st_dx, st_dx, st_dy).r;
             hy = textureGrad(tex_relief, vtx_st + st_dy, st_dx, st_dy).r;
@@ -177,7 +179,7 @@ void main() {
         bump_g -= N * dot(bump_g, N);
         // (held back: at grazing angles a pixel spans so much that the slope explodes. A normal map
         // says outright how steep it means to be)
-        float g_max = enh_relief == 1 || enh_relief == 3 ? 1.5 : 0.6;
+        float g_max = relief == 1 || relief == 3 ? 1.5 : 0.6;
         float g_len = length(bump_g);
         if (g_len > g_max) {
           bump_g *= g_max / g_len;

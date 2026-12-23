@@ -647,6 +647,7 @@ void Loader::update(TexturePool& texture_pool) {
           }
           m_garbage_textures.push_back(tex);
         }
+        enhanced_pbr_forget(*lev);
         for (auto tex : lev->enh_pbr) {
           if (tex) {
             m_garbage_textures.push_back(tex);
@@ -740,6 +741,7 @@ void Loader::unload_level_data(const std::string& name, LevelData& lev, TextureP
     glDeleteTextures(1, &tex);
     enhanced_forget_texture(tex);
   }
+  enhanced_pbr_forget(lev);
   for (auto tex : lev.enh_pbr) {
     if (tex) {
       glDeleteTextures(1, &tex);
@@ -811,6 +813,7 @@ void Loader::do_reload_common(TexturePool& tex_pool) {
     glDeleteTextures(1, &tex);
     enhanced_forget_texture(tex);
   }
+  enhanced_pbr_forget(m_common_level);
   for (auto tex : m_common_level.enh_pbr) {
     if (tex) {
       glDeleteTextures(1, &tex);
