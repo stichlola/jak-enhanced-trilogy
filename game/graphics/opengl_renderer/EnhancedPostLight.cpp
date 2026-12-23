@@ -107,6 +107,27 @@ void EnhancedPost::update_scene() {
            ((m_zone > 0 && m_zone < (int)g_world.zones.size() &&
              g_world.zones[m_zone].name.rfind("haven", 0) == 0) ||
             level.rfind("was", 0) == 0);
+  // (Jak II: the city's districts and the stadium's square. "none" while a level loads: as it was.
+  // The rooms off a street: Jak counts as in one ("hiphog") from some 35 m before its door, so there
+  // the ceiling over him tells (the room's own, not the street's canopy), held for half a second)
+  if (g_game_version != GameVersion::Jak2) {
+    m_town_lights = g_game_version == GameVersion::Jak3;
+  } else if (!level.empty() && level != "none") {
+    static int turned = 0;
+    bool room = false;
+    for (const char* r : {"hiphog", "gungame", "vinroom", "onintent", "oracle", "hideout", "kiosk", "freehq"}) {
+      room = room || level == r;
+    }
+    bool want = level.rfind("cty", 0) == 0 || level == "stadium";
+    if (room) {
+      want = m_cover_room < 0.5f;
+    }
+    turned = want != m_town_lights ? turned + 1 : 0;
+    if (turned > (room ? 30 : 0)) {
+      m_town_lights = want;
+      turned = 0;
+    }
+  }
   // (Haven's far buildings take the night's made-up windows; Spargus' round adobe towers went striped)
   m_haven_windows = g_game_version == GameVersion::Jak3 && m_city && level.rfind("was", 0) != 0;
   // (the night's pale-ground press is for the slums' flagstones only: on every night level it took
@@ -562,7 +583,7 @@ void EnhancedPost::update_scene() {
   if (wet < 0.f) {
     wet = rain;
   }
-  // the streets damp at night without rain (Jak 3; world.json's weather "damp"): on some nights (the
+  // the streets damp at night without rain (Haven; world.json's weather "damp"): on some nights (the
   // evening's roll under the zone's chance) a town's level ground is damp in patches from nightfall
   // to dawn, the dew and the day's washing: darker, with a sheen, the lamps drawn out on it in long
   // streaks (the composite's town_glow.w). Only with the automatic weather (a preset is the same
@@ -575,7 +596,7 @@ void EnhancedPost::update_scene() {
   {
     static const EnhancedTune t_damp_on("damp.on", 1.f);
     const auto& w = zone.weather;
-    if (g_game_version == GameVersion::Jak3 && outdoors && (float)t_damp_on > 0.5f) {
+    if (m_town_lights && outdoors && (float)t_damp_on > 0.5f) {
       damp_zone = w.damp_chance > 0.f || (float)t_damp_test >= 0.f;
       if ((float)t_damp_test >= 0.f) {
         damp = std::min((float)t_damp_test, 1.f);

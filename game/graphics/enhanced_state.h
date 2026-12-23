@@ -219,6 +219,7 @@ struct EnhancedGlowSprites {
   int n[kMax];
   int count = 0;
   bool enabled = true;  // set by the post pass (its glow lights on)
+  bool signs = false;   // and the lit signs' lights (Jak 3; Jak II's streets, not in full daylight)
   // (Jak 1 runs the post pass before the sprite buckets: it reads the last frame's, kept here)
   float last_pos[kMax][3];
   float last_color[kMax][3];

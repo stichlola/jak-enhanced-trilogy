@@ -21,6 +21,7 @@ struct EnhancedGlowSource {
   float radius;     // game units
   float strength;   // light, before the settings
   u8 kind;          // the table entry's kind (EnhancedGlowKind)
+  bool night_only;  // no light at all in full daylight (Jak II's street lamps)
 };
 
 enum EnhancedGlowKind : u8 { kGlowLava = 0, kGlowEco = 1, kGlowCrystal = 2, kGlowLamp = 3, kGlowNeon = 4 };
@@ -30,7 +31,8 @@ enum EnhancedGlowKind : u8 { kGlowLava = 0, kGlowEco = 1, kGlowCrystal = 2, kGlo
 // triangles, bright color, share of near-white texels): finding the table's names.
 std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int game);
 
-// The signs. Haven's (Jak 3: the slums' posters and shop signs, the Baron's neon face, the Hip Hog's)
+// The signs. Haven's (the slums' posters and shop signs, the Baron's neon face, the Hip Hog's front; in
+// Jak II also the market's shop neons, the billboards, the Praxis sign and the news tickers)
 // are neither level geometry nor actors: flat turned sprites, a particle group each, of the pictures
 // in the "<level>-sprite" pages. The scan above keeps the glowing ones' color by name; the sprite
 // renderer hands over the quads it draws of them (enhanced_glow_sign_add), and once a frame they

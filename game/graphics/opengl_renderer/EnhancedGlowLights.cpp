@@ -30,6 +30,7 @@ struct GlowTex {
   float cell_m;
   float lift_m;
   float r = -1.f, g = 0.f, b = 0.f;
+  bool streets = false;  // Jak II's city streets only (their pages), and only at night
 };
 
 // (names found with JAK_ENHANCED_GLOW_DUMP=1; textures with any of kNever in their name never
@@ -79,6 +80,21 @@ const GlowTex kTable[] = {
     // lava (Jak II's and Jak 3's level textures keep "lava" for the lava itself)
     {1, "lava",              kGlowLava,    1.0f, 9.f, 7.f, 1.2f, 1.f, 0.42f, 0.12f},
     {2, "lava",              kGlowLava,    1.0f, 9.f, 7.f, 1.2f, 1.f, 0.42f, 0.12f},
+    // (Jak II's streets: the generic districts' yellow and blue lamps, the industrial bulges and
+    // warning lights, the farms' and the market's lamps, the palace's and the stadium's)
+    {1, "=city-light-yellow",        kGlowLamp, 0.4f,  4.f, 2.5f, 0.3f, -1.f, 0.f, 0.f, true},
+    {1, "=city-lamp-bluelight",      kGlowLamp, 0.45f, 5.f, 2.5f, 0.3f, -1.f, 0.f, 0.f, true},
+    {1, "light-self-illuminated",    kGlowLamp, 0.45f, 5.f, 3.f,  0.4f, -1.f, 0.f, 0.f, true},
+    {1, "=city-ind-redlight",        kGlowLamp, 0.4f,  4.f, 2.5f, 0.3f, -1.f, 0.f, 0.f, true},
+    {1, "=cty-ind-blue-light",       kGlowLamp, 0.4f,  4.f, 2.5f, 0.3f, -1.f, 0.f, 0.f, true},
+    {1, "=city-farm-lamp",           kGlowLamp, 0.45f, 5.f, 2.5f, 0.3f, -1.f, 0.f, 0.f, true},
+    {1, "=city-mark-ball-light",     kGlowLamp, 0.4f,  4.f, 2.5f, 0.3f, -1.f, 0.f, 0.f, true},
+    {1, "=city-mark-redlight",       kGlowLamp, 0.4f,  4.f, 2.5f, 0.3f, -1.f, 0.f, 0.f, true},
+    {1, "=citywide-stadium-lightbank", kGlowLamp, 0.5f, 7.f, 4.f, 0.4f, -1.f, 0.f, 0.f, true},
+    {1, "=ctyn-light-amber",         kGlowLamp, 0.45f, 5.f, 2.5f, 0.3f, -1.f, 0.f, 0.f, true},
+    {1, "=stdmb-light-05",           kGlowLamp, 0.45f, 5.f, 2.5f, 0.3f, -1.f, 0.f, 0.f, true},
+    {1, "=stdm-light-fix-a",         kGlowLamp, 0.45f, 5.f, 3.f,  0.4f, -1.f, 0.f, 0.f, true},
+    {1, "=stdm-redlight",            kGlowLamp, 0.4f,  4.f, 2.5f, 0.3f, -1.f, 0.f, 0.f, true},
 };
 // clang-format on
 
@@ -154,19 +170,33 @@ void boost_hue(float* color) {
   }
 }
 
-// the signs' pictures (Jak 3): the name's start, its end
+// the signs' pictures (Jak 3's, and Jak II's in the city's pages, "cty...": not the Hip Hog's room):
+// the name's start, its end
 struct SignTex {
+  int game;  // as GlowTex's
   const char* begin;
   const char* end;
 };
 const SignTex kSigns[] = {
-    {"sign-", ""},
-    {"baron-neon-", "-on"},  // (the tubes lit; the others are the dark glass)
-    {"hiphog-daxter-neon-on", ""},
-    {"hiphog-neon-clock", ""},
-    {"hiphog-exterior-", "-on"},  // (the Hip Hog's front in the port: its colored tubes)
-    {"city-mark-hangsign", ""},
+    {-1, "sign-", ""},
+    {-1, "baron-neon-", "-on"},  // (the tubes lit; the others are the dark glass)
+    {-1, "hiphog-daxter-neon-on", ""},
+    {-1, "hiphog-neon-clock", ""},
+    {-1, "hiphog-exterior-", "-on"},  // (the Hip Hog's front in the port: its colored tubes)
+    {2, "city-mark-hangsign", ""},
+    {1, "praxis-", "-on"},             // (the Praxis sign: its letters and bars)
+    {1, "ctygenb-ticker-backing", ""},  // (the news tickers' red panel; the letters run over it)
+    {1, "fish-on", ""},                // (the market's shops)
+    {1, "fresh-fish-on", ""},
+    {1, "rugs-on", ""},
+    {1, "rugs-rug", ""},
+    {1, "tools-neon-on", ""},
+    {1, "tools-neon-square", ""},
 };
+
+bool starts(const std::string& s, const char* with) {
+  return s.rfind(with, 0) == 0;
+}
 
 std::unordered_map<std::string, EnhancedSignPicture> g_sign_pictures;
 
@@ -352,15 +382,20 @@ std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int gam
   std::vector<int> entry(L.textures.size(), -1);
   for (size_t t = 0; t < L.textures.size(); t++) {
     const std::string n = lower(L.textures[t].debug_name);
-    if (game == 2) {
+    const std::string& tpage = L.textures[t].debug_tpage_name;
+    const bool streets = starts(tpage, "cty") || starts(tpage, "stadium-");
+    if (game == 2 || (game == 1 && streets)) {
       // (the signs' pictures, by page and name, no slash)
       for (const auto& sg : kSigns) {
+        if (sg.game >= 0 && sg.game != game) {
+          continue;
+        }
         const std::string end = sg.end;
         if (n.rfind(sg.begin, 0) != 0 ||
             (!end.empty() && (n.size() < end.size() || n.compare(n.size() - end.size(), end.size(), end) != 0))) {
           continue;
         }
-        const std::string page = L.textures[t].debug_tpage_name + L.textures[t].debug_name;
+        const std::string page = tpage + L.textures[t].debug_name;
         EnhancedSignPicture pic;
         float hot = 0.f, mean = 0.f;
         if (!g_sign_pictures.count(page) && bright_color(L.textures[t], pic.color, &hot, &mean)) {
@@ -386,7 +421,7 @@ std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int gam
     for (size_t e = 0; e < std::size(kTable); e++) {
       const char* pat = kTable[e].name;
       const bool hit = pat[0] == '=' ? n == pat + 1 : n.find(pat) != std::string::npos;
-      if ((kTable[e].game < 0 || kTable[e].game == game) && hit) {
+      if ((kTable[e].game < 0 || kTable[e].game == game) && hit && (streets || !kTable[e].streets)) {
         entry[t] = (int)e;
         break;
       }
@@ -545,6 +580,7 @@ std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int gam
     s.radius = g.radius_m * kM * std::clamp(size_k, 0.6f, 1.25f);
     s.strength = g.strength * size_k;
     s.kind = g.kind;
+    s.night_only = g.streets;
     out.push_back(s);
   }
   if (!out.empty() || dump) {
