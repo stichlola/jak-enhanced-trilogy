@@ -519,7 +519,7 @@ uniform float tune_rain_chars = 1.0;    // characters wet in the rain: darker, a
 uniform float tune_rain_chr_movie = 0.0; // the wet scenery's look (runs, glinting drops, puddles, splashes) on characters in cutscenes (0: none, 1: as in play)
 uniform vec2 tune_rain_chr_near = vec2(1.5, 3.0); // and in play nearer than this (m): it fades out from the second to the first
 uniform float tune_wet_deep = 0.6;      // wet level ground deeper in color at the same luma (0: off)
-uniform float tune_damp = 1.0;          // the streets damp at night without rain (Jak 3's Haven, town_glow.w): 0 off, 1 as the night has them
+uniform float tune_damp = 1.0;          // the streets damp at night without rain (Haven, town_glow.w): 0 off, 1 as the night has them
 uniform float tune_damp_refl = 0.4;     // ...how much of the street's surroundings their sheen mirrors at grazing angles (ground soaked by rain: 0.2)
 uniform float tune_damp_dbg = 0.0;      // test: 1 the damp patches blue, 2 red where their sheen is traced, 3 the streaks alone on black, 4 how many lamps a pixel's column of the screen takes (blue, 8 = full), 5 the sheen's trace as long as the rain's
 uniform float tune_streak = 2.0;        // the lamps drawn out in long streaks on damp ground, toward the eye (0: off)
@@ -5090,7 +5090,7 @@ void composite_unused() {
   float wet_flat = 0.0;  // level ground, where puddles stay after the rest has dried
   float wet_gloss = 1.0;  // how much of a sheen the rain gives it (wood and walls drink it, tfrag3.frag)
   vec3 wet_n = vec3(0.0);
-  // (the streets damp at night without rain, Jak 3's Haven on some nights: town_glow.w holds the
+  // (the streets damp at night without rain, Haven on some nights: town_glow.w holds the
   // night's patches, a whole number, plus how damp, under 1; 0 on a dry night. damp_px: this pixel's)
   float damp_lv = tune_damp > 0.0 ? fract(town_glow.w) * min(tune_damp, 1.0) : 0.0;
   float damp_px = 0.0;
