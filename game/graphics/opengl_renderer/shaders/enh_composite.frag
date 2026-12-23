@@ -243,7 +243,7 @@ const float WATER_DETAIL = 1.0;       // two fine drifting ripple octaves (5.5 a
 const float WATER_DETAIL_SPEED = 1.3; // their drift x
 const float WATER_SPARKLE = 1.0;      // the sun's glitter sharper where the fine ripples are steep
 const float WATER_SHORE_ANIM = 1.0;   // shore foam in bands running up the beach (0: still)
-const float WATER_EDGE_FADE = 0.08;    // a reflection that leaves the picture: what the env sample reads this near the picture's sides (of its width) gives way to the world's tone (dbg 72: the picture's edge instead, 73: where)
+const float WATER_EDGE_FADE = 0.08;    // a reflection that leaves the picture: what the env sample reads this near the picture's sides (of its width) gives way to the world's tone at most this near, see water_side_fade (dbg 72: the picture's edge instead, 73: where)
 const float WATER_CELL_EDGE_M = 4.0;  // m: the shallows fade to deep this far before the near sea's cells end (0: a hard line; dbg 69)
 uniform float tune_water_hour = 1.0;  // the water's body dims and tints with a low sun (0: fixed)
 uniform float tune_water_env_floor = 1.0;  // far sea under the horizon: the reflected ray's lift follows the calm mirror ray (0: a fixed 0.03, a flat band)
@@ -1625,6 +1625,21 @@ float sky_fill_at(vec3 w, vec3 n) {
 float water_top_reach(float tr, float te) {
   float c = 1.0 + tr * te;
   return c > 1e-3 ? 1.0 - smoothstep(0.84, 2.75, (tr - te) / c) : 0.0;
+}
+
+// Water: how much a reflection that reads the picture at x keeps by the picture's sides, where the
+// world's tone takes over. Level water mirrors what stands on its own column of the screen, only a
+// little further out the more the camera looks down: where that point is about as near the side as
+// the pixel itself, the picture holds it up to the very edge. 8% of the width there, whatever the
+// view, was a haze at both sides that ate the mirrored walls as the camera turned. The more the
+// reflection ends inside the picture, the wider the fade: no cut to be seen there.
+// tune_water_dbg 84: 8% everywhere, as before
+float water_side_fade(float x) {
+  float e = min(x, 1.0 - x);
+  float own = x < 0.5 ? tex_coord.x : 1.0 - tex_coord.x;
+  float w = abs(tune_water_dbg - 84.0) < 0.5 ? WATER_EDGE_FADE
+                                             : clamp(0.012 + 0.7 * (own - e), 0.012, WATER_EDGE_FADE);
+  return smoothstep(0.0, w, e);
 }
 
 // Water: our sky's share of what a reflection reads at a sky pixel of the game's picture (pic).
@@ -4322,7 +4337,7 @@ void composite_unused() {
       // (not the sky's own color that stands in where the ray lands on the near sea: that is
       // the world's already)
       if (!env_old && (refl_uv.x >= 0.0 || !env_near)) {
-        env_keep = smoothstep(0.0, WATER_EDGE_FADE, min(raw_uv.x, 1.0 - raw_uv.x));
+        env_keep = water_side_fade(raw_uv.x);
       }
     } else if (!env_old) {
       // Out of the picture. The old sample clamped the vanishing point to the picture's edge, x and
@@ -4339,7 +4354,7 @@ void composite_unused() {
       vec3 de = env_h + up_view * te;
       if (de.z > 1e-3 && te < env_tr) {
         vec2 euv = vec2(0.5 * proj.z * de.x / de.z + 0.5, 0.5 * env_ey + 0.5);
-        env_keep = smoothstep(0.0, WATER_EDGE_FADE, min(euv.x, 1.0 - euv.x));
+        env_keep = water_side_fade(euv.x);
         float up_k = water_top_reach(env_tr, te);
         float ed = textureLod(tex_T3, euv, 0.0).r;
         float efd = textureLod(tex_T6, euv, 0.0).r;
@@ -4394,7 +4409,7 @@ void composite_unused() {
         // (a hit on a surface's back, a dock's or a crate's top seen from below, mirrored the top
         // the screen shows there: rejected as for metal and glass, the march below looks on)
         vec2 edge = min(huv, 1.0 - huv);
-        ssr_hit = smoothstep(0.0, 0.08, edge.x) * smoothstep(0.0, 0.15, edge.y) *
+        ssr_hit = water_side_fade(huv.x) * smoothstep(0.0, 0.15, edge.y) *
                   (1.0 - smoothstep(0.75 * tune_hiz_range_m * 4096.0, tune_hiz_range_m * 4096.0, z));
         ssr = abs(tune_hiz_dbg - 2.0) < 0.5 ? vec3(1.0, 0.0, 1.0) : texture(tex_T0, huv).rgb;
         ssr_uv = huv;
@@ -4450,7 +4465,7 @@ void composite_unused() {
           // fade toward the screen's edges, wider at the top (where the reflected ray leaves the
           // picture it ends in a hard line otherwise)
           vec2 edge = min(quv, 1.0 - quv);
-          ssr_hit = smoothstep(0.0, 0.08, edge.x) * smoothstep(0.0, 0.15, edge.y) *
+          ssr_hit = water_side_fade(quv.x) * smoothstep(0.0, 0.15, edge.y) *
                     (1.0 - smoothstep(ssr_far * mix(0.625, 0.8, mirror_k), ssr_far, z));
           // (the mirror's picture wobbled by the ripples, mostly sideways)
           quv = clamp(quv + clamp(slope * vec2(0.15, 0.06), -0.015, 0.015) * mirror_k, 0.001, 0.999);
