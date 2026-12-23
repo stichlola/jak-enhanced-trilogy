@@ -135,48 +135,52 @@ void enhanced_pbr_forget(const LevelData& lev) {
   }
 }
 
-GLuint enhanced_pbr_anim_slot(GameVersion version, int slot) {
-  static std::vector<GLuint> maps;
-  static bool made = false;
-  if (version != GameVersion::Jak2 && version != GameVersion::Jak3) {
-    return 0;
+namespace {
+std::vector<GLuint> g_anim_slot_maps;
+bool g_anim_slots_made = false;
+}  // namespace
+
+void enhanced_pbr_load_anim_slots(GameVersion version) {
+  if (g_anim_slots_made || (version != GameVersion::Jak2 && version != GameVersion::Jak3)) {
+    return;
   }
-  if (!made) {
-    made = true;
-    read_index();
-    // (all at the first draw: a dozen small maps. The slot's picture has the maps of the picture it
-    // rests on, "<name>-norm"; the same one in every page that has it)
-    std::unordered_map<std::string, std::string> keys;
-    for (const auto& [name, key] : g_index) {
-      keys.try_emplace(name.substr(name.find('/') + 1), key);
-    }
-    int found = 0;
-    for (const auto& name : version == GameVersion::Jak2 ? jak2_animated_texture_slots()
-                                                         : jak3_animated_texture_slots()) {
-      GLuint gl = 0;
-      auto it = keys.find(name + "-norm");
-      if (it == keys.end()) {
-        it = keys.find(name);
-      }
-      if (it != keys.end() && enhanced_char_material(name) != kCharDefault) {
-        int w = 0, h = 0, n = 0;
-        u8* px = stbi_load((g_maps_dir / (it->second + ".png")).string().c_str(), &w, &h, &n, 4);
-        if (px) {
-          EnhPbrPixels p;
-          p.w = w;
-          p.h = h;
-          p.px.resize((size_t)w * h);
-          std::memcpy(p.px.data(), px, p.px.size() * 4);
-          stbi_image_free(px);
-          gl = upload(p);
-          found++;
-        }
-      }
-      maps.push_back(gl);
-    }
-    lg::info("[enhanced] pbr: {} maps for the characters' animated textures", found);
+  g_anim_slots_made = true;
+  read_index();
+  // (a dozen small maps. The slot's picture has the maps of the picture it rests on, "<name>-norm";
+  // the same one in every page that has it)
+  std::unordered_map<std::string, std::string> keys;
+  for (const auto& [name, key] : g_index) {
+    keys.try_emplace(name.substr(name.find('/') + 1), key);
   }
-  return slot >= 0 && slot < (int)maps.size() ? maps[slot] : 0;
+  int found = 0;
+  for (const auto& name : version == GameVersion::Jak2 ? jak2_animated_texture_slots()
+                                                       : jak3_animated_texture_slots()) {
+    GLuint gl = 0;
+    auto it = keys.find(name + "-norm");
+    if (it == keys.end()) {
+      it = keys.find(name);
+    }
+    if (it != keys.end() && enhanced_char_material(name) != kCharDefault) {
+      int w = 0, h = 0, n = 0;
+      u8* px = stbi_load((g_maps_dir / (it->second + ".png")).string().c_str(), &w, &h, &n, 4);
+      if (px) {
+        EnhPbrPixels p;
+        p.w = w;
+        p.h = h;
+        p.px.resize((size_t)w * h);
+        std::memcpy(p.px.data(), px, p.px.size() * 4);
+        stbi_image_free(px);
+        gl = upload(p);
+        found++;
+      }
+    }
+    g_anim_slot_maps.push_back(gl);
+  }
+  lg::info("[enhanced] pbr: {} maps for the characters' animated textures", found);
+}
+
+GLuint enhanced_pbr_anim_slot(int slot) {
+  return slot >= 0 && slot < (int)g_anim_slot_maps.size() ? g_anim_slot_maps[slot] : 0;
 }
 
 int enhanced_pbr_upload_next(LevelData& lev) {
