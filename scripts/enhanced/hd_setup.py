@@ -43,6 +43,10 @@ HD_VERSION = "2"
 HD_VERSIONS = {"jak1": "3", "jak2": "3", "jak3": "3"}
 
 
+# which textures pbr_maps.py gives maps to (2: the ones with a shine or holes in their alpha too)
+PBR_SET = "2"
+
+
 def hd_version(game):
     return HD_VERSIONS.get(game, HD_VERSION)
 
@@ -100,6 +104,23 @@ def outdated(game):
     return not stamp(game).exists() or stamp(game).read_text().strip() != hd_version(game)
 
 
+def refresh_maps(games):
+    """The normal and roughness maps an older pbr_maps.py left out, for games whose HD textures stay as
+    they are: a minute on the CPU, from the pictures already here. Never stops the game from starting"""
+    for game in games:
+        made = ROOT / "out/enhanced/pbr" / game / "set.txt"
+        if outdated(game) or not stamp(game).exists() or (made.exists() and made.read_text().strip() == PBR_SET):
+            continue
+        if not (ROOT / "out/enhanced-upscale-cache").is_dir():
+            continue
+        print(f"[{game}] making the missing normal and roughness maps...", flush=True)
+        try:
+            run(sys.executable, HERE / "pbr_maps.py", "--game", game)
+            made.write_text(PBR_SET)
+        except (subprocess.CalledProcessError, OSError) as e:
+            print(f"[{game}] the maps stay as they are ({e})")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--games", nargs="+", default=["jak1", "jak2", "jak3"])
@@ -110,6 +131,7 @@ def main():
 
     hidden = bool(os.environ.get("JAK_ENHANCED_HIDDEN"))  # the launcher's window shows "@@step" lines
     if args.refresh:
+        refresh_maps(args.games)
         args.games = [game for game in args.games if outdated(game)]
         if not args.games:
             return 0
@@ -186,6 +208,7 @@ def main():
         # (the normal and roughness maps from the 4x pictures, on the CPU: a few minutes)
         print(f"[{game}] making the normal and roughness maps...", flush=True)
         run(sys.executable, HERE / "pbr_maps.py", "--game", game, span=(at(0.76), at(0.8)))
+        (ROOT / "out/enhanced/pbr" / game / "set.txt").write_text(PBR_SET)
         run(sys.executable, HERE / "hd_textures.py", "--game", game, "--hud", span=(at(0.8), at(0.85)))
         print(f"[{game}] extracting the levels again with the HD textures...", flush=True)
         # (Jak 3: the levels' models ripped too, *-lod0.glb: the editor makes the game's own models from them)
