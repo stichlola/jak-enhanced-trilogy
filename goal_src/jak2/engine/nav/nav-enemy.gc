@@ -1294,6 +1294,10 @@
   )
 
 (defbehavior nav-enemy-simple-post nav-enemy ()
+  ;; Enhanced: a corpse with a physical ragdoll (enhanced-ragdoll.gc)
+  (if (rd-post)
+      (return #f)
+      )
   (common-post self)
   (update-transforms (-> self root))
   0

@@ -439,6 +439,7 @@
   "rigid-body-h.o"
   "damage-number.o" ;; added
   "statistics.o" ;; added
+  "enhanced-ragdoll.o" ;; Enhanced: physical ragdolls of the killed
   "enemy.o"
   "nav-enemy.o"
   "base-plat.o"

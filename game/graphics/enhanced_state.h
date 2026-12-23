@@ -333,7 +333,7 @@ struct EnhancedMenu {
   // Jak 3: Catmull-Rom between animation keys (pc-enhanced-smooth-anim?, process-request! in
   // joint.gc); JAK_ENHANCED_SMOOTH_ANIM=0|1 wins over the menu
   std::atomic<bool> smooth_anim = true;
-  // Jak 3: more physical ragdolls (pc-enhanced-ragdoll?, engine/physics/ragdoll.gc);
+  // Jak II and 3: physical ragdolls (pc-enhanced-ragdoll?, engine/physics/enhanced-ragdoll.gc);
   // JAK_ENHANCED_RAGDOLL=0|1 wins over the menu
   std::atomic<bool> ragdoll = true;
   // Jak 3: the character drawn in Jak's place, an index in kEnhancedCharacterTable (enhanced-player.gc
