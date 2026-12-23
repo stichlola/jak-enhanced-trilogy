@@ -13,7 +13,8 @@ contrast, so the shader's strength per material class means the same on every te
 the picture is busy and in its dark hollows, smoother on the raised plain parts.
 index.txt lists "<tpage>/<name> <key>" for every texture that has one (texture names aren't unique:
 the game also checks the map's size against the texture's). Done in parallel on the CPU, cached by
-key: re-runs only make new ones. Prints 'pbr X/Y' as it goes (hd_setup.py's bar reads it).
+key: re-runs only make new ones, and a map already there stays in the index when its 4x picture is no
+longer in the cache (cleaned, or partial). Prints 'pbr X/Y' as it goes (hd_setup.py's bar reads it).
 """
 
 import argparse
@@ -31,6 +32,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import hd_textures as hd  # noqa: E402  (the same textures, the same keys)
 
 VERSION = 1  # (bump when the maps change: older ones are made again)
+# a level's texture with some alpha that is water or glass by its name: drawn blended, its map does nothing
+SEE_THROUGH = re.compile(r"water|glass|window", re.IGNORECASE)
 
 
 def make_map(src, dst, scale):
@@ -113,13 +116,10 @@ def main():
     # (the model too: maps made from another model's pictures are made again)
     stamp = f"v{VERSION}-s{args.scale:g}" + ("" if args.model == "realesrgan-x4plus" else f"-{args.model}")
     stamp_file = maps / "version.txt"
-    if not stamp_file.exists() or stamp_file.read_text().strip() != stamp:
-        for old in maps.glob("*.png"):
-            old.unlink()
-        stamp_file.write_text(stamp)
+    outdated = not stamp_file.exists() or stamp_file.read_text().strip() != stamp
 
     import hashlib
-    index, src, solid = {}, {}, {}
+    index, src, lowest = {}, {}, {}
     for tpage in sorted(p for p in dump.iterdir() if p.is_dir()):
         if skip.search(tpage.name):
             continue
@@ -132,19 +132,28 @@ def main():
                 continue
             key = hashlib.sha1(data).hexdigest()
             if (cache_alpha / f"{key}.png").exists():
-                if "pris" not in tpage.name:
-                    # (a level's: the solid ones with a shine in their alpha; not the cutouts, leaves,
-                    # stains and glass, which draw blended or with holes)
-                    if key not in solid:
-                        solid[key] = int(np.asarray(Image.open(png).convert("RGBA"))[..., 3].min()) >= 0x26
-                    if not solid[key]:
-                        continue
-                src[key] = cache_alpha / f"{key}.png"
+                picture = cache_alpha / f"{key}.png"
             elif (cache / f"{key}.png").exists():
-                src[key] = cache / f"{key}.png"
+                picture = cache / f"{key}.png"
+            elif (maps / f"{key}.png").exists():
+                picture = None  # (its map is made, the 4x picture gone since: it stays)
             else:
                 continue
+            if "pris" not in tpage.name and (picture is None or picture.parent == cache_alpha):
+                # (a level's: the solid ones with a shine in their alpha; not the cutouts, leaves and
+                # stains, which draw blended or with holes, nor water and glass, see-through all over)
+                if key not in lowest:
+                    lowest[key] = int(np.asarray(Image.open(png).convert("RGBA"))[..., 3].min())
+                if lowest[key] < 0x26 or (lowest[key] < 120 and SEE_THROUGH.search(png.stem)):
+                    continue
+            if picture:
+                src[key] = picture
             index[f"{tpage.name}/{png.stem}"] = key
+    if outdated:
+        # (only the ones that can be made again: the others are better old than missing)
+        for key in src:
+            (maps / f"{key}.png").unlink(missing_ok=True)
+        stamp_file.write_text(stamp)
     keys = sorted(set(index.values()))
     if args.limit:
         keys = keys[:args.limit]

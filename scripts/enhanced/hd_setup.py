@@ -107,17 +107,29 @@ def outdated(game):
 def refresh_maps(games):
     """The normal and roughness maps an older pbr_maps.py left out, for games whose HD textures stay as
     they are: a minute on the CPU, from the pictures already here. Never stops the game from starting"""
+    hidden = bool(os.environ.get("JAK_ENHANCED_HIDDEN"))
     for game in games:
         made = ROOT / "out/enhanced/pbr" / game / "set.txt"
+        index = made.with_name("index.txt")
         if outdated(game) or not stamp(game).exists() or (made.exists() and made.read_text().strip() == PBR_SET):
             continue
-        if not (ROOT / "out/enhanced-upscale-cache").is_dir():
-            continue
-        print(f"[{game}] making the missing normal and roughness maps...", flush=True)
         try:
+            from hd_textures import CACHE, default_model
+            model = default_model(game)
+            # (the 4x pictures deleted since, or another model's: nothing to make the maps from)
+            if not all((CACHE / folder).is_dir() for folder in (model, f"{model}-alpha3")):
+                continue
+            text = f"{game.replace('jak', 'Jak ')}: making the missing normal and roughness maps, about a minute."
+            print(f"@@step {text}" if hidden else text, flush=True)
+            before = index.read_text() if index.exists() else ""
             run(sys.executable, HERE / "pbr_maps.py", "--game", game)
+            if len(index.read_text().split()) < len(before.split()):
+                # (not all the textures' dump is here any more: the old list, and another try next time)
+                index.write_text(before)
+                print(f"[{game}] fewer maps than before: the list stays as it was")
+                continue
             made.write_text(PBR_SET)
-        except (subprocess.CalledProcessError, OSError) as e:
+        except (subprocess.CalledProcessError, OSError, ImportError) as e:
             print(f"[{game}] the maps stay as they are ({e})")
 
 
