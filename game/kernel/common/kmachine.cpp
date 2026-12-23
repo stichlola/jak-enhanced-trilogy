@@ -1569,8 +1569,8 @@ u64 pc_enhanced_smooth_anim() {
   return bool_to_symbol(g_enhanced_menu.smooth_anim);
 }
 
-// Enhanced: Jak 3's more physical ragdolls (engine/physics/ragdoll.gc), the menu's "Physical
-// ragdolls"; JAK_ENHANCED_RAGDOLL=0|1 wins over it
+// Enhanced: Jak II's and Jak 3's physical ragdolls (engine/physics/enhanced-ragdoll.gc), the menu's
+// "Physical ragdolls"; JAK_ENHANCED_RAGDOLL=0|1 wins over it
 u64 pc_enhanced_ragdoll() {
   static const char* env = std::getenv("JAK_ENHANCED_RAGDOLL");
   if (env && *env) {

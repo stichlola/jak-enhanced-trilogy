@@ -775,15 +775,22 @@ void EnhancedPost::draw_menu() {
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Characters move on curves between the animations' keys instead of straight lines");
       }
+    }
+    // (Jak 1 has no ragdolls)
+    if (g_game_version != GameVersion::Jak1) {
       bool ragdoll = g_enhanced_menu.ragdoll;
       if (menu_toggle("Physical ragdolls", &ragdoll)) {
         g_enhanced_menu.ragdoll = ragdoll;
       }
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
-            "Bodies hit or killed take the blow where it lands, fold at the joints and settle on the ground.\n"
-            "Off: the game's own ragdolls");
+            jak3 ? "Bodies hit or killed take the blow where it lands, fold at the joints and settle on the ground.\n"
+                   "Off: the game's own ragdolls"
+                 : "Guards and metal heads killed take the blow where it lands, fold at the joints and settle on\n"
+                   "the ground. Off: the game's own death animations");
       }
+    }
+    if (jak3) {
       int character = g_enhanced_menu.player;
       if (ImGui::Combo(
               "Character", &character,
