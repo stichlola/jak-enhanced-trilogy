@@ -464,6 +464,20 @@ walked from the hips, no masses, limits as springs) are simulated by a position 
   frogs beyond 12 play their death animation. About 0.05 ms a body a frame.
 - `*rd-force*` 0 menu, 1 on, 2 off, live from the REPL.
 
+### Physical ragdolls (Jak II, `engine/physics/enhanced-ragdoll.gc`)
+
+The same menu switch and variable. Jak II has no ragdolls of its own, so this is the solver alone, on a pool of bodies in
+global memory (about 280 KB with the setups; nothing on the process heaps).
+
+- Only for the killed: city guards, level guards and the metal heads with arms and legs (`rd-type?`). The rest, a
+  13th body at once, an enemy not drawn, or the switch off: the game's own death, unchanged.
+- The setup comes from the skeleton's bind pose and joint names, once per type. The speed is the game's own knock-back.
+- Hooks in `enemy.gc` (`knocked`, `die`, `die-falling`: enter, code, post) and `crimson-guard-level.gc`. When the body lies
+  still it fades with the game's death effect, which brings the drop, the count and the scripts ('death-start), then
+  'death-end and `cleanup-for-death` as ever.
+- The timeline runs in the post (`rd-timeline!`): a process keeps only 256 bytes of stack while suspended, so a `suspend`
+  under one more function call from a state's `:code` overflows it on some enemies (metalmonk).
+
 ## Known issues
 
 - Water and PBR (metal/glass) reflections and refraction: fewer artifacts than before, but still
