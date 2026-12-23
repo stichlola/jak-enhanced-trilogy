@@ -40,12 +40,16 @@ def make_map(src, dst, scale):
     img = img.resize((w, h), Image.BOX)
     a = np.asarray(img).astype(np.float32) / 255.0
     lum = a[..., 0] * 0.3 + a[..., 1] * 0.59 + a[..., 2] * 0.11
-    # (a cutout's see-through texels hold any color: their brightness isn't shape)
-    alpha = a[..., 3]
-    if alpha.min() < 0.45:
-        mean = float((lum * alpha).sum() / max(alpha.sum(), 1.0))
-        lum = lum * alpha + mean * (1.0 - alpha)
     big = max(2.0, min(w, h) / 16.0)
+    # (a cutout's see-through texels hold any color: their brightness isn't shape. They take what's
+    # around them, so its edge isn't a step. Only the wholly see-through: a character's alpha is most
+    # often how much it shines (armor, hair, fur: 10 to 100 of 128 all over), and it's as solid there)
+    seen = np.clip((a[..., 3] * 255.0 - 4.0) / 8.0, 0.0, 1.0)
+    if seen.min() < 1.0:
+        near = ndimage.gaussian_filter(seen, big, mode="wrap")
+        mean = float((lum * seen).sum() / max(seen.sum(), 1.0))
+        fill = (ndimage.gaussian_filter(lum * seen, big, mode="wrap") + mean * 1e-3) / (near + 1e-3)
+        lum = lum * seen + fill * (1.0 - seen)
     fine = ndimage.gaussian_filter(lum, 0.6, mode="wrap")
     height = fine - ndimage.gaussian_filter(lum, big, mode="wrap")
     # a common contrast: the spread of the detail set to 1 (a flat texture stays nearly flat)
@@ -100,6 +104,9 @@ def main():
     dump = hd.find_dump(args.game)
     skip = re.compile(hd.EXCLUDE)
     cache = hd.CACHE / args.model
+    # (the translucent ones, given back their alpha: hd_textures.py keeps them apart. In Jak 2 and 3
+    # that's every shining part of a character, not only cutouts)
+    cache_alpha = hd.CACHE / f"{args.model}-alpha3"
     out = args.out or ROOT / "out" / "enhanced" / "pbr" / args.game
     maps = out / "maps"
     maps.mkdir(parents=True, exist_ok=True)
@@ -112,7 +119,7 @@ def main():
         stamp_file.write_text(stamp)
 
     import hashlib
-    index = {}
+    index, src, solid = {}, {}, {}
     for tpage in sorted(p for p in dump.iterdir() if p.is_dir()):
         if skip.search(tpage.name):
             continue
@@ -124,12 +131,24 @@ def main():
             if min(w, h) < args.min_size or max(w, h) > args.max_size:
                 continue
             key = hashlib.sha1(data).hexdigest()
-            if (cache / f"{key}.png").exists():
-                index[f"{tpage.name}/{png.stem}"] = key
+            if (cache_alpha / f"{key}.png").exists():
+                if "pris" not in tpage.name:
+                    # (a level's: the solid ones with a shine in their alpha; not the cutouts, leaves,
+                    # stains and glass, which draw blended or with holes)
+                    if key not in solid:
+                        solid[key] = int(np.asarray(Image.open(png).convert("RGBA"))[..., 3].min()) >= 0x26
+                    if not solid[key]:
+                        continue
+                src[key] = cache_alpha / f"{key}.png"
+            elif (cache / f"{key}.png").exists():
+                src[key] = cache / f"{key}.png"
+            else:
+                continue
+            index[f"{tpage.name}/{png.stem}"] = key
     keys = sorted(set(index.values()))
     if args.limit:
         keys = keys[:args.limit]
-    todo = [(cache / f"{k}.png", maps / f"{k}.png", args.scale) for k in keys if not (maps / f"{k}.png").exists()]
+    todo = [(src[k], maps / f"{k}.png", args.scale) for k in keys if not (maps / f"{k}.png").exists()]
     print(f"pbr maps: {len(index)} textures, {len(keys)} pictures, {len(todo)} to make", flush=True)
     done = 0
     errors = []

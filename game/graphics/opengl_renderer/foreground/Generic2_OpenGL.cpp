@@ -2,6 +2,9 @@
 
 #include "Generic2.h"
 #include "game/graphics/opengl_renderer/EnhancedPost.h"
+#include "game/graphics/opengl_renderer/EnhancedTune.h"
+#include "game/graphics/opengl_renderer/foreground/EnhancedCloth.h"
+#include "game/graphics/opengl_renderer/loader/EnhancedMaterials.h"
 #include "game/graphics/enhanced_state.h"
 #include "game/graphics/gfx.h"
 
@@ -57,6 +60,11 @@ void Generic2::opengl_setup(ShaderLibrary& shaders) {
                          (void*)offsetof(Vertex, tex_unit)  // offset in array
   );
 
+  // Enhanced: the cloth's normal
+  glEnableVertexAttribArray(4);
+  glVertexAttribPointer(4, 4, GL_INT_2_10_10_10_REV, GL_TRUE, sizeof(Vertex),
+                        (void*)offsetof(Vertex, enh_nrm));
+
   glBindBuffer(GL_ARRAY_BUFFER, 0);
   glBindVertexArray(0);
 
@@ -79,6 +87,16 @@ void Generic2::opengl_setup(ShaderLibrary& shaders) {
   m_ogl.use_full_matrix = glGetUniformLocation(id, "use_full_matrix");
   m_ogl.full_matrix = glGetUniformLocation(id, "full_matrix");
   m_ogl.enh_cloth = glGetUniformLocation(id, "enh_cloth");
+  m_ogl.enh_cloth_tag = glGetUniformLocation(id, "enh_cloth_tag");
+  m_ogl.enh_cam_pos = glGetUniformLocation(id, "enh_cam_pos");
+  m_ogl.enh_key_dir = glGetUniformLocation(id, "enh_key_dir");
+  m_ogl.enh_key_color = glGetUniformLocation(id, "enh_key_color");
+  m_ogl.enh_ambient = glGetUniformLocation(id, "enh_ambient");
+  m_ogl.enh_rim_spec = glGetUniformLocation(id, "enh_rim_spec");
+  m_ogl.enh_char = glGetUniformLocation(id, "enh_char");
+  m_ogl.enh_mat = glGetUniformLocation(id, "enh_mat");
+  m_ogl.enh_relief = glGetUniformLocation(id, "enh_relief");
+  glUniform1i(glGetUniformLocation(id, "tex_relief"), 1);  // (texture unit 1, as merc2.frag's)
 }
 
 void Generic2::opengl_cleanup() {
@@ -214,8 +232,8 @@ void Generic2::setup_opengl_for_draw_mode(const DrawMode& draw_mode,
                            normals_on && !opaque_blend;
   // the cloth marks itself in the normal target (the composite shows it as the game draws it, one
   // face seen from both sides); the rest of generic leaves the normals alone
-  const bool cloth = normals_on && m_enh_mode == Mode::PRIM && opaque_blend &&
-                     draw_mode.get_depth_write_enable();
+  // (1: only marked; enh_setup_cloth makes it 2, shaded as the body, where it can)
+  const bool cloth = enh_is_cloth(draw_mode);
   glUniform1i(m_ogl.enh_cloth, cloth ? 1 : 0);
   if (normals_on) {
     glColorMaski(1, cloth, cloth, cloth, cloth);
@@ -232,6 +250,81 @@ void Generic2::setup_opengl_for_draw_mode(const DrawMode& draw_mode,
   glUniform4f(m_ogl.fog_color, render_state->fog_color[0] / 255.f,
               render_state->fog_color[1] / 255.f, render_state->fog_color[2] / 255.f,
               render_state->fog_intensity / 255);
+}
+
+bool Generic2::enh_is_cloth(const DrawMode& mode) const {
+  return m_enh_mode == Mode::PRIM && g_enhanced_normals.enabled && g_enhanced_normals.fbo &&
+         mode.get_alpha_blend() == DrawMode::AlphaBlend::SRC_SRC_SRC_SRC &&
+         mode.get_depth_write_enable();
+}
+
+namespace {
+// 0: the cloth as the game draws it, only marked; 1: true PBR as the body's, the post leaving it alone
+// as before; 2: and the post lights it as the body too (it has a depth, and now real normals)
+const EnhancedTune t_pbr_cloth("pbr.cloth", 2.f);
+
+bool cloth_pbr_on() {
+  return g_enhanced_pbr && g_enhanced_merc.enabled && g_enhanced_camera.valid && t_pbr_cloth > 0.5f;
+}
+}  // namespace
+
+// before the vertices go up: the normals of the cloth among them
+void Generic2::enh_cloth_normals() {
+  if (m_enh_mode != Mode::PRIM || !m_drawing_config.uses_full_matrix || !cloth_pbr_on()) {
+    return;
+  }
+  for (u32 i = 0; i < m_next_free_bucket; i++) {
+    auto& bucket = m_buckets[i];
+    if (enh_is_cloth(m_adgifs[bucket.start].mode)) {
+      bucket.enh_center = enhanced_strip_normals(
+          &m_indices[bucket.idx_idx], bucket.idx_count,
+          (const u8*)m_verts.data() + offsetof(Vertex, xyz),
+          (u8*)m_verts.data() + offsetof(Vertex, enh_nrm), sizeof(Vertex));
+    }
+  }
+}
+
+void Generic2::enh_setup_cloth(const Bucket& bucket,
+                               const Adgif& first,
+                               SharedRenderState* render_state) {
+  if (!enh_is_cloth(first.mode) || !m_drawing_config.uses_full_matrix || !cloth_pbr_on()) {
+    return;
+  }
+  const auto* light = enhanced_char_light_near(render_state->frame_idx, bucket.enh_center);
+  if (!light) {
+    return;
+  }
+  const u32 tbp = first.tbp & 0x7fff;
+  const auto tex = (first.tbp & 0x8000) ? render_state->texture_pool->lookup_mt4hh(tbp)
+                                        : render_state->texture_pool->lookup(tbp);
+  const EnhancedTexPbr* pbr = tex ? enhanced_pbr_of((GLuint)*tex) : nullptr;
+  glUniform1i(m_ogl.enh_cloth, 2);
+  // (0.45: a character to the composite; 0.52: see-through cloth, shown as the game draws it)
+  glUniform1f(m_ogl.enh_cloth_tag, t_pbr_cloth > 1.5f ? 0.45f : 0.52f);
+  glUniform3f(m_ogl.enh_cam_pos, g_enhanced_camera.trans[0], g_enhanced_camera.trans[1],
+              g_enhanced_camera.trans[2]);
+  glUniform3fv(m_ogl.enh_key_dir, 1, light->key_dir.data());
+  glUniform3fv(m_ogl.enh_key_color, 1, light->key_color.data());
+  glUniform3fv(m_ogl.enh_ambient, 1, light->ambient.data());
+  glUniform2f(m_ogl.enh_rim_spec, g_enhanced_merc.rim, g_enhanced_merc.spec);
+  glUniform1f(m_ogl.enh_char, g_enhanced_char_detail.load());
+  // (cloth even where its texture's name doesn't say so: that's what is simulated)
+  const int mat = pbr && pbr->char_mat != kCharDefault ? pbr->char_mat : (int)kCharCloth;
+  glUniform1i(m_ogl.enh_mat, mat);
+  glUniform1i(m_ogl.enh_relief, pbr && pbr->map ? 1 : 0);
+  if (pbr && pbr->map) {
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, pbr->map);
+    glActiveTexture(GL_TEXTURE0);
+  }
+  // (in the log, the first few: a cloth without its map, or lit by the wrong character)
+  static int logged = 0;
+  if (logged < 8) {
+    logged++;
+    lg::info("[enhanced] cloth pbr: {} indices, material {}, map {}, {:.1f} m from its wearer",
+             bucket.idx_count, mat, pbr && pbr->map ? "yes" : "no",
+             (light->pos - bucket.enh_center).length() / 4096.f);
+  }
 }
 
 void Generic2::setup_opengl_tex(u16 unit,
@@ -300,6 +393,7 @@ void Generic2::do_draws_for_alpha(SharedRenderState* render_state,
       setup_opengl_for_draw_mode(first.mode, first.fix, render_state);
       setup_opengl_tex(0, first.tbp, first.mode.get_filt_enable(), first.mode.get_clamp_s_enable(),
                        first.mode.get_clamp_t_enable(), render_state);
+      enh_setup_cloth(bucket, first, render_state);
       glDrawElements(GL_TRIANGLE_STRIP, bucket.idx_count, GL_UNSIGNED_INT,
                      (void*)(sizeof(u32) * bucket.idx_idx));
       prof.add_draw_call();
@@ -316,6 +410,8 @@ void Generic2::do_hud_draws(SharedRenderState* render_state, ScopedProfilerNode&
       setup_opengl_for_draw_mode(first.mode, first.fix, render_state);
       setup_opengl_tex(0, first.tbp, first.mode.get_filt_enable(), first.mode.get_clamp_s_enable(),
                        first.mode.get_clamp_t_enable(), render_state);
+      // (the simulated cloth comes here: process_matrices takes its full matrix for the hud's)
+      enh_setup_cloth(bucket, first, render_state);
       glDrawElements(GL_TRIANGLE_STRIP, bucket.idx_count, GL_UNSIGNED_INT,
                      (void*)(sizeof(u32) * bucket.idx_idx));
       prof.add_draw_call();
@@ -332,6 +428,7 @@ void Generic2::do_draws(SharedRenderState* render_state, ScopedProfilerNode& pro
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_ogl.index_buffer);
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, m_next_free_idx * sizeof(u32), m_indices.data(),
                GL_STREAM_DRAW);
+  enh_cloth_normals();
   glBufferData(GL_ARRAY_BUFFER, m_next_free_vert * sizeof(Vertex), m_verts.data(), GL_STREAM_DRAW);
 
   glEnable(GL_PRIMITIVE_RESTART);

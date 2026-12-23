@@ -107,6 +107,7 @@ set(RUNTIME_SOURCE
         graphics/opengl_renderer/EnhancedGlowLights.cpp
         graphics/opengl_renderer/loader/EnhancedMapTextures.cpp
         graphics/opengl_renderer/loader/EnhancedPbr.cpp
+        graphics/opengl_renderer/foreground/EnhancedCloth.cpp
         graphics/opengl_renderer/loader/EnhancedDetail.cpp
         graphics/opengl_renderer/SlowTimeEffect.cpp
         graphics/opengl_renderer/sprite/GlowRenderer.cpp

@@ -33,11 +33,13 @@ class Generic2 {
     u8 flags;
     u8 adc;
     u8 pad0;
-    u32 pad1;
+    u32 enh_nrm;  // Enhanced: the cloth's smooth normal, 10 10 10 2 (unset elsewhere)
   };
   static_assert(sizeof(Vertex) == 32);
 
  private:
+  struct Adgif;
+  struct Bucket;
   void determine_draw_modes(bool enable_at, bool default_fog);
   void build_index_buffer();
   void link_adgifs_back_to_frags();
@@ -65,6 +67,11 @@ class Generic2 {
   void setup_opengl_for_draw_mode(const DrawMode& draw_mode,
                                   u8 fix,
                                   SharedRenderState* render_state);
+
+  // Enhanced: Jak 3's simulated cloth, shaded as the body it's on (EnhancedCloth.h)
+  bool enh_is_cloth(const DrawMode& mode) const;
+  void enh_cloth_normals();
+  void enh_setup_cloth(const Bucket& bucket, const Adgif& first, SharedRenderState* render_state);
 
   void setup_opengl_tex(u16 unit,
                         u16 tbp,
@@ -156,6 +163,7 @@ class Generic2 {
     u32 idx_count;
 
     u32 tri_count;  // just for debug
+    math::Vector3f enh_center;  // Enhanced: of a cloth's vertices (world)
   };
 
   u32 handle_fragments_after_unpack_v4_32(const u8* data,
@@ -211,7 +219,8 @@ class Generic2 {
         hvdf_offset, use_full_matrix, full_matrix;
     GLuint gfx_hack_no_tex;
     GLuint warp_sample_mode;
-    GLuint enh_cloth;
+    GLint enh_cloth, enh_cloth_tag, enh_cam_pos, enh_key_dir, enh_key_color, enh_ambient,
+        enh_rim_spec, enh_char, enh_mat, enh_relief;
   } m_ogl;
 
   bool m_empty = false;

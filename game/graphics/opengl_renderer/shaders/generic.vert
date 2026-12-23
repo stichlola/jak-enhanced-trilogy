@@ -5,6 +5,12 @@ layout (location = 1) in vec4 rgba_in;
 layout (location = 2) in vec2 tex_coord_in;
 layout (location = 3) in uvec4 byte_info;
 
+layout (location = 4) in vec4 enh_nrm_in;  // Enhanced: the cloth's smooth normal (world; set for it alone)
+
+uniform vec3 enh_cam_pos;
+out vec3 enh_pos;  // Enhanced: world offset from the camera, for the cloth
+out vec3 enh_nrm;
+
 uniform float mat_32;
 uniform vec3 fog_constants;
 uniform vec4 scale;
@@ -98,4 +104,6 @@ void main() {
 
   fragment_color = vec4(rgba_in.rgb, rgba_in.a * 2);
   tex_info = byte_info.xy;
+  enh_pos = position_in - enh_cam_pos;
+  enh_nrm = enh_nrm_in.xyz;
 }
