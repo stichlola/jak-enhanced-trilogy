@@ -3422,6 +3422,13 @@
 (defstate die-falling (crimson-guard-level)
   :virtual #t
   :code (behavior ()
+    (when (rd-dying? self) ;; Enhanced: its ragdoll does it (enhanced-ragdoll.gc)
+      (while (rd-dying? self)
+        (suspend)
+        )
+      (cleanup-for-death self)
+      (return #f)
+      )
     (cond
       ((enemy-method-133 self)
        (ja-channel-push! 1 (seconds 0.2))
