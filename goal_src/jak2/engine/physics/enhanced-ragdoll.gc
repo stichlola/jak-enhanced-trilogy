@@ -513,12 +513,11 @@
   )
 
 (defun rd-type? ((proc process))
-  "Those whose skeleton and size suit it"
+  "Those whose skeleton and size suit it, each seen dying in the game. Not yet tried, so left with the game's
+   own death: pipe-grunt, centurion, predator, rapid-gunner, shield-gunner, monster-frog and the city's
+   metalhead-grunt and metalhead-predator."
   (case (-> proc type symbol)
-    (('crimson-guard 'crimson-guard-level
-      'grunt 'pipe-grunt 'metalhead-grunt 'metalmonk 'fodder 'centurion 'grenadier 'hopper 'amphibian
-      'predator 'metalhead-predator 'juicer 'rapid-gunner 'shield-gunner 'monster-frog
-      )
+    (('crimson-guard 'crimson-guard-level 'grunt 'metalmonk 'fodder 'grenadier 'hopper 'amphibian 'juicer)
      #t
      )
     (else

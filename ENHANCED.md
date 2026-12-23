@@ -469,7 +469,7 @@ walked from the hips, no masses, limits as springs) are simulated by a position 
 The same menu switch and variable. Jak II has no ragdolls of its own, so this is the solver alone, on a pool of bodies in
 global memory (about 280 KB with the setups; nothing on the process heaps).
 
-- Only for the killed: city guards, level guards and the metal heads with arms and legs (`rd-type?`). The rest, a
+- Only for the killed: city and level guards, grunt, metalmonk, fodder, grenadier, hopper, amphibian, juicer (`rd-type?`). The rest, a
   13th body at once, an enemy not drawn, or the switch off: the game's own death, unchanged.
 - The setup comes from the skeleton's bind pose and joint names, once per type. The speed is the game's own knock-back.
 - Hooks in `enemy.gc` (`knocked`, `die`, `die-falling`: enter, code, post) and `crimson-guard-level.gc`. When the body lies
