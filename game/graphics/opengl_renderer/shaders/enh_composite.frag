@@ -69,7 +69,7 @@ layout(std140, binding = 3) uniform EnhLights {
 };
 uniform float light_shadow;     // how dark what blocks a dynamic light makes it (0 = no shadows)
 uniform int wake_count;         // Jak's recent path: world xyz (game units), age (s)
-uniform vec4 wake[16];         // (EnhancedPostScene.cpp kWake)
+uniform vec4 wake[32];          // (as many as kWake in EnhancedPostScene.cpp)
 uniform float wake_strength;
 uniform int print_count;        // footprints and ruts: world xyz (game units), heading (rad)
 uniform vec4 prints[96];
