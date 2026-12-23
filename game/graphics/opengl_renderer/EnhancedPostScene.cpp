@@ -3090,10 +3090,13 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     glUniform1f(glGetUniformLocation(id, "relief"), m_settings.relief);
     ENH_CPU_SPLIT("fires");
     {
-      // Jak's recent path: a point every 0.1 s while he moves (every 0.5 s standing), kept 2 s;
+      // Jak's recent path: a point every 0.125 s while he moves (every 0.5 s standing), kept 2 s;
       // the shader starts a ring on the water from each one that lies at the water's height
-      // (riding over the water: a point every 0.05 s, foam churned along them)
-      constexpr int kWake = 32;
+      // (riding over the water: foam churned along them)
+      // (kWake: the size of the shader's array, and 2 s of points fit in it. With 32 here, a point
+      // every 0.1 s and 16 there, the shader read 1-5 points past its array: a white patch behind Jak
+      // swimming, flashing on and off every few frames as the list's length changed)
+      constexpr int kWake = 16;
       const auto& pl = g_enhanced_player;
       const bool riding_water = pl.valid && pl.state == 5;
       if (pl.valid && m_settings.wake > 0.f) {
@@ -3104,7 +3107,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           float dx = pl.pos[0] - q[0], dz = pl.pos[2] - q[2];
           moved = std::sqrt(dx * dx + dz * dz);
         }
-        if ((since >= (riding_water ? 0.05 : 0.1) && moved > 0.1f * kMeter) || since >= 0.5) {
+        if ((since >= 0.125 && moved > 0.1f * kMeter) || since >= 0.5) {
           m_wake.push_back({{pl.pos[0], pl.pos[1], pl.pos[2]}, m_time, riding_water});
         }
         // a jump into the water: falling faster than 5 m/s, then stopped (the shader rings only the
