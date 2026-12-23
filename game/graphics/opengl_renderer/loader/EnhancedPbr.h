@@ -3,7 +3,7 @@
 // Enhanced: true PBR's companion maps (scripts/enhanced/pbr_maps.py): per HD texture, a map at half its
 // size with the tangent-space normal (R, G) and a roughness offset (B, 0.5 = the material class's own).
 // Read on the loader thread with the level, put on the GPU with its textures, bound per draw on
-// texture unit 11 (tfrag3.frag) or 1 (merc2.frag). None without HD textures: then all as before.
+// texture unit 11 (tfrag3.frag) or 1 (merc2.frag). None without HD textures.
 
 #include <vector>
 
@@ -35,7 +35,10 @@ void enhanced_pbr_forget(const LevelData& lev);
 
 // the map of an animated texture slot that is a character's part (Jak's face, hair and arms, blended
 // toward Dark Jak's every frame: they aren't level textures), by the slot's name; 0: none
-GLuint enhanced_pbr_anim_slot(GameVersion version, int slot);
+GLuint enhanced_pbr_anim_slot(int slot);
+// reads them all, with the common level: not at the first draw, which has its texture bound already
+// (the upload unbinds it) and shouldn't wait for the disk
+void enhanced_pbr_load_anim_slots(GameVersion version);
 
 // every map read for the level on the GPU at once (the common level, loaded before play)
 void enhanced_pbr_upload_all(LevelData& lev);

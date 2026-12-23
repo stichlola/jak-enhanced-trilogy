@@ -21,6 +21,7 @@
 #include "third-party/imgui/imgui.h"
 
 #include "game/graphics/enhanced_state.h"
+#include "game/runtime.h"
 
 // Enhanced (background_common.cpp): the level is drawn lately and its load-in fade is not over
 bool enhanced_level_fading(const std::string& name, u64 frame);
@@ -400,6 +401,7 @@ const tfrag3::Level& Loader::load_common(TexturePool& tex_pool, const std::strin
     m_common_level.textures.push_back(add_texture(tex_pool, tex, true));
   }
   enhanced_pbr_upload_all(m_common_level);
+  enhanced_pbr_load_anim_slots(g_game_version);
   enhanced_hd_screen_textures_report();
 
   Timer tim;

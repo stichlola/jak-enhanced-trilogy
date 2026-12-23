@@ -1620,7 +1620,7 @@ void Merc2::do_draws(const Draw* draw_array,
       // (Jak's own face, hair and arms: an animated texture, with its map by the slot's name)
       if (!relief.first && pbr_on && draw.texture < 0 && (draw.texture & 0xffffff00) != 0xefffff00 &&
           t_pbr_anim > 0.5f) {
-        const GLuint map = enhanced_pbr_anim_slot(render_state->version, -(draw.texture + 1));
+        const GLuint map = enhanced_pbr_anim_slot(-(draw.texture + 1));
         if (map) {
           relief = {map, 3};
         }
