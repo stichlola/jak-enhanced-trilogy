@@ -791,6 +791,10 @@ void EnhancedPost::begin_frame(ShaderLibrary& shaders, int w, int h) {
   g_enhanced_lights.count = 0;  // the glows of this frame add themselves
   g_enhanced_glow_sprites.next_frame();
   g_enhanced_glow_sprites.enabled = m_settings.enabled && m_settings.lights && m_settings.glow_lights;
+  g_enhanced_glow_sprites.signs =
+      g_enhanced_glow_sprites.enabled &&
+      (g_game_version == GameVersion::Jak3 ||
+       (g_game_version == GameVersion::Jak2 && m_town_lights && m_night > 0.f));
   // the characters of this frame add themselves (Merc2), for the sun shadow map
   g_enhanced_casters.bones.clear();
   g_enhanced_casters.draws.clear();

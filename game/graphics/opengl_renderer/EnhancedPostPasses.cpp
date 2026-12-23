@@ -790,30 +790,33 @@ void EnhancedPost::prepare(GLuint scene_tex,
 
 // the sky hidden above Jak: five rays from his head, straight up and tilted 25 degrees four ways,
 // through the levels' hierarchies (tfrag and tie: roofs, awnings, arches, trees), up to 40 m
-float EnhancedPost::trace_cover(const float pos[3]) const {
+float EnhancedPost::trace_cover(const float pos[3], float* in_room) const {
   constexpr float kTilt = 0.4226f, kUp = 0.9063f;  // sin, cos of 25 degrees
   const float dirs[5][3] = {{0, 1, 0}, {kTilt, kUp, 0}, {-kTilt, kUp, 0}, {0, kUp, kTilt}, {0, kUp, -kTilt}};
   const float o[3] = {pos[0], pos[1] + 1.8f * 4096.f, pos[2]};
   const float tmax = 40.f * 4096.f;
-  int hits = 0;
+  int hits = 0, room_hits = 0;
   for (const auto& d : dirs) {
     float inv[3];
     for (int k = 0; k < 3; k++) {
       inv[k] = 1.f / (std::abs(d[k]) < 1e-7f ? 1e-7f : d[k]);
     }
     bool hit = false;
+    // (in_room wanted: the nearest hit of all the levels, else the first found will do)
+    float nearest = tmax;
+    bool room = false;
     for (const auto& [id, level] : m_rt_levels) {
       const EnhancedRtLevel* rt = level.cpu.get();
-      if (!level.in_use || !rt || rt->nodes.empty() || hit) {
+      if (!level.in_use || !rt || rt->nodes.empty() || (hit && !in_room)) {
         continue;
       }
       u32 stack[64];
       int sp = 0;
       stack[sp++] = 0;
-      while (sp > 0 && !hit) {
+      while (sp > 0 && (!hit || in_room)) {
         const auto& n = rt->nodes[stack[--sp]];
         const u32 ni = (u32)(&n - rt->nodes.data());
-        float tn = 0.f, tf = tmax;
+        float tn = 0.f, tf = nearest;
         for (int k = 0; k < 3; k++) {
           float t0 = (n.min[k] - o[k]) * inv[k], t1 = (n.max[k] - o[k]) * inv[k];
           tn = std::max(tn, std::min(t0, t1));
@@ -823,7 +826,7 @@ float EnhancedPost::trace_cover(const float pos[3]) const {
           continue;
         }
         if (n.b > 0) {
-          for (u32 i = n.a; i < n.a + n.b && !hit; i++) {
+          for (u32 i = n.a; i < n.a + n.b && (!hit || in_room); i++) {
             const auto& tri = rt->tris[i];
             const float* e1 = tri.e1;
             const float* e2 = tri.e2;
@@ -846,7 +849,11 @@ float EnhancedPost::trace_cover(const float pos[3]) const {
               continue;
             }
             const float hit_t = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) * id;
-            hit = hit_t > 0.f && hit_t < tmax;
+            if (hit_t > 0.f && hit_t < nearest) {
+              hit = true;
+              nearest = in_room ? hit_t : tmax;
+              room = !level.street;
+            }
           }
         } else if (sp < 62) {
           stack[sp++] = n.a;     // the right child
@@ -855,6 +862,10 @@ float EnhancedPost::trace_cover(const float pos[3]) const {
       }
     }
     hits += hit;
+    room_hits += hit && room;
+  }
+  if (in_room) {
+    *in_room = room_hits / 5.f;
   }
   return hits / 5.f;
 }
@@ -876,6 +887,7 @@ void EnhancedPost::update_rt(SharedRenderState* render_state) {
     if (!m_rt_levels.count(lev->load_id)) {
       // the hierarchy the loader built for it (once)
       m_rt_levels[lev->load_id].cpu = enhanced_take_rt(lev->level->level_name);
+      m_rt_levels[lev->load_id].street = lev->level->level_name.rfind("cty", 0) == 0;
     }
     auto& gpu = m_rt_levels[lev->load_id];
     gpu.in_use = true;
@@ -932,11 +944,12 @@ void EnhancedPost::update_rt(SharedRenderState* render_state) {
   {
     static int frame = 0;
     if (++frame % 6 == 0 && g_enhanced_player.valid) {
-      const float cover = trace_cover(g_enhanced_player.pos);
+      const bool jak2 = g_game_version == GameVersion::Jak2;
+      const float cover = trace_cover(g_enhanced_player.pos, jak2 ? &m_cover_room : nullptr);
       // test switch: JAK_ENHANCED_COVER_LOG=1 logs each change
       static const bool log = std::getenv("JAK_ENHANCED_COVER_LOG") != nullptr;
       if (log && cover != m_cover_now) {
-        lg::info("[enhanced] roof over Jak {:.1f} at {:.0f} {:.0f} {:.0f} m", cover,
+        lg::info("[enhanced] roof over Jak {:.1f} ({:.1f} a room's) at {:.0f} {:.0f} {:.0f} m", cover, m_cover_room,
                  g_enhanced_player.pos[0] / 4096.f, g_enhanced_player.pos[1] / 4096.f,
                  g_enhanced_player.pos[2] / 4096.f);
       }

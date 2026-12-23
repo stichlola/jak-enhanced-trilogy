@@ -893,13 +893,15 @@ class EnhancedPost {
   // own buffers, copied into one set of buffers for the levels in use whenever that set changes
   void update_rt(SharedRenderState* render_state);
   // how much of the sky above Jak is hidden (0..1): a few rays up through the levels' hierarchies
-  float trace_cover(const float pos[3]) const;
+  // (in_room: how much of it by a level that is no street of Jak II's city, the nearest thing over him)
+  float trace_cover(const float pos[3], float* in_room = nullptr) const;
   struct RtLevelGpu {
     GLuint buf[3] = {0, 0, 0};  // nodes, triangles, palettes
     u32 size[3] = {0, 0, 0};    // bytes
     GLuint tex = 0;             // its textures (2D array, one mip level)
     int layers = 0;
     bool in_use = false;  // false: the loader still holds the level, but the game left it
+    bool street = false;  // Jak II: a district of the city ("cty...")
     // the hierarchy on the CPU too, for the rays traced here (is Jak under a roof?); its colors
     // and textures go once they're on the GPU
     std::shared_ptr<EnhancedRtLevel> cpu;
@@ -987,7 +989,7 @@ class EnhancedPost {
   float m_dust = 0.f;
   float m_wet = 0.f;    // the ground: soaks fast in the rain, dries slowly after
   float m_puddle = 0.f; // the puddles' water: fills slower, outlasts the wet ground by minutes
-  // the streets damp at night without rain (Jak 3's Haven, world.json's weather "damp"): the level
+  // the streets damp at night without rain (Haven, world.json's weather "damp"): the level
   // now (eased), and the evening's picks (pick_evening): the roll against the zone's chance, how
   // damp between the zone's from and to, and which patches (0-7)
   float m_damp = 0.f;
@@ -1029,6 +1031,7 @@ class EnhancedPost {
   double m_drift[2] = {0, 0};    // how far the wind has carried the dust (m, wrapped)
   int m_weather_state = 0;       // what the changing weather is doing now (for the debug text)
   int m_season = 0;              // 0 spring .. 3 winter
+  float m_cover_room = 0.f;      // the same, by a room's geometry (Jak II: Jak is in it, not at its door)
   float m_cover_now = 0.f;       // the sky hidden above Jak, as last traced (0..1)
   float m_cover = 0.f;           // the same, eased: the rain on the roof over him
   int m_spell = 0;               // the changing weather's current spell (SpellKind)
@@ -1075,6 +1078,9 @@ class EnhancedPost {
   double m_headlights_time = -1.0;
   bool m_enclosed = false;  // under a roof (world.json "enclosed", or an indoor zone)
   bool m_city = false;  // a lit city (Haven, Spargus): its glow on the night sky
+  // Haven's night lights (up to 160 lights, the lit signs, the damp streets): everywhere in Jak 3 (as
+  // it was made), in Jak II's streets only, not its rooms nor the levels out of the city
+  bool m_town_lights = false;
   bool m_haven_windows = false;  // Haven (Jak 3): its far walls' made-up lit windows at night
   bool m_pale_ground = false;  // Haven's slums (pale flagstones): the night's pale-ground press
   // cutscene autofocus: a few depth samples around the middle of the screen, read back a frame

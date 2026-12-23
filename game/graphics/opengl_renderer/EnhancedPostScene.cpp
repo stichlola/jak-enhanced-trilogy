@@ -379,6 +379,7 @@ struct LightStab {
     bool instant;
     bool moving;  // a moving light (a car's, a shot's): its jumps counted apart (mjumps)
     u32 id;      // its track (0: none): the same light next frame, wherever it moved
+    float halo = 0.f;  // its halo's share x luma (halopop: one that changed over 0.08 in a frame)
     double cast_t0 = 0.0;  // its shadow on (sw > 0) since
   };
   // swaps: shadows switched on (sw 0 -> > 0); castvis: on or off where seen (in view, within
@@ -398,7 +399,8 @@ struct LightStab {
   double last_print = 0.0;
   int newvis = 0;  // new ones whose reach touched the view last frame too (popped in where seen)
   int cand = 0, inview = 0, used = 0, over32 = 0, nw = 0, newnear = 0, newpop = 0, gone = 0,
-      capdrop = 0, jumps = 0, cast = 0, castpop = 0, mapsw = 0, forgot = 0, frames = 0, mjumps = 0;
+      capdrop = 0, jumps = 0, cast = 0, castpop = 0, mapsw = 0, forgot = 0, frames = 0, mjumps = 0,
+      halopop = 0;
   float jump = 0.f;
   u32 assigns0 = 0;
   bool first = true;
@@ -1260,15 +1262,30 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // light tiles' texture (tex_T28) holds which of them may reach a pixel.
     // The strongest kMain lamps of them and kMainGlow glowing surfaces (the main lights) also glow in
     // the air and shine on the water, the best kHalo lamps have a halo
-    // (tuning.json "lights": {"max"}; 32: as before, all of them main lights. Jak 1 and Jak II: 32)
+    // (tuning.json "lights": {"max"}; 32: as before, all of them main lights. Jak 1: 32; Jak II: 160
+    // in the city's streets from dusk to dawn, else 32)
     constexpr int kLights = 160;
     constexpr int kMain = 28, kMainGlow = 12, kHalo = 16;
     // (the lit signs' quads and lights of this frame, for the tiles: see the glow lights below)
     const std::vector<EnhancedSignQuad>* sign_quads = nullptr;
     const std::vector<EnhancedSignLight>* sign_lights = nullptr;
     static const EnhancedTune t_max_lights("lights.max", 0.f);
+    // (Jak II, dawn or off the streets: down to 32 at 8 slots a second, never under the lights shown
+    // last frame: those over it fade out in their slots first, none is cut off)
+    const bool many_lights = m_town_lights && (game_index() == 2 || m_night > 0.f);
+    static float slots = 32.f;
+    static double slots_t = 0.0;
+    static int lights_shown = 0;
+    if (many_lights) {
+      slots = 160.f;
+    } else {
+      const float down = slots - 8.f * (float)std::clamp(m_time - slots_t, 0.0, 0.25);
+      slots = std::max(32.f, std::max(down, std::min(slots, (float)lights_shown)));
+    }
+    slots_t = m_time;
+    const bool slots_falling = !many_lights && slots > 32.f && t_max_lights <= 0.f;
     const int max_lights =
-        std::clamp(t_max_lights > 0.f ? (int)(float)t_max_lights : (game_index() == 2 ? 160 : 32), 8, kLights);
+        std::clamp(t_max_lights > 0.f ? (int)(float)t_max_lights : (int)slots, 8, kLights);
     struct Candidate {
       float pos[4];  // view space, radius
       float color[4];
@@ -2044,7 +2061,12 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           const float dist = std::sqrt(d2);
           const float far_fade = 1.f - std::clamp((dist - range) / std::max(r, kMeter), 0.f, 1.f);
           // (lamp and neon textures: lost in daylight as the lamps are; lava, eco, crystals less)
-          const float kd = s.kind >= kGlowLamp ? 1.f - 0.9f * glow_day : day_k;
+          // (Jak II's night_only ones, the street lamps: nothing at all by day, its noon stays as it
+          // was, nor off the streets: they cast no shadow, and a room off a street would get those of
+          // the district around it through its walls. The tracks fade them)
+          const float kd = s.night_only          ? (m_town_lights ? 1.f - glow_day : 0.f)
+                           : s.kind >= kGlowLamp ? 1.f - 0.9f * glow_day
+                                                 : day_k;
           const float k = s.strength * (float)t_glow_k * m_settings.light_strength * kd * far_fade;
           if (k <= 0.f) {
             continue;
@@ -2057,11 +2079,12 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           glows.push_back(c);
         }
       }
-      // Jak 3's lit signs (the sprites the game draws them with: EnhancedGlowLights.h), this frame's
-      // (the composite runs after the sprites)
+      // Haven's lit signs (the sprites the game draws them with: EnhancedGlowLights.h), this frame's
+      // (the composite runs after the sprites). In Jak II only out in the streets and none by day
       // (tuning.json "glow": {"signs": strength, 0 off})
       static const EnhancedTune t_glow_signs("glow.signs", 1.f);
-      if (glow_on && game_index() == 2) {
+      const float sign_day = game_index() == 1 ? 1.f - glow_day : 1.f - 0.9f * glow_day;
+      if (glow_on && game_index() >= 1) {
         const float sx = 0.85f / std::max(std::abs(m_last_proj[2]), 1e-3f);
         const float sy = 0.85f / std::max(std::abs(m_last_proj[3]), 1e-3f);
         auto view_of = [&](const float* w, float* v) {
@@ -2076,7 +2099,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           return v[2] > 2.f * kMeter && std::abs(v[0]) < v[2] * sx && std::abs(v[1]) < v[2] * sy;
         });
         sign_lights = &signs;
-        if ((float)t_glow_signs > 0.f) {
+        const bool signs_on = (float)t_glow_signs > 0.f && m_town_lights && sign_day > 0.f;
+        if (signs_on) {
           sign_quads = &enhanced_glow_sign_quads();
         }
         for (const auto& s : signs) {
@@ -2085,13 +2109,13 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           const float r = s.radius * (float)t_glow_reach;
           const float dist =
               std::sqrt(c.pos[0] * c.pos[0] + c.pos[1] * c.pos[1] + c.pos[2] * c.pos[2]);
-          if ((float)t_glow_signs <= 0.f || c.pos[2] < -r || dist > range + r) {
+          if (!signs_on || c.pos[2] < -r || dist > range + r) {
             continue;
           }
           c.pos[3] = r;
           const float far_fade = 1.f - std::clamp((dist - range) / std::max(r, kMeter), 0.f, 1.f);
           const float k = 0.9f * (float)t_glow_signs * (float)t_glow_k * m_settings.light_strength *
-                          (1.f - 0.9f * glow_day) * far_fade;
+                          sign_day * far_fade;
           for (int i = 0; i < 3; i++) {
             c.color[i] = s.color[i] * k;
           }
@@ -2145,7 +2169,11 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         glows.push_back(c);
       }
       const size_t gmax = (size_t)std::clamp(
-          t_glow_max > 0.f ? (float)t_glow_max : (max_lights > 64 ? 48.f : 10.f), 0.f, 96.f);
+          t_glow_max > 0.f ? (float)t_glow_max
+          // (the slots on their way down to 32: a few fewer at a time, not 38 at once)
+          : slots_falling ? std::clamp(10.f + (float)(max_lights - 64) * 38.f / 32.f, 10.f, 48.f)
+                          : (max_lights > 64 ? 48.f : 10.f),
+          0.f, 96.f);
       if (glows.size() > gmax) {
         std::partial_sort(glows.begin(), glows.begin() + gmax, glows.end(),
                           [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
@@ -2162,9 +2190,10 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           }
           size_t n_signs = 0;
           static const std::vector<EnhancedSignLight> no_signs;
+          int listed = 0;
           for (const auto& s : sign_lights ? *sign_lights : no_signs) {
             n_signs++;
-            if (n_signs <= 6) {
+            if (m_time - s.seen < 5.0 && listed++ < 6) {
               lg::info("[enhanced] glow   sign at {:.1f} {:.1f} {:.1f} r {:.1f} color {:.2f} {:.2f} {:.2f} seen "
                        "{:.1f} s ago",
                        s.pos[0] / kMeter, s.pos[1] / kMeter, s.pos[2] / kMeter, s.radius / kMeter, s.color[0],
@@ -2557,8 +2586,9 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         }
         // (a shadow caster keeps its slot (lights.caster_hold 1): with ~90 lights in view at Hip
         // Hog, the 28 slots churned by the frame's raw score and took the casters' lights with
-        // them, each a seat lost and a new caster)
-        if ((float)t_chold > 0.f && t.caster && !t.leaving && t.shown && t.cand >= 0 && t.in_view) {
+        // them, each a seat lost and a new caster. Not while the slots go down: they'd stay up)
+        if ((float)t_chold > 0.f && !slots_falling && t.caster && !t.leaving && t.shown &&
+            t.cand >= 0 && t.in_view) {
           t.target = true;
         }
         n_shown += t.shown ? 1 : 0;
@@ -2876,10 +2906,20 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       // and out over lights.main_fade_s; one just lit is at once, its own fade covers it. The best
       // kHalo lamps' halos the same way (they were the first 16 uploaded: a place in the list, so a
       // halo switched on or off as the order changed). With max_lights 32 or less every light is a
-      // main one, and the halos go by the list as before
+      // main one, and the halos go by the list as before (by_list): each track keeps what it really
+      // drew, so the shares ease from there when the slots go up (Jak II at dusk, or out of a room),
+      // and ease to the list's when they come down (list_eased: they have got there). lights.list_ease
+      // 0: switched in one frame, as before
+      static const EnhancedTune t_main_fade("lights.main_fade_s", 0.7f);
+      static const EnhancedTune t_list_ease("lights.list_ease", 1.f);
+      const float dm = cut ? 1.f : dt / std::max((float)t_main_fade, 0.01f);
+      const bool by_list = max_lights <= 32;
+      static bool list_eased = true;
+      const bool list_now = list_eased || cut || t_list_ease <= 0.f;
+      static bool was_by_list = true;
+      const bool all_halos = was_by_list && !by_list && t_list_ease <= 0.f;
+      was_by_list = by_list;
       {
-        static const EnhancedTune t_main_fade("lights.main_fade_s", 0.7f);
-        const float dm = cut ? 1.f : dt / std::max((float)t_main_fade, 0.01f);
         std::vector<int> mo;
         int n_main = 0;
         for (size_t j = 0; j < tracks.size(); j++) {
@@ -2930,11 +2970,17 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
             }
           }
           const bool has_halo = is_main && want_halo[j];
-          if (max_lights <= 32 || t.flash) {
+          if (by_list) {
+            // (the halo: by its place in the list, once that is known, below)
+            t.mainw = fresh || t.flash || list_now ? 1.f : std::min(1.f, t.mainw + dm);
+            t.halow = fresh ? -1.f : t.halow;
+          } else if (t.flash) {
             t.mainw = t.halow = 1.f;
           } else if (fresh) {
             t.mainw = is_main ? 1.f : 0.f;
             t.halow = has_halo ? 1.f : 0.f;
+          } else if (all_halos) {
+            t.mainw = t.halow = 1.f;
           } else if (t.cand >= 0) {
             // (one whose light is gone keeps its shares: its own fade takes it out)
             t.mainw = std::clamp(t.mainw + (is_main ? dm : -dm), 0.f, 1.f);
@@ -2969,7 +3015,29 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       });
       up.insert(up.end(), rest.begin(), rest.end());
       if (up.size() > (size_t)max_lights) {
+        g_light_stab.capdrop += (int)up.size() - max_lights;
         up.resize(max_lights);
+      }
+      if (by_list) {
+        // (the halos: the first 16 of the list)
+        bool there = true;
+        for (size_t i = 0; i < up.size(); i++) {
+          auto& t = tracks[up[i]];
+          const float want = i < 16 ? 1.f : 0.f;
+          if (t.halow < 0.f || t.flash || list_now || std::abs(want - t.halow) <= dm) {
+            t.halow = want;
+          } else {
+            t.halow += want > t.halow ? dm : -dm;
+          }
+          there = there && t.halow == want && t.mainw >= 1.f;
+        }
+        list_eased = there;
+      } else {
+        list_eased = false;
+      }
+      lights_shown = 0;
+      for (const auto& t : tracks) {
+        lights_shown += t.shown ? 1 : 0;
       }
       std::vector<Candidate> out;
       out.reserve(up.size());
@@ -3005,10 +3073,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       std::memcpy(color + i * 4, candidates[i].color, sizeof(float) * 4);
       light_instant[i] = candidates[i].instant;
       const bool tracked = i < (int)up_track.size();
-      light_mainw[i] = tracked && max_lights > 32 ? std::clamp(tracks[up_track[i]].mainw, 0.f, 1.f) : 1.f;
-      // (the halos: the first 16 of the list while every light is a main one, as before)
-      light_halow[i] = tracked && max_lights > 32 ? std::clamp(tracks[up_track[i]].halow, 0.f, 1.f)
-                                                  : (i < 16 ? 1.f : 0.f);
+      light_mainw[i] = tracked ? std::clamp(tracks[up_track[i]].mainw, 0.f, 1.f) : 1.f;
+      light_halow[i] = tracked ? std::clamp(tracks[up_track[i]].halow, 0.f, 1.f) : (i < 16 ? 1.f : 0.f);
       if (light_mainw[i] > 0.f && i < 64) {
         n_main = i + 1;
       }
@@ -4309,6 +4375,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           l.slot = i < 8 ? stab_slot[i] : -1;
           l.instant = light_instant[i];
           l.id = i < (int)up_track.size() ? tracks[up_track[i]].id : 0;
+          l.halo = std::abs(color[i * 4 + 3] - 1.25f) < 0.1f ? 0.f : light_halow[i] * l.luma;
           l.moving = i < (int)up_track.size() && tracks[up_track[i]].moving;
         }
         // (a cut: the first frame, or the camera jumped: no events)
@@ -4373,6 +4440,13 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           const auto& p = st.prev[cm[i]];
           if (l.instant || p.instant) {
             continue;
+          }
+          if (!l.moving && !p.moving && std::abs(l.halo - p.halo) > 0.08f) {
+            st.halopop++;
+            if (ev) {
+              lg::info("[enhanced] lightstab+ halopop {:.1f} m {:.3f} -> {:.3f} idx {} slots {}", d, p.halo,
+                       l.halo, i, max_lights);
+            }
           }
           const float dj = std::abs(l.luma - p.luma);
           if (!l.moving && !p.moving) {
@@ -4445,7 +4519,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           lg::info("[enhanced] lightstab tag {} cand {} inview {} used {} over32 {} new {} newnear {} "
                    "newpop {} newvis {} gone {} capdrop {} jump {:.3f} jumps {} mjumps {} cast {} castpop {} "
                    "mapsw {} assigns {} forgot {} frames {} swaps {} castvis {} mapsw2 {} nearmiss {} "
-                   "cpu_us {:.1f} cjoin {} cdrop {} cseat {} cweak {} game {} tile {:.1f} tilemax {} quads {}",
+                   "cpu_us {:.1f} cjoin {} cdrop {} cseat {} cweak {} game {} tile {:.1f} tilemax {} quads {} "
+                   "halopop {} slots {}",
                    (int)(float)t_tag, st.cand, st.inview, st.used, st.over32, st.nw, st.newnear,
                    st.newpop, st.newvis, st.gone, st.capdrop, st.jump, st.jumps, st.mjumps, st.cast, st.castpop,
                    st.mapsw,
@@ -4453,7 +4528,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
                    st.forgot, st.frames, st.swaps, st.castvis, st.mapsw2, st.nearmiss,
                    st.cpu_n ? st.cpu_ns / st.cpu_n / 1000.0 : 0.0, st.cjoin, st.cdrop, st.cseat,
                    st.cweak, std::max(st.game, lamps), st.tile_n > 0.0 ? st.tile_sum / st.tile_n : 0.0,
-                   st.tile_max, st.quads);
+                   st.tile_max, st.quads, st.halopop, max_lights);
           st.game = st.tile_max = st.quads = 0;
           st.tile_sum = st.tile_n = 0.0;
           st.swaps = st.castvis = st.mapsw2 = st.nearmiss = st.cpu_n = 0;
@@ -4464,6 +4539,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           st.cand = st.inview = st.used = st.over32 = st.nw = st.newnear = st.newpop = st.gone = 0;
           st.newvis = 0;
           st.capdrop = st.jumps = st.cast = st.castpop = st.mapsw = st.forgot = st.frames = st.mjumps = 0;
+          st.halopop = 0;
           st.jump = 0.f;
         }
       }

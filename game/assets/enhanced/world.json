@@ -116,7 +116,7 @@
   //     {"period": s, "clear": chance of none, "light": chance of a little of it, "light_amount":
   //     how much that is (0.5)}, the rest all of it. Default: 0. The heavy fog is the "fog" spell
   //     above; never under a roof ("outdoors": false, "enclosed", "no_fog")
-  //   damp: the streets damp at night without rain (Jak 3 only): {"chance": of a damp night (rolled
+  //   damp: the streets damp at night without rain (Jak 3; Jak II's streets): {"chance": of a damp night (rolled
   //     once an evening, the same for every zone), "from", "to": how damp one is (0..1, as the wet
   //     ground: 0.35 a few faint patches, 0.7 most of the street)}, or the chance alone. Level
   //     ground open to the sky, in patches that differ every night, from nightfall to dawn: darker,

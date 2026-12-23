@@ -705,12 +705,12 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
       bool lit = mode.get_alpha_blend() == DrawMode::AlphaBlend::SRC_DST_SRC_DST && sl.count > 0 &&
                  sl.strength > 0.f;
       glUniform1i(glGetUniformLocation(shader, "enh_light_count"), lit ? sl.count : 0);
-      // (a lit sign's picture, Jak 3: a grey sprite blended as the smoke is, it took the color of the
+      // (a lit sign's picture, Haven's: a grey sprite blended as the smoke is, it took the color of the
       // glow lights near it, its own and its neighbours', and a blue poster turned green. The lamps'
       // light on it stays)
       glUniform1i(glGetUniformLocation(shader, "enh_sign"),
-                  lit && !double_draw && render_state->version == GameVersion::Jak3 &&
-                          g_enhanced_glow_sprites.enabled && glow_sign(render_state, tbp, *tex)
+                  lit && !double_draw && g_enhanced_glow_sprites.signs &&
+                          glow_sign(render_state, tbp, *tex)
                       ? 1
                       : 0);
       // (the normally blended dust and smoke, darkened with the hour, enh_scene_light: by the
@@ -792,9 +792,9 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
       }
     }
 
-    // Enhanced: Jak 3's lit signs (Haven's shop signs, the neon), turned quads: their light on the
+    // Enhanced: the lit signs (Haven's shop signs, the neon), turned quads: their light on the
     // street around them (EnhancedGlowLights.h)
-    if (!double_draw && render_state->version == GameVersion::Jak3 && g_enhanced_glow_sprites.enabled) {
+    if (!double_draw && render_state->version != GameVersion::Jak1 && g_enhanced_glow_sprites.enabled) {
       add_glow_signs(render_state, tbp, *tex, bucket->ids);
     }
 
