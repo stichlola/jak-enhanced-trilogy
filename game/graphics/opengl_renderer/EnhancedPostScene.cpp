@@ -3159,6 +3159,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       // Jak's recent path: a point every 0.1 s while he moves (every 0.5 s standing), kept 2 s;
       // the shader starts a ring on the water from each one that lies at the water's height
       // (riding over the water: a point every 0.05 s, foam churned along them)
+      // (kWake: the size of the shader's wake[]. That one held 16 and the shader read past it: a
+      // white patch behind Jak swimming, flashing on and off as the list's length changed)
       constexpr int kWake = 32;
       const auto& pl = g_enhanced_player;
       const bool riding_water = pl.valid && pl.state == 5;
@@ -3826,6 +3828,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     }
     {
       // headlights: the nearest few, in view space, shown in the dark only
+      bool fresh_list = false;
       {
         std::lock_guard<std::mutex> lock(g_enhanced_headlights.mutex);
         if (g_enhanced_headlights.count > 0) {
@@ -3837,6 +3840,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           }
           g_enhanced_headlights.count = 0;
           m_headlights_time = m_time;
+          fresh_list = true;
         } else if (m_time - m_headlights_time > 0.2) {
           m_headlights.clear();
         }
@@ -3858,33 +3862,121 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         }
       }
       constexpr int kSpots = 8;
-      const auto& spots_src = m_headlights;
-      std::vector<std::pair<float, int>> order;
-      for (int i = 0; i < (int)spots_src.size(); i++) {
+      // The game sends those within 80 m and the shader takes 8: a car crossing either limit had its
+      // beam, its glare and its long column on the water switched on or off in one frame, a flash. So
+      // each lamp is followed from frame to frame and eased in and out; one fading out keeps its place
+      // among the 8 until it is dark, a new one waits for a free one.
+      // (tuning.json "lights": {"spot_fade_s": s}; 0: switched at once, as before)
+      static const EnhancedTune t_spot_fade("lights.spot_fade_s", 0.4f);
+      struct Spot {
+        std::array<float, 8> h;
+        float vel[3] = {};    // game units / s
+        float w = 0.f;        // how much of it shows
         float d2 = 0.f;
-        for (int k = 0; k < 3; k++) {
-          float dk = spots_src[i][k] - cam.trans[k];
-          d2 += dk * dk;
-        }
-        order.push_back({d2, i});
+        bool slot = false;    // one of the 8
+        int missed = 0;       // the lists it was not in (one read half written misses some)
+      };
+      static std::vector<Spot> spots_now;
+      static double spots_t = -1.0;
+      static float spots_cam[3] = {};
+      const float sdt = (float)std::clamp(m_time - spots_t, 0.0, 0.25);
+      float cam_jump = 0.f;
+      for (int k = 0; k < 3; k++) {
+        cam_jump = std::max(cam_jump, std::abs(cam.trans[k] - spots_cam[k]));
+        spots_cam[k] = cam.trans[k];
       }
-      std::sort(order.begin(), order.end());
+      const bool spots_cut = t_spot_fade <= 0.f || spots_t < 0.0 || m_time - spots_t > 0.25 ||
+                             cam_jump > 15.f * kMeter;
+      spots_t = m_time;
+      if (spots_cut) {
+        spots_now.clear();
+      }
+      if (fresh_list || test_headlights || spots_cut) {
+        std::vector<bool> taken(spots_now.size(), false);
+        for (auto& s : spots_now) {
+          for (int k = 0; k < 3; k++) {
+            s.h[k] += s.vel[k] * sdt;
+          }
+          s.missed++;
+        }
+        for (const auto& h : m_headlights) {
+          int best = -1;
+          float best_d2 = 2.f * 2.f * kMeter * kMeter;
+          for (int j = 0; j < (int)taken.size(); j++) {
+            const auto& o = spots_now[j].h;
+            const float dx = h[0] - o[0], dy = h[1] - o[1], dz = h[2] - o[2];
+            const float d2 = dx * dx + dy * dy + dz * dz;
+            if (!taken[j] && d2 < best_d2) {
+              best = j;
+              best_d2 = d2;
+            }
+          }
+          if (best < 0) {
+            spots_now.push_back({h});
+            continue;
+          }
+          taken[best] = true;
+          auto& s = spots_now[best];
+          for (int k = 0; k < 3; k++) {
+            if (sdt > 1e-3f) {
+              s.vel[k] += (h[k] - s.h[k]) / (sdt * s.missed);  // (s.h: where it was expected)
+            }
+          }
+          s.h = h;
+          s.missed = 0;
+        }
+      }
+      for (auto& s : spots_now) {
+        s.d2 = 0.f;
+        for (int k = 0; k < 3; k++) {
+          const float dk = s.h[k] - cam.trans[k];
+          s.d2 += dk * dk;
+        }
+      }
+      // (the nearest first; one shown counts as a little nearer, so two alike don't take turns)
+      std::sort(spots_now.begin(), spots_now.end(), [](const Spot& a, const Spot& b) {
+        return a.d2 * (a.slot ? 0.75f : 1.f) < b.d2 * (b.slot ? 0.75f : 1.f);
+      });
+      int n_slots = 0, rank = 0;
+      for (const auto& s : spots_now) {
+        n_slots += s.slot ? 1 : 0;
+      }
+      const float spot_step = spots_cut ? 1.f : sdt / (float)t_spot_fade;
+      for (auto& s : spots_now) {
+        const bool want = !m_headlights.empty() && s.missed < 4 && rank++ < kSpots;
+        if (want && !s.slot && n_slots < kSpots) {
+          s.slot = true;
+          n_slots++;
+        }
+        if (s.slot) {
+          s.w = std::clamp(s.w + (want ? spot_step : -spot_step), 0.f, 1.f);
+          s.slot = s.w > 0.f;
+        }
+      }
+      spots_now.erase(std::remove_if(spots_now.begin(), spots_now.end(),
+                                     [&](const Spot& s) {
+                                       return !s.slot && (m_headlights.empty() || s.missed >= 4);
+                                     }),
+                      spots_now.end());
       float spot_pos[kSpots * 4] = {};
       float spot_dir[kSpots * 4] = {};
       int spots = 0;
       const float shown = std::max(m_night, dark);
-      for (const auto& [d2, i] : order) {
+      for (const auto& s : spots_now) {
         if (spots == kSpots || shown <= 0.01f || !m_settings.lights) {
           break;
         }
-        const auto& h = spots_src[i];
+        if (!s.slot) {
+          continue;
+        }
+        const auto& h = s.h;
         for (int col = 0; col < 3; col++) {
           for (int row = 0; row < 3; row++) {
             spot_pos[spots * 4 + col] += (h[row] - cam.trans[row]) * cam.rot[row][col];
             spot_dir[spots * 4 + col] += h[4 + row] * cam.rot[row][col];
           }
         }
-        spot_pos[spots * 4 + 3] = h[3] * shown * m_grade.headlights;
+        spot_pos[spots * 4 + 3] = h[3] * s.w * shown * m_grade.headlights;
         spots++;
       }
       glUniform1i(glGetUniformLocation(id, "spot_count"), spots);

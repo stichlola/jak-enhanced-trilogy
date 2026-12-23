@@ -469,7 +469,7 @@ extern EnhancedStrike g_enhanced_strike;
 // The vehicles' headlights near the camera, sent by the game every frame (pc-enhanced-headlight):
 // world position (game units), strength; the way they point (unit)
 struct EnhancedHeadlights {
-  static constexpr int kMax = 16;
+  static constexpr int kMax = 64;  // (16: a busy street has more within the game's 80 m, the rest was lost)
   float pending[kMax][8];
   int count = 0;
   std::mutex mutex;

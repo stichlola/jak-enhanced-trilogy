@@ -69,7 +69,7 @@ layout(std140, binding = 3) uniform EnhLights {
 };
 uniform float light_shadow;     // how dark what blocks a dynamic light makes it (0 = no shadows)
 uniform int wake_count;         // Jak's recent path: world xyz (game units), age (s)
-uniform vec4 wake[16];
+uniform vec4 wake[32];          // (as many as kWake in EnhancedPostScene.cpp)
 uniform float wake_strength;
 uniform int print_count;        // footprints and ruts: world xyz (game units), heading (rad)
 uniform vec4 prints[96];
@@ -416,6 +416,7 @@ vec3 g_flash = vec3(0.0);  // the flash's light added in the lights' pass (for t
 float g_glow_keep = 1.0;  // how much of the glow lights this pixel takes (0 on a lit sign's own picture)
 vec3 g_lamp_dbg = vec3(0.0);  // (test tune_lamp_map_dbg 3: the lamps' shadow terms, shown alone)
 uniform float tune_dry_glints = 0.5;   // the lights' highlights on dry polished floors and metal (0: off)
+uniform float tune_wet_glint = 2.0;     // the lights' highlights on wet ground at most 1/x bright (0: no ceiling, white flashes)
 uniform float tune_glint_stone = 0.15;  // ...and how much plain stone gets of them
 uniform float tune_low_sheen = 0.5;     // level stone's grazing sheen looking into a low sun (0: off)
 uniform float tune_chr_contact = 0.55;   // Jak's contact shadow under his feet (0: off)
@@ -5826,7 +5827,11 @@ void composite_unused() {
     } else {
       c += (c + 0.12) * added * ao;
     }
-    c += glints * wet * 1.6 * (1.0 + night_dark.x) * wet_gloss;
+    // (a soft ceiling, as the lamps' columns on the water and their streaks on damp streets have:
+    // without one a lamp behind the camera burned a white spot metres wide on the wet paving, and it
+    // flashed on and off as the view turned)
+    glints *= wet * 1.6 * (1.0 + night_dark.x) * wet_gloss;
+    c += glints / (1.0 + tune_wet_glint * max(glints.r, max(glints.g, glints.b)));
     // (an explosion's flash: the lamps' soft ceiling above kept it to a torch's light, and in a
     // torch-lit room at night a blast lit nothing. On top of that, its own much higher roll-off:
     // the room flashes)
