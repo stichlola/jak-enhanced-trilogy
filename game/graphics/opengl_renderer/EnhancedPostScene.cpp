@@ -829,6 +829,15 @@ struct CompositeRef {
     static const EnhancedTune t("debug.composite_ref", 0.f);
     return (int)(float)t;
   }
+  void drop() {
+    for (auto* s : {&dry, &wet}) {
+      if (s->okay()) {
+        glDeleteProgram(s->id());
+      }
+      *s = Shader();
+    }
+    built = -1;
+  }
   bool draws(GameVersion version) {
     static const char* const folder = std::getenv("JAK_ENHANCED_COMPOSITE_REF");
     if (!folder) {
@@ -837,12 +846,8 @@ struct CompositeRef {
     static const EnhancedTune t_set("debug.composite_ref_set", 0.f);
     const int set = (int)(float)t_set;
     if (built != set) {
+      drop();
       built = set;
-      for (auto* s : {&dry, &wet}) {
-        if (s->okay()) {
-          glDeleteProgram(s->id());
-        }
-      }
       const std::string from = set > 0 ? fmt::format("{}/{}", folder, set) : folder;
       dry = Shader("enh_composite_dry", version, from);
       wet = Shader("enh_composite_wet", version, from);
@@ -924,8 +929,12 @@ struct CompositeRef {
       }
     }
   }
-};
+} composite_ref;
 }  // namespace
+
+void enh_post::drop_composite_ref() {
+  composite_ref.drop();
+}
 
 void EnhancedPost::apply_to_scene(GLuint render_fbo,
                                   int w,
@@ -5191,7 +5200,6 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   // with cloud_pass 2 only the water's pixels. The water's ~700 lines set every pixel's registers,
   // so fewer pixels ran at once: Spargus 18h at 2560x1600, all full rate, 30 -> 15 ms. Same picture)
   static const EnhancedTune t_dry("post.dry_composite", 1.f);
-  static CompositeRef composite_ref;
   const bool ref_frame = composite_ref.draws(render_state->version);
   const Shader& dry = ref_frame ? composite_ref.dry : render_state->shaders[ShaderId::ENH_COMPOSITE_DRY];
   const bool use_dry = (float)t_dry > 0.5f && dry.okay() && nothing_tested(id, dry);

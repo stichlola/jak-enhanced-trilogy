@@ -80,6 +80,16 @@ inline std::vector<PassTimer*>& pass_timers() {
 inline PassTimer::PassTimer(const char* nm) : name(nm) {
   pass_timers().push_back(this);
 }
+// (a game switch boots the next game in this process, in a graphics context of its own: what statics
+// hold goes with the old one, ~EnhancedPost)
+inline void drop_pass_timers() {
+  for (auto* t : pass_timers()) {
+    glDeleteQueries(8, &t->q[0][0]);
+    std::fill_n(&t->q[0][0], 8, 0);
+    std::fill_n(t->used, 4, false);
+  }
+}
+void drop_composite_ref();  // (EnhancedPostScene.cpp: the test switch's programs)
 inline unsigned& pass_timer_frame() {
   static unsigned f = 0;
   return f;

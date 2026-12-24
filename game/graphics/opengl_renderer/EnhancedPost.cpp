@@ -372,6 +372,9 @@ EnhancedPost::~EnhancedPost() {
     glDeleteBuffers(1, &c.buffer);
   }
   g_enhanced_casters = EnhancedCasters();
+  // (the passes' timers and the test switch's programs too)
+  enh_post::drop_pass_timers();
+  enh_post::drop_composite_ref();
   if (m_adapt_pbo[0]) {
     glDeleteBuffers(2, m_adapt_pbo);
     m_adapt_pbo[0] = m_adapt_pbo[1] = 0;
