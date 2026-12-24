@@ -6755,7 +6755,7 @@ void composite_unused() {
     // under rain the mist is grey, whatever the area's fog tint
     v.rgb = mix(v.rgb, vec3(luma(v.rgb)) * vec3(0.82, 0.94, 1.15), weather.x * 0.6);
     c = c * mix(1.0, v.a, volume_fade) +
-        v.rgb * volume_fade * (vol_lights_only > 0.5 ? 1.0 : 1.0 - 0.85 * night_dark.x);
+        v.rgb * volume_fade * mix(1.0 - 0.85 * night_dark.x, 1.0, vol_lights_only);
     surf_luma *= mix(1.0, v.a, volume_fade);
   }
   if ((look_bits() & 8) != 0) {

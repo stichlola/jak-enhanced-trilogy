@@ -1181,7 +1181,16 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
   glUniformMatrix4fv(glGetUniformLocation(id, "light_mvp"), 1, GL_TRUE, m_light_mvp);
   glUniform1i(glGetUniformLocation(id, "volume"), m_vol_ready);
   // (the volume holds only the lights' glow in the air, no mist: not dimmed by the night)
-  glUniform1f(glGetUniformLocation(id, "vol_lights_only"), m_vol_ready && !m_vol_mist ? 1.f : 0.f);
+  // (Jak II: from one to the other over the first fog.halo_ramp of the mist: at night the lamps'
+  // halos jumped to a sixth or back in the one frame the heavy fog came or went. Jak 3: at once)
+  static const EnhancedTune t_halo_ramp("fog.halo_ramp", 0.25f);
+  float mist_t = m_vol_mist ? 1.f : 0.f;
+  if (g_game_version == GameVersion::Jak2 && (float)t_halo_ramp > 0.f) {
+    const float mist = fog_now().vol_density * m_fade_volume / std::max(m_settings.mist_density, 1e-6f);
+    mist_t = std::min(mist / (float)t_halo_ramp, 1.f);
+  }
+  glUniform1f(glGetUniformLocation(id, "vol_lights_only"),
+              m_vol_ready ? 1.f - mist_t * mist_t * (3.f - 2.f * mist_t) : 0.f);
   glUniform1f(glGetUniformLocation(id, "volume_fade"), m_fade_gi);
   glUniform2f(glGetUniformLocation(id, "vol_texel"), m_vol_w ? 1.f / m_vol_w : 0.f,
               m_vol_h ? 1.f / m_vol_h : 0.f);

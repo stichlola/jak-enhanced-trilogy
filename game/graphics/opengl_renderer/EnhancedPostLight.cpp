@@ -771,7 +771,14 @@ void EnhancedPost::update_scene() {
       want_fog = 0.f;
     }
     // (the morning's low fog too: none under a roof, none with the fog off)
-    if (!fog_on || roofed || (test && (float)t_test < 0.5f)) {
+    const bool no_dawn = !fog_on || roofed || (test && (float)t_test < 0.5f);
+    if (g_game_version == GameVersion::Jak2) {
+      // (eased through a door, fog.door_s: it left the street behind Jak in one frame. Jak 3: at once)
+      static const EnhancedTune t_door("fog.door_s", 1.5f);
+      static float dawn_open = 1.f;
+      ease(dawn_open, no_dawn ? 0.f : 1.f, 1.f - std::exp(-dt / std::max((float)t_door, 0.001f)));
+      m_dawn_fog *= dawn_open;
+    } else if (no_dawn) {
       m_dawn_fog = 0.f;
     }
     // fog comes and goes slowly (half a minute); in a few seconds through a door, and when the
@@ -864,8 +871,11 @@ void EnhancedPost::update_scene() {
   ease(m_puddle, wet, 1.f - std::exp(-dt / (wet > m_puddle ? 20.f : 220.f)));
   g_enhanced_merc.wet = std::max(m_rain, m_wet * 0.5f);
   g_enhanced_play_weather.sand = std::clamp(std::max(m_dust, game_dust), 0.f, 1.f);
-  // (the heavy fog only: the light one hides nothing of the play)
-  g_enhanced_play_weather.fog = fog_heavy();
+  // (the heavy fog only: the light one hides nothing of the play. Jak II: only what is drawn of it,
+  // nothing where the level's own fog leaves it no room or at the Performance preset, whose composite
+  // has no depth: the minimap went away in clear air)
+  g_enhanced_play_weather.fog =
+      g_game_version != GameVersion::Jak2 ? fog_heavy() : s.ssao ? std::min(m_mist, 1.f) : 0.f;
   g_enhanced_play_weather.own_rain = weather_mode != 0;
 
   // the ambient sound loops (game/sound/common/enhanced_ambience): rain, light and then heavy, the
