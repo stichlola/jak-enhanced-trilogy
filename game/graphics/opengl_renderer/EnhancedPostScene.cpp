@@ -1272,7 +1272,9 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     static const EnhancedTune t_max_lights("lights.max", 0.f);
     // (Jak II, dawn or off the streets: down to 32 at 8 slots a second, never under the lights shown
     // last frame: those over it fade out in their slots first, none is cut off)
-    const bool many_lights = m_town_lights && (game_index() == 2 || m_night > 0.f);
+    // (and in Jak 1's villages with their lamps lit)
+    const bool many_lights =
+        (m_town_lights && (game_index() == 2 || m_night > 0.f)) || m_village_lit > 0.f;
     static float slots = 32.f;
     static double slots_t = 0.0;
     static int lights_shown = 0;
@@ -1753,18 +1755,56 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         }
         g_enhanced_fires.count = 0;
         m_fire_spawners_time = m_time;
-      } else if (m_time - m_fire_spawners_time > 0.3) {
+      } else if (m_time - m_fire_spawners_time > 0.3 && !g_enhanced_menu.photo_active) {
+        // (Jak 1's spawners send nothing while photo mode holds the game: the last ones stay)
         m_fire_spawners.clear();
       }
     }
     // (fires' spawners the same under a roof)
-    const float fire_night = std::max({m_night, night_darkness(), enclosed});
+    const float fire_night = std::max({m_night, night_darkness(), enclosed, m_village_lit});
     const size_t glow_lights = candidates.size();
     for (const auto& fs : m_fire_spawners) {
       if (!on || !m_settings.fire) {
         break;
       }
       const int kind = (int)fs[3];
+      if (kind >= EnhancedFires::HEARTH) {
+        // (Jak 1, from dusk to dawn: the hearth's trembles, the warp gate's is still. tuning
+        // lights.hearth, lights.gate: meters above the spawner, reach, strength, color, kind. The
+        // hearth a lamp, not a fire under a roof (0.25): that one's floor, lit 3 times as far, is a
+        // temple's, out through a hut's walls)
+        static const EnhancedTune t_hearth("lights.hearth", {1.6f, 11.f, 2.f, 1.f, 0.5f, 0.18f, 0.f});
+        static const EnhancedTune t_gate("lights.gate", {2.5f, 9.f, 0.6f, 0.3f, 0.6f, 1.f, 1.25f});
+        const EnhancedTune& t = kind == EnhancedFires::HEARTH ? t_hearth : t_gate;
+        const float wp[3] = {fs[0], fs[1] + t[0] * kMeter, fs[2]};
+        Candidate c;
+        c.instant = true;
+        for (int col = 0; col < 3; col++) {
+          c.pos[col] = 0.f;
+          for (int row = 0; row < 3; row++) {
+            c.pos[col] += (wp[row] - cam.trans[row]) * cam.rot[row][col];
+          }
+        }
+        c.pos[3] = t[1] * kMeter;
+        const float dist = std::sqrt(c.pos[0] * c.pos[0] + c.pos[1] * c.pos[1] + c.pos[2] * c.pos[2]);
+        if (m_village_lit <= 0.f || t[2] <= 0.f || c.pos[2] < -c.pos[3] || dist > 120.f * kMeter) {
+          continue;
+        }
+        float k = m_village_lit * t[2] * m_settings.light_strength * m_grade.lamps;
+        if (kind == EnhancedFires::HEARTH) {
+          const float seed = std::fmod(std::abs(fs[0] * 0.013f + fs[2] * 0.007f), 6.2832f);
+          const float ft = (float)m_time;
+          k *= 0.85f + 0.15f * (0.5f * std::sin(ft * 11.f + seed) + 0.3f * std::sin(ft * 23.f + 1.7f * seed) +
+                                0.2f * std::sin(ft * 37.f + 2.3f * seed));
+        }
+        for (int i = 0; i < 3; i++) {
+          c.color[i] = t[3 + i] * k;
+        }
+        c.color[3] = t[6];
+        c.score = 1.5f * c.pos[3] / (dist + c.pos[3]);
+        candidates.push_back(c);
+        continue;
+      }
       // a little above the spawner: the flame, not its base; a fire's light wanders with its
       // flames (the shadows around it tremble)
       const float ft = (float)m_time + std::fmod(std::abs(fs[0] * 0.011f + fs[2] * 0.017f), 6.2832f);
@@ -2016,11 +2056,20 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       static const EnhancedTune t_glow_reach("glow.reach", 1.f);
       static const EnhancedTune t_glow_day("glow.day", 0.6f);
       static const EnhancedTune t_glow_range("glow.range_m", 70.f);
+      // (Jak 1's lanterns: strength, reach in meters, color; lit further off than the glows, a village
+      // seen from its hill)
+      static const EnhancedTune t_lantern("glow.lantern", {1.1f, 10.f, 1.f, 0.66f, 0.32f});
+      static const EnhancedTune t_lantern_range("glow.lantern_range_m", 160.f);
       const bool glow_on = on && m_settings.glow_lights && (float)t_glow_on > 0.5f;
       auto levels = render_state->loader->get_in_use_levels();
       std::vector<u64> live;
+      m_village_near = false;
       for (auto* lev : levels) {
         live.push_back(lev->load_id);
+        const std::string& lname = lev->level->level_name;
+        m_village_near = m_village_near || (g_game_version == GameVersion::Jak1 &&
+                                            (lname.rfind("village", 0) == 0 || lname == "beach" ||
+                                             lname == "jungle" || lname == "training"));
         if (glow_on && !m_glow.count(lev->load_id)) {
           m_glow[lev->load_id] = enhanced_glow_scan(lev, game_index());
           enhanced_glow_sign_generation()++;
@@ -2043,30 +2092,47 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           if (!glow_on) {
             break;
           }
+          const bool lantern = s.part == EnhancedGlowSource::kLantern;
+          const float far_off = lantern ? std::max((float)t_lantern_range, 5.f) * kMeter : range;
           const float dx = s.pos[0] - cam.trans[0], dy = s.pos[1] - cam.trans[1],
                       dz = s.pos[2] - cam.trans[2];
           const float d2 = dx * dx + dy * dy + dz * dz;
           const float r = s.radius * (float)t_glow_reach;
-          if (d2 > (range + r) * (range + r)) {
-            continue;
-          }
+          const float reach = lantern ? r * t_lantern[1] : r;
+          const float dist = std::sqrt(d2);
           Candidate c;
           for (int col = 0; col < 3; col++) {
             c.pos[col] = dx * cam.rot[0][col] + dy * cam.rot[1][col] + dz * cam.rot[2][col];
           }
-          if (c.pos[2] < -r) {
+          if (lantern && m_village_lit > 0.f && c.pos[2] > 0.f && dist > 40.f * kMeter &&
+              dist < 800.f * kMeter) {
+            // (a point of light in the distance, as the torches')
+            Beacon b;
+            std::memcpy(b.pos, c.pos, sizeof(float) * 3);
+            b.pos[3] = 0.6f * kMeter;
+            for (int k = 0; k < 3; k++) {
+              b.color[k] = t_lantern[2 + k];
+            }
+            b.color[3] = std::clamp((dist / kMeter - 40.f) / 40.f, 0.f, 1.f);
+            b.score = 2.f / (dist / kMeter);
+            beacons.push_back(b);
+          }
+          if (dist > far_off + r || c.pos[2] < -reach) {
             continue;
           }
           c.pos[3] = r;
-          const float dist = std::sqrt(d2);
-          const float far_fade = 1.f - std::clamp((dist - range) / std::max(r, kMeter), 0.f, 1.f);
+          const float far_fade = 1.f - std::clamp((dist - far_off) / std::max(r, kMeter), 0.f, 1.f);
           // (lamp and neon textures: lost in daylight as the lamps are; lava, eco, crystals less)
           // (Jak II's night_only ones, the street lamps: nothing at all by day, its noon stays as it
           // was, nor off the streets: they cast no shadow, and a room off a street would get those of
           // the district around it through its walls. The tracks fade them)
-          const float kd = s.night_only          ? (m_town_lights ? 1.f - glow_day : 0.f)
-                           : s.kind >= kGlowLamp ? 1.f - 0.9f * glow_day
-                                                 : day_k;
+          // (Jak 1's: lit as its palettes light them; the lanterns' faint day light gives way to theirs)
+          float kd = s.night_only          ? (m_town_lights ? 1.f - glow_day : m_village_lit)
+                     : s.kind >= kGlowLamp ? 1.f - 0.9f * glow_day
+                                           : day_k;
+          if (s.part == EnhancedGlowSource::kDay) {
+            kd *= 1.f - m_village_lit;
+          }
           const float k = s.strength * (float)t_glow_k * m_settings.light_strength * kd * far_fade;
           if (k <= 0.f) {
             continue;
@@ -2076,6 +2142,16 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           }
           c.color[3] = 1.25f;
           c.score = (s.color[0] + s.color[1] + s.color[2]) * s.strength * r / (dist + r);
+          if (lantern) {
+            // (a lamp as the other games' glows are: alpha 0)
+            c.pos[3] = r * t_lantern[1];
+            for (int i = 0; i < 3; i++) {
+              c.color[i] *= t_lantern[0] * t_lantern[2 + i];
+            }
+            c.color[3] = 0.f;
+            c.score = (t_lantern[2] + t_lantern[3] + t_lantern[4]) * t_lantern[0] * c.pos[3] /
+                      (dist + c.pos[3]);
+          }
           glows.push_back(c);
         }
       }

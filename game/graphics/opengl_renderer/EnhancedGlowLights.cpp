@@ -31,6 +31,8 @@ struct GlowTex {
   float lift_m;
   float r = -1.f, g = 0.f, b = 0.f;
   bool streets = false;  // Jak II's city streets only (their pages), and only at night
+  bool night = false;    // Jak 1's: only from dusk to dawn, its noon stays as it was
+  bool lantern = false;  // Jak 1's lanterns: a real lamp each from dusk to dawn (EnhancedGlowSource)
 };
 
 // (names found with JAK_ENHANCED_GLOW_DUMP=1; textures with any of kNever in their name never
@@ -54,9 +56,17 @@ const GlowTex kTable[] = {
     {0, "crystal",                      kGlowCrystal, 0.7f, 6.f, 3.f, 0.6f},
     {0, "eco-valve-inside",             kGlowEco,  0.6f, 5.f, 2.f, 0.4f},
     {0, "bluelight",                    kGlowEco,  0.5f, 5.f, 2.f, 0.4f},
-    {0, "=vil-lamp",                    kGlowLamp, 0.6f, 6.f, 2.f, 0.3f},
-    {0, "=bch-lamp",                    kGlowLamp, 0.6f, 6.f, 2.f, 0.3f},
-    {0, "vil3-lamp-",                   kGlowLamp, 0.6f, 6.f, 2.f, 0.3f},
+    {0, "=vil-lamp",                    kGlowLamp, 0.6f, 6.f, 2.f, 0.3f, -1.f, 0.f, 0.f, false, false, true},
+    {0, "=bch-lamp",                    kGlowLamp, 0.6f, 6.f, 2.f, 0.3f, -1.f, 0.f, 0.f, false, false, true},
+    {0, "=jng-lamp",                    kGlowLamp, 0.6f, 6.f, 2.f, 0.3f, -1.f, 0.f, 0.f, false, true, true},
+    {0, "vil3-lamp-",                   kGlowLamp, 0.6f, 6.f, 2.f, 0.3f, -1.f, 0.f, 0.f, false, false, true},
+    // (Rock Village: the braziers' coals, the Blue Sage's lights and instruments)
+    {0, "=vil2-coal",                   kGlowLava, 0.6f, 6.f, 4.f, 0.5f, 1.f, 0.5f, 0.16f, false, true},
+    {0, "=vil2-glow-01",                kGlowLava, 0.7f, 7.f, 4.f, 0.5f, 1.f, 0.5f, 0.12f, false, true},
+    {0, "=sage-bluelite",               kGlowEco,  0.7f, 7.f, 4.f, 0.5f, -1.f, 0.f, 0.f, false, true},
+    {0, "=vil2-sticklight-tip",         kGlowEco,  0.9f, 6.f, 6.f, 0.3f, -1.f, 0.f, 0.f, false, true},
+    {0, "=vil2-bluering",               kGlowEco,  0.5f, 5.f, 3.f, 0.3f, -1.f, 0.f, 0.f, false, true},
+    {0, "=vil2-pinklight",              kGlowEco,  0.5f, 4.f, 3.f, 0.3f, -1.f, 0.f, 0.f, false, true},
     // Jak II and 3: Haven's lamp textures (ctyport, ctywide, the Hip Hog)
     {-1, "city-bluelight",    kGlowLamp, 0.5f, 5.f, 2.5f, 0.3f},
     {-1, "city-redlight",     kGlowLamp, 0.4f, 4.f, 2.5f, 0.3f},
@@ -466,9 +476,9 @@ std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int gam
                   cz = (s64)std::floor(c[2] / cell);
         const u64 key = ((u64)(cx & 0xfffff) << 40) | ((u64)(cy & 0xfffff) << 20) | (u64)(cz & 0xfffff);
         // (four bits hold 16 entries: two of the table's could share a cell's key, and merge two
-        // places' lights. Six for Jak II, two of them x's top ones, always its sign: its cells stay
-        // within 2^17. Jak 1 and Jak 3 keep theirs, and so their lists)
-        auto& ce = cells[game == 1 ? (key & ~(3ull << 58)) | ((u64)e << 58) : key ^ ((u64)e << 60)];
+        // places' lights. Six for Jak 1 and II, two of them x's top ones, always its sign: their
+        // cells stay within 2^17. Jak 3 keeps its own, and so its list)
+        auto& ce = cells[game <= 1 ? (key & ~(3ull << 58)) | ((u64)e << 58) : key ^ ((u64)e << 60)];
         ce.entry = e;
         ce.tex = ti;
         ce.area += area;
@@ -542,6 +552,11 @@ std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int gam
   }
   // the texture colors, once each
   std::unordered_map<int, std::array<float, 3>> tex_color;
+  // (Jak 1's lanterns: one lamp each at its glass's middle, whatever cells the panes fell in)
+  struct Lantern {
+    double p[3], area;
+  };
+  std::vector<Lantern> lanterns;
   for (const auto& [key, ce] : cells) {
     const auto& g = kTable[ce.entry];
     const float area_m2 = (float)(ce.area / (kM * kM));
@@ -583,7 +598,48 @@ std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int gam
     s.radius = g.radius_m * kM * std::clamp(size_k, 0.6f, 1.25f);
     s.strength = g.strength * size_k;
     s.kind = g.kind;
-    s.night_only = g.streets;
+    s.night_only = g.streets || g.night;
+    if (g.lantern) {
+      s.part = EnhancedGlowSource::kDay;
+      Lantern* l = nullptr;
+      for (auto& o : lanterns) {
+        double d2 = 0;
+        for (int q = 0; q < 3; q++) {
+          const double d = o.p[q] / o.area - ce.p[q] / ce.area;
+          d2 += d * d;
+        }
+        if (d2 < 1.7 * kM * 1.7 * kM) {
+          l = &o;
+          break;
+        }
+      }
+      if (!l) {
+        l = &lanterns.emplace_back(Lantern{{0, 0, 0}, 0});
+      }
+      for (int q = 0; q < 3; q++) {
+        l->p[q] += ce.p[q];
+      }
+      l->area += ce.area;
+      if (g.night) {
+        continue;  // (no light by day to keep)
+      }
+    }
+    out.push_back(s);
+  }
+  for (const auto& l : lanterns) {
+    if (l.area < 0.8 * kM * kM) {
+      continue;  // (a stray pane)
+    }
+    EnhancedGlowSource s;
+    for (int q = 0; q < 3; q++) {
+      s.pos[q] = (float)(l.p[q] / l.area);
+      s.color[q] = 1.f;  // (its color, reach and strength: tuning glow.lantern, EnhancedPostScene)
+    }
+    s.radius = kM;
+    s.strength = 1.f;
+    s.kind = kGlowLamp;
+    s.night_only = true;
+    s.part = EnhancedGlowSource::kLantern;
     out.push_back(s);
   }
   if (!out.empty() || dump) {

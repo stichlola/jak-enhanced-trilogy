@@ -1081,6 +1081,8 @@ class EnhancedPost {
   // Haven's night lights (up to 160 lights, the lit signs, the damp streets): everywhere in Jak 3 (as
   // it was made), in Jak II's streets only, not its rooms nor the levels out of the city
   bool m_town_lights = false;
+  bool m_village_near = false;  // one of Jak 1's villages, or a level with their lanterns, is loaded
+  float m_village_lit = 0.f;    // its lamps: 0 by day .. 1 lit
   bool m_haven_windows = false;  // Haven (Jak 3): its far walls' made-up lit windows at night
   bool m_pale_ground = false;  // Haven's slums (pale flagstones): the night's pale-ground press
   // cutscene autofocus: a few depth samples around the middle of the screen, read back a frame

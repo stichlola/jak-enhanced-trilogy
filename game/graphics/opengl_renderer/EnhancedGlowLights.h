@@ -22,6 +22,9 @@ struct EnhancedGlowSource {
   float strength;   // light, before the settings
   u8 kind;          // the table entry's kind (EnhancedGlowKind)
   bool night_only;  // no light at all in full daylight (Jak II's street lamps)
+  // Jak 1's lanterns: by day the glass's faint light as the other lamp textures', from dusk to dawn
+  // one real lamp at its middle in its place (a halo, shadows, its light on the water)
+  enum Part : u8 { kAlways, kDay, kLantern } part = kAlways;
 };
 
 enum EnhancedGlowKind : u8 { kGlowLava = 0, kGlowEco = 1, kGlowCrystal = 2, kGlowLamp = 3, kGlowNeon = 4 };
