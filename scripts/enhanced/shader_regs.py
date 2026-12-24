@@ -9,11 +9,14 @@ with the same picture, whatever its code does:
     groups: up to 168 a pixel three groups run, from 169 to 255 two;
   memory: what finds no register, and arrays read by a loop's index. Past 1024 bytes a pixel fewer
     groups run, however few the registers (measured on an RTX 5070 Laptop, driver 610.91).
-Worth a look after a change to enh_composite.frag: its two programs, land and water, are kept under both.
+Worth a look after a change to enh_composite.frag. Its programs are the only ones over 40,000
+instructions: land (about 65,000) and water (49,000) are kept under both limits. The whole one
+(enh_composite, over the first) is in the cache only if a test view was on.
 
 The cache: start the game once with a folder of its own (the shaders are built again, a minute),
     & .../dev_launch.ps1 ... -Env @{ '__GL_SHADER_DISK_CACHE_PATH'='<an empty folder>' }
-and give that folder here. Python 3.14 or the zstandard package. Exit code 1 past a limit.
+with water in sight (a program is built when it first draws), close it and give that folder here.
+Python 3.14 or the zstandard package. Exit code 1 if a program that big is past a limit.
 """
 import re
 import struct
@@ -27,7 +30,7 @@ except ImportError:
     import zstandard
     unpack = lambda data: zstandard.ZstdDecompressor().decompressobj().decompress(data)
 
-MOST_REGISTERS, MOST_MEMORY = 168, 1024
+MOST_REGISTERS, MOST_MEMORY, BIG = 168, 1024, 40000
 
 
 def sections(code):
@@ -42,9 +45,8 @@ def sections(code):
 
 
 def programs(path):
-    """(registers, memory, instructions, name) of each fragment program in one file of the cache."""
+    """(instructions, registers, memory) of each fragment program in one file of the cache."""
     data = path.read_bytes()
-    last = 0
     for m in re.finditer(re.escape(b"\x28\xb5\x2f\xfd"), data):
         try:
             code = unpack(data[m.start():])
@@ -52,17 +54,10 @@ def programs(path):
             continue  # (not the start of a packed block)
         if code[:4] != b"NVuc" or struct.unpack_from("<H", code, 0x10)[0] != 2:  # (2: a fragment program)
             continue
-        # (the uniforms it uses are named before its code: the footprints are the land's alone, Jak's
-        # path the water's)
-        land, water = (re.search(rb"(?<!\w)" + u + rb"(?!\w)", data[last:m.start()])
-                       for u in (b"print_count", b"wake_count"))
-        last = m.start()
-        name = ("enh_composite (whole: only tests draw with it)" if land and water else
-                "enh_composite_dry" if land else "enh_composite_wet" if water else "")
         part = sections(code)
         if 3 in part and 1 in part and 0x2D in part:
-            yield (struct.unpack_from("<I", code, part[3][0])[0],
-                   struct.unpack_from("<I", code, part[0x2D][0] + 4)[0] & 0xFFFFFF, part[1][1] // 16, name)
+            yield (part[1][1] // 16, struct.unpack_from("<I", code, part[3][0])[0],
+                   struct.unpack_from("<I", code, part[0x2D][0] + 4)[0] & 0xFFFFFF)
 
 
 def main():
@@ -72,11 +67,11 @@ def main():
     if not found:
         sys.exit(f"no programs in {sys.argv[1]}")
     bad = 0
-    print("registers  groups  memory  instructions")
-    for regs, memory, count, name in sorted(found, key=lambda p: -p[2])[:int((sys.argv + ["12"])[2])]:
-        over = regs > MOST_REGISTERS or memory > MOST_MEMORY
-        bad += over and name in ("enh_composite_dry", "enh_composite_wet")
-        print(f"{regs:9d}  {512 // regs:6d}  {memory:6d}  {count:12d}  {name}{'  <- past a limit' if over else ''}")
+    print("instructions  registers  groups  memory")
+    for count, regs, memory in sorted(found, reverse=True)[:int((sys.argv + ["12"])[2])]:
+        over = count > BIG and (regs > MOST_REGISTERS or memory > MOST_MEMORY)
+        bad += over
+        print(f"{count:12d}  {regs:9d}  {512 // regs:6d}  {memory:6d}{'  <- past a limit' if over else ''}")
     sys.exit(1 if bad else 0)
 
 
