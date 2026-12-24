@@ -232,6 +232,20 @@ Shader::Shader(const std::string& shader_name, GameVersion version) : m_name(sha
                     : shader_name == "enh_composite_wet" ? "#define ENH_WET_ONLY 1\n"
                                                          : "#define ENH_SUN_HALF_ONLY 1\n");
   }
+  // (what only a test turns on is a constant in the two programs that draw the game's picture: the
+  // debug views and splits, by their names, and two maps no setting turns on. NVIDIA gives every
+  // pixel the registers of the busiest line, used or not; the views that return halfway down main()
+  // took them from 168 to 255, two groups of pixels at a time on a processor instead of three. With
+  // one of them on, enh_composite draws the frame whole: EnhancedPostScene.cpp, nothing_tested)
+  if (shader_name == "enh_composite_dry" || shader_name == "enh_composite_wet") {
+    const std::regex test_only(
+        "\\nuniform (float|int|vec4) (tune_\\w+_(?:dbg|debug|view|split|ab)|ao_debug|normal_debug|"
+        "cloud_pass|shadow_mid_on|probe_grid)(?: = 0\\.0)?;");
+    for (std::sregex_iterator it(frag_src.begin(), frag_src.end(), test_only), end; it != end; ++it) {
+      m_test_only.push_back((*it)[2]);
+    }
+    frag_src = std::regex_replace(frag_src, test_only, "\nconst $1 $2 = $1(0);");
+  }
 
   vert_src = std::regex_replace(vert_src, std::regex("HEIGHT_SCALE"), height_scale);
   vert_src = std::regex_replace(vert_src, std::regex("SCISSOR_HEIGHT"), scissor_height);

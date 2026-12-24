@@ -762,6 +762,31 @@ void EnhancedPost::build_probes(GLuint screen_vao,
   glViewport(vp[0], vp[1], vp[2], vp[3]);
 }
 
+namespace {
+// What only a test turns on is left out of enh_composite_dry and _wet (Shader.cpp, test_only): whether
+// all of it is off in this frame. If not, the whole program draws it, in one go
+bool nothing_tested(GLuint whole, const Shader& dry) {
+  std::string on;
+  for (const auto& name : dry.test_only()) {
+    float v[4] = {};
+    const GLint loc = glGetUniformLocation(whole, name.c_str());
+    if (loc >= 0) {
+      glGetUniformfv(whole, loc, v);
+    }
+    if ((name == "probe_grid" ? v[3] : v[0]) != 0.f) {  // (w: the size of a cell, 0 without a grid)
+      on = name;
+    }
+  }
+  static std::string last;
+  if (on != last) {
+    last = on;
+    lg::info("[enhanced] composite: {}",
+             on.empty() ? "land and water apart again" : "drawn whole, " + on + " is on");
+  }
+  return on.empty();
+}
+}  // namespace
+
 void EnhancedPost::apply_to_scene(GLuint render_fbo,
                                   int w,
                                   int h,
@@ -5027,7 +5052,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   // so fewer pixels ran at once: Spargus 18h at 2560x1600, all full rate, 30 -> 15 ms. Same picture)
   static const EnhancedTune t_dry("post.dry_composite", 1.f);
   const Shader& dry = render_state->shaders[ShaderId::ENH_COMPOSITE_DRY];
-  const bool use_dry = (float)t_dry > 0.5f && dry.okay();
+  const bool use_dry = (float)t_dry > 0.5f && dry.okay() && nothing_tested(id, dry);
   float water_on = 0.f;
   if (use_dry) {
     glGetUniformfv(id, glGetUniformLocation(id, "water_strength"), &water_on);

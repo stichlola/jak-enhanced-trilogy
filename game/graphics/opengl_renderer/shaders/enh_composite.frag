@@ -3299,14 +3299,17 @@ vec3 fxaa_at(vec2 uv) {
 // the occlusion and the characters' sun shadows, made at half the resolution a side: of the four
 // texels around, those at this pixel's depth (plain bilinear blurred them across the edges of
 // grass blades and pebbles, and the TAA's jitter moved those edges each frame: they flickered)
-// (the four texels and their weights, kept for sun_half_upsample: its picture has the same size)
-ivec2 up_ic[4];
+// (the first texel and the weights, kept for sun_half_upsample: its picture has the same size. Not
+// the four of them: an array read by a loop's index goes to memory, and past 1024 bytes of it a
+// pixel NVIDIA runs fewer pixels at once: the land's program 11.0 -> 8.0 ms at 2560x1600 without it)
+ivec2 up_i0;
 vec4 up_w = vec4(0.25);
 float ao_upsample(vec2 uv, float zc) {
   vec2 size = vec2(textureSize(tex_T2, 0));
   vec2 g = uv * size - 0.5;
   ivec2 i0 = ivec2(floor(g));
   vec2 f = g - vec2(i0);
+  up_i0 = i0;
   if (zc <= 0.0) {
     return texture(tex_T2, uv).r;
   }
@@ -3322,7 +3325,6 @@ float ao_upsample(vec2 uv, float zc) {
     float w = (bw + 1e-3) / (1.0 + dz * dz * 16.0);
     sum += texelFetch(tex_T2, ic, 0).r * w;
     wsum += w;
-    up_ic[k] = ic;
     up_w[k] = w;
   }
   up_w /= wsum;
@@ -3335,8 +3337,10 @@ float ao_upsample(vec2 uv, float zc) {
 uniform float sun_half_on;
 uniform sampler2D tex_T34;
 vec3 sun_half_upsample() {
-  return texelFetch(tex_T34, up_ic[0], 0).rgb * up_w.x + texelFetch(tex_T34, up_ic[1], 0).rgb * up_w.y +
-         texelFetch(tex_T34, up_ic[2], 0).rgb * up_w.z + texelFetch(tex_T34, up_ic[3], 0).rgb * up_w.w;
+  ivec2 top = textureSize(tex_T34, 0) - 1;
+  ivec2 a = clamp(up_i0, ivec2(0), top), b = clamp(up_i0 + 1, ivec2(0), top);
+  return texelFetch(tex_T34, a, 0).rgb * up_w.x + texelFetch(tex_T34, ivec2(b.x, a.y), 0).rgb * up_w.y +
+         texelFetch(tex_T34, ivec2(a.x, b.y), 0).rgb * up_w.z + texelFetch(tex_T34, b, 0).rgb * up_w.w;
 }
 
 // the terrain's pictures without their repeats showing (Inigo Quilez's "texture repetition" 3): a

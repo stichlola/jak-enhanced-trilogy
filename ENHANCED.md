@@ -534,6 +534,22 @@ samplers). Cost probe: tuning `"debug": {"composite_probe": 1}` (each new value 
 boot keeps it off) times the composite with each `JAK_ENHANCED_COMPOSITE_OFF` group zeroed in turn,
 `JAK_ENHANCED_COMPOSITE_SLOT` seconds a slot (default 3).
 
+The composite a third faster, the same picture (2026-12-24). NVIDIA's processors run several groups of 32
+pixels at a time to fill the waits for the textures; two limits decide how many, and the composite was past
+both. Registers: a pixel gets what the program's busiest line needs, used or not, and from 169 on two groups
+run instead of three. `enh_composite_dry` and `enh_composite_wet` stood at 255 only for the debug views that
+return halfway down `main()` and two maps no setting turns on. `Shader.cpp` now makes constants (0) in these
+two of whatever only a test turns on, by its name (`tune_*_dbg`, `_debug`, `_view`, `_split`, `_ab`; and
+`ao_debug`, `normal_debug`, `cloud_pass`, `shadow_mid_on`, `probe_grid`): both are at 168. While one of them
+is on, the whole `enh_composite` draws the frame, as with `post.dry_composite` 0, and the log says which. A
+new test switch with such a name is left out by itself. Memory: what finds no register goes to memory, and so
+does any array read by a loop's index; past 1024 bytes a pixel fewer groups run, even at 168 registers. One
+`ivec2[4]` in `ao_upsample` was enough: 11.0 -> 8.0 ms without it. Land and water together at 2560x1600, the
+same captured frames, VRS on, RTX 5070 Laptop on mains: the Hip Hog's door at 22h 11.9 -> 8.1 ms, in a
+thunderstorm 15.9 -> 10.8, Haven's port 12.2 -> 8.2. `scripts/enhanced/shader_regs.py` reads both numbers from
+the driver's shader cache: worth a look after a change to `enh_composite.frag`, a program can cross either
+limit by one variable.
+
 VRS rebuilt by the TAA (2026-12-22, `post.vrs_recon` 1; the menu's VRS switch, saved as `vrs_taa`, is on by
 default again). A coarse fragment used to shade the middle of its 2 or 4 pixels and give all of them that color:
 2-pixel cells on flat fine ground (Haven's port paving, the Hip Hog's paving), which no rate mask removed
