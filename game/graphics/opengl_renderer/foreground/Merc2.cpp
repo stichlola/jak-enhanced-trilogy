@@ -539,6 +539,8 @@ void Merc2::handle_pc_model(const DmaTransfer& setup,
     // get the matrix data
     memcpy(&skel_matrix_buffer[input_data[i]], real_addr, sizeof(MercMat));
   }
+  // Enhanced: a slot the game did fill (the others hold the bones of a model drawn before)
+  const int sent_slot = i > 0 ? input_data[0] : -1;
   // Enhanced: the game only sends the bones its own mesh uses, a replacement (no_strip, skinned) may
   // use others. All of them are computed, side by side (GOAL: matrix-buf + 128 * idx), so get them.
   if (render_state->version == GameVersion::Jak3 && i > 0 && model->max_bones < 100 &&
@@ -664,21 +666,20 @@ void Merc2::handle_pc_model(const DmaTransfer& setup,
   }
   u32 lights = alloc_lights(current_lights);
   stats->num_lights++;
-  if (render_state->version == GameVersion::Jak3) {
+  if (render_state->version == GameVersion::Jak3 && sent_slot >= 0) {
     // Enhanced: the character's place and key light, for the cloth it wears (EnhancedCloth.h). The
-    // model's own origin carried by a bone: near enough to tell the characters apart
-    for (int i = 0; i < bone_count; i++) {
-      const auto& t = skel_matrix_buffer[i].tmat[3];
-      const float d2 = t.x() * t.x() + t.y() * t.y() + t.z() * t.z();
-      if (d2 > 1.f && d2 < 1e14f) {
-        const auto& cl = current_lights;
-        enhanced_char_light_add(
-            render_state->frame_idx, math::Vector3f(t.x(), t.y(), t.z()),
-            math::Vector3f(cl.direction0.x(), cl.direction1.x(), cl.direction2.x()),
-            math::Vector3f(cl.color0.x(), cl.color0.y(), cl.color0.z()),
-            math::Vector3f(cl.ambient.x(), cl.ambient.y(), cl.ambient.z()));
-        break;
-      }
+    // model's own origin carried by a bone: near enough to tell the characters apart. (A bone the
+    // game sent: Jak has no slot 0, and with another model's his light was put there. His cloth,
+    // finding none, fell back to the game's own color, pale beside his body at night, and came and
+    // went with what was drawn before him)
+    const auto& t = skel_matrix_buffer[sent_slot].tmat[3];
+    const float d2 = t.x() * t.x() + t.y() * t.y() + t.z() * t.z();
+    if (d2 > 1.f && d2 < 1e14f) {
+      const auto& cl = current_lights;
+      enhanced_char_light_add(render_state->frame_idx, math::Vector3f(t.x(), t.y(), t.z()),
+                              math::Vector3f(cl.direction0.x(), cl.direction1.x(), cl.direction2.x()),
+                              math::Vector3f(cl.color0.x(), cl.color0.y(), cl.color0.z()),
+                              math::Vector3f(cl.ambient.x(), cl.ambient.y(), cl.ambient.z()));
     }
   }
 
