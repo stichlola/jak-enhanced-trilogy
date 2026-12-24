@@ -1151,8 +1151,12 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     static const EnhancedTune t_blast_day("look.blast_day", 1.f);
     // 4: a punchier fireball, thinner shorter soot and a darker, smaller dust ring (look.blast_punch)
     static const EnhancedTune t_blast_punch("look.blast_punch", 1.f);
+    // 8: in Enhanced's fog the steps after it (the characters' shade, the night's hue) work on what
+    // the fog leaves of a surface, not on the fog (fog.surf_share; Jak II, Jak 3 as it was)
+    static const EnhancedTune t_surf_share("fog.surf_share", 1.f);
     const int bits = ((float)t_sky_extras > 0.5f ? 1 : 0) | ((float)t_blast_day > 0.5f ? 2 : 0) |
-                     ((float)t_blast_punch > 0.5f ? 4 : 0);
+                     ((float)t_blast_punch > 0.5f ? 4 : 0) |
+                     (g_game_version == GameVersion::Jak2 && (float)t_surf_share > 0.5f ? 8 : 0);
     // (Jak II: how much of the picture the game's own fog takes 150 m off, as tfrag3.vert works it
     // out: fog_now leaves a level's strong fog alone. Test: tuning fog.game_log 1 logs it)
     if (g_game_version == GameVersion::Jak2 && have_scene) {

@@ -181,7 +181,8 @@ uniform vec3 up_view;   // world up in view space
 // w: look bits
 uniform vec4 fog;
 // (fog.w, no new uniform: bit 1 the richer day sky (look.sky_extras), bit 2 explosions by day kept
-// under the highlights (look.blast_day))
+// under the highlights (look.blast_day), bit 8 the steps after the fog work on the surface's share
+// of the pixel only, surf_share (fog.surf_share: Jak II))
 int look_bits() { return int(fog.w + 0.5); }
 uniform vec3 fog_color;
 uniform vec4 haze;      // strength (uv), start, end (game units), time (s)
@@ -6562,6 +6563,8 @@ void composite_unused() {
   // a fifth of the far distance, the heavy one most of it. At night its color goes dark with the
   // scene (it was the day's: a pale veil over the dark streets), warmed a little by a city's lights
   float fog_veil = 0.0;
+  float surf_share = 1.0;  // (bit 8: how much of the pixel's light is the surface's, not the air's before it)
+  float surf_luma = luma(c);
   if (fog.z > 0.0) {
     float fdist = z > 0.0 ? length(p) : tune_fog_sky_m * 4096.0;
     float fk = dot(up_view, ray) * fdist * fog.y;
@@ -6584,6 +6587,7 @@ void composite_unused() {
     // veil. A dark veil alone only dimmed a lit street at night; the dark between the lights stays)
     fc += texture(tex_T1, tex_coord).rgb * tune_fog_bloom;
     c = mix(c, fc, fog_veil);
+    surf_luma *= 1.0 - fog_veil;
   }
   // the desert's air: a warm haze lit by the sun, thicker with distance, glowing toward the sun;
   // over the low sky too (the horizon goes golden), not up high
@@ -6752,6 +6756,10 @@ void composite_unused() {
     v.rgb = mix(v.rgb, vec3(luma(v.rgb)) * vec3(0.82, 0.94, 1.15), weather.x * 0.6);
     c = c * mix(1.0, v.a, volume_fade) +
         v.rgb * volume_fade * (vol_lights_only > 0.5 ? 1.0 : 1.0 - 0.85 * night_dark.x);
+    surf_luma *= mix(1.0, v.a, volume_fade);
+  }
+  if ((look_bits() & 8) != 0) {
+    surf_share = mix(1.0, clamp(surf_luma / max(luma(c), 1e-3), 0.0, 1.0), clamp(fog.z * 5.0, 0.0, 1.0));
   }
 
   // fireflies (a green-gold glow that swells and dies every few seconds) or seeds and pollen (pale
@@ -8145,7 +8153,8 @@ void composite_unused() {
   // and shade made it look transparent
   {
     float cl = pix_tag;
-    c = mix(c, max(texture(tex_T0, tex_coord).rgb - fx_w * fx_d, 0.0), (cl > 0.505 && cl < 0.535) ? 1.0 : 0.0);
+    // (surf_share: a car in a wall's shade stood black in the pale fog over the harbour)
+    c = mix(c, max(texture(tex_T0, tex_coord).rgb - fx_w * fx_d, 0.0), (cl > 0.505 && cl < 0.535) ? surf_share : 0.0);
     // characters in a shadow, once more after the grade: the grade spares them the land's evening
     // deepening and the cloth above is the game's own color, so in a wall's shade Jak's hair and
     // Daxter stayed sunlit over near-black ground. Darker and a little cooler, like the sky-lit ground
@@ -8154,10 +8163,10 @@ void composite_unused() {
       // bright and saturated over near-black ground)
       float dusk = 1.0 - chr_bounce;
       float dk = min(tune_chr_dark + tune_chr_dusk * dusk, 0.9);
-      c = mix(c, mix(vec3(luma(c)), c, 1.0 - tune_chr_dusk_desat * dusk), rock_sh);
+      c = mix(c, mix(vec3(luma(c)), c, 1.0 - tune_chr_dusk_desat * dusk), rock_sh * surf_share);
       // (toward brown, not grey-blue: dark yellow hair taking the cool tint read olive green)
       vec3 shade_tint = mix(vec3(0.92, 0.96, 1.04), vec3(1.0, 0.93, 0.86), tune_chr_dusk_warm * mix(0.5, 1.0, dusk));
-      c *= mix(vec3(1.0), shade_tint * (1.0 - dk), rock_sh);
+      c *= mix(vec3(1.0), shade_tint * (1.0 - dk), rock_sh * surf_share);
     }
     // (and at a low sun never darker than this share of the game's own color, in its hue: in a
     // Spargus street at 18h the shade, the grade and the darkening above crushed Jak near black,
@@ -8168,7 +8177,7 @@ void composite_unused() {
       float lc = luma(c);
       // (and at any sun height at half weight: under a roof with the sun high, the Metal Head tower,
       // the shade path left Jak a near-black silhouette in some frames)
-      float w = max(1.0 - chr_bounce, tune_chr_floor_any) * (1.0 - night_dark.x);
+      float w = max(1.0 - chr_bounce, tune_chr_floor_any) * (1.0 - night_dark.x) * surf_share;
       if (lf > 1e-3 && lc < lf) {
         c = mix(c, fl, w * smoothstep(0.0, 0.3, (lf - lc) / lf));
       }
@@ -8345,7 +8354,7 @@ void composite_unused() {
       lf = min(lf, max(lc, lc / shade_ratio * (1.0 - k_dusk_floor_depth * rock_sh)));
     }
     float dd = clamp((lf - lc) / max(lf, 1e-3), 0.0, 1.0);
-    c = mix(c, fl * (max(lc, lf) / max(lf0, 1e-4)), dusk_floor_w * smoothstep(0.0, tune_dusk_floor_soft, dd));
+    c = mix(c, fl * (max(lc, lf) / max(lf0, 1e-4)), dusk_floor_w * surf_share * smoothstep(0.0, tune_dusk_floor_soft, dd));
   }
 
   // the morning's low sun: the land never much more saturated than the game draws it. The area's
@@ -8394,7 +8403,8 @@ void composite_unused() {
       float lc = luma(c);
       vec3 gh = game_c * (lc / lg);
       float w = tune_night_hue * night_hue_k * clouds.w * (1.0 - smoothstep(tune_night_hue_lo, tune_night_hue_hi, lc)) * (1.0 - flame_keep);
-      c = mix(c, max(gh, 0.0), w);
+      // (surf_share: a lamp's glow in the fog took the hue of the dark wall behind it, red and blue patches)
+      c = mix(c, max(gh, 0.0), w * surf_share);
     }
   }
   // (test: tune_night_win >= 10 shows the glossy pixels magenta, the window panes cyan)
