@@ -1088,11 +1088,15 @@ bool rt_trace(vec3 o, vec3 d, float tmax, out vec3 color, out float dist) {
 // is only 0.3-0.4 in luma, so by brightness alone the night took it for scenery and nine tenths of its
 // light off it: Jak 1's lava lakes went to a dull brown. Only where there is lava around (the hot
 // air's amount, snow_heat.y): elsewhere a wall in warm lamplight has these colors too.
+// (Jak 3's volcano, water_unify: only the lava's own hue, 1 - b/r 0.86-0.97. The rock around is painted
+// in its light there, 0.61-0.84, and what of it was kept made bright patches on a black wall. Jak 1's
+// lava is paler than that through its steam)
 // (tune_water_dbg 85: off, test)
 float red_hot(vec3 game) {
   float r = max(game.r, 1e-3);
   return abs(tune_water_dbg - 85.0) < 0.5 ? 0.0
-      : snow_heat.y * smoothstep(0.32, 0.62, game.r) * smoothstep(0.5, 0.8, 1.0 - game.b / r) *
+      : snow_heat.y * smoothstep(0.32, 0.62, game.r) *
+            smoothstep(mix(0.5, 0.82, water_unify), mix(0.8, 0.9, water_unify), 1.0 - game.b / r) *
             (1.0 - smoothstep(0.7, 0.9, game.g / r));
 }
 
@@ -5601,6 +5605,11 @@ void composite_unused() {
   }
   float exposure = 1.0;
   float hot = snow_heat.y > 0.0 ? red_hot(texture(tex_T0, tex_coord).rgb) : 0.0;  // (lava)
+  // (of the models only what merc2.frag tags as lava, 0.48 long: Daxter's fur, the tips of Jak's hair
+  // and the orbs have its colors too, and shone beside a dark Jak)
+  if (pix_tag > 0.3 && pix_tag < 0.55 && abs(pix_tag - 0.48) > 0.015) {
+    hot = 0.0;
+  }
   if (night_dark.x > 0.0) {
     float dk = night_dark.x;
     if (player_view.w > 0.0 && z > 0.0) {
