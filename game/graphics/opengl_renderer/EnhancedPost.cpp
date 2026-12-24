@@ -852,12 +852,16 @@ void EnhancedPost::begin_ocean(GLuint render_fbo,
     return;
   }
   ensure_ocean_buffers(w, h);
+  // the scene's depth before the near ocean, twice: as it is, and for the ocean to draw its own into
+  // (CommonOceanRenderer::flush_near). The scene's stays as the game left it, nothing to put back
   glBindFramebuffer(GL_READ_FRAMEBUFFER, render_fbo);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ocean_fbo[0]);
-  glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT,
-                    GL_NEAREST);
+  for (int i = 0; i < 2; i++) {
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ocean_fbo[i]);
+    glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT,
+                      GL_NEAREST);
+  }
   glBindFramebuffer(GL_FRAMEBUFFER, render_fbo);
-  render_state->enhanced_ocean_depth_write = true;
+  render_state->enhanced_ocean_depth_fbo = m_ocean_fbo[1];
 }
 
 void EnhancedPost::capture_far_ocean(GLuint render_fbo, int w, int h) {
@@ -953,7 +957,10 @@ static bool fx_copies_off() {
 // it for foam, or a shore, lying on the water: a pale (by day a dark) hard-edged disc of the game's
 // own water. The composite takes the picture from before it (warp_undo), and end_warp puts the
 // depth back: our water, its reflections and the occlusion don't see the mesh at all. Called only
-// when the warp bucket has something to draw: a frame without ripples pays nothing.
+// when the warp bucket draws nothing but level discs, right before it does: something standing among
+// them (a shimmering enemy, a blast) keeps its depth, or our sky and water would be drawn over it.
+// (The copies used to be made first and thrown away after it: the Hip Hog's door has such a thing
+// in view every frame, 0.2 ms at 2560x1600)
 bool EnhancedPost::begin_warp(GLuint render_fbo, int w, int h) {
   if (!m_settings.enabled || !m_settings.water_reflections || !m_ocean_ready || fx_copies_off()) {
     return false;
@@ -969,13 +976,7 @@ bool EnhancedPost::begin_warp(GLuint render_fbo, int w, int h) {
   return true;
 }
 
-void EnhancedPost::end_warp(GLuint render_fbo, int w, int h, bool flat) {
-  if (!flat) {
-    // (something standing among them, a shimmering enemy or a blast: it keeps its depth, or our sky
-    // and water would be drawn over it)
-    m_fx_warp_frame = 0;
-    return;
-  }
+void EnhancedPost::end_warp(GLuint render_fbo, int w, int h) {
   static enh_post::PassTimer timer("enh-warp-restore");
   enh_post::PassTimerScope timed(timer);
   blit_depth(m_ocean_fbo[3], render_fbo, w, h);
@@ -1136,24 +1137,11 @@ void EnhancedPost::ensure_ocean_buffers(int w, int h) {
   }
 }
 
-void EnhancedPost::end_ocean(GLuint render_fbo,
-                             int w,
-                             int h,
-                             SharedRenderState* render_state) {
-  if (!render_state->enhanced_ocean_depth_write) {
+void EnhancedPost::end_ocean(SharedRenderState* render_state) {
+  if (!render_state->enhanced_ocean_depth_fbo) {
     return;
   }
-  render_state->enhanced_ocean_depth_write = false;
-  // keep the depth with the ocean surface, then put the original back
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, render_fbo);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ocean_fbo[1]);
-  glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT,
-                    GL_NEAREST);
-  glBindFramebuffer(GL_READ_FRAMEBUFFER, m_ocean_fbo[0]);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_fbo);
-  glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT,
-                    GL_NEAREST);
-  glBindFramebuffer(GL_FRAMEBUFFER, render_fbo);
+  render_state->enhanced_ocean_depth_fbo = 0;
   m_ocean_ready = true;
 }
 

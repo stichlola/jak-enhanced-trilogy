@@ -362,7 +362,8 @@ void CommonOceanRenderer::flush_near(SharedRenderState* render_state, ScopedProf
 
   // Enhanced: the surface's depth alone, drawn again after the normal passes (writing depth in
   // them would let the ocean's overlapping strips hide each other), for the reflections
-  if (render_state->enhanced_ocean_depth_write) {
+  if (render_state->enhanced_ocean_depth_fbo) {
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_state->enhanced_ocean_depth_fbo);
     glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
@@ -374,6 +375,7 @@ void CommonOceanRenderer::flush_near(SharedRenderState* render_state, ScopedProf
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDepthMask(GL_FALSE);
     glEnable(GL_BLEND);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_state->render_fb);
   }
 }
 

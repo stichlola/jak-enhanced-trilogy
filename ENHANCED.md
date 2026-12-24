@@ -574,6 +574,18 @@ ground at noon 8.99 -> 8.65, at night 10.41 -> 9.99. Of 4.1 million pixels 167 r
 screen's 255 steps. Tried without gain: the textures of a loop read all at once instead of one after the
 other (within 1%), `#pragma optionNV(unroll none)` (5-14% slower).
 
+Full-screen copies only where they serve (2026-12-24). At 2560x1600 a copy of the frame's depth takes
+0.06-0.12 ms, and a frame makes several. The warp bucket's two (the picture and the depth before a swimmer's
+ripples, to keep their mesh out of the water: `begin_warp`) were made whenever that bucket held anything and
+thrown away when it wasn't ripples: Haven's Hip Hog has a shimmering thing in view every frame, 0.2 ms for
+nothing. The bucket's vertices are known before it draws, so the copies are made then, and only for ripples
+(`Generic2::is_flat`, `Warp::before_draws`). The near sea's depth, for the reflections, was drawn into the
+frame's own buffer, copied out, and the frame's put back from a third copy: it is drawn straight into the
+copy of the scene's depth now, two copies instead of three (0.1 ms of every frame: the sea's bucket draws at
+the Hip Hog too, with not a pixel of it in view). Checked by drawing the sea both ways in one frame, in the
+water of Jak 3's harbour with up to 3.9 million pixels of it: the same depth on every one, and the ripples as
+they were. Not checked: the game's MSAA above 1, where the sea used to be tested against each sample.
+
 VRS rebuilt by the TAA (2026-12-22, `post.vrs_recon` 1; the menu's VRS switch, saved as `vrs_taa`, is on by
 default again). A coarse fragment used to shade the middle of its 2 or 4 pixels and give all of them that color:
 2-pixel cells on flat fine ground (Haven's port paving, the Hip Hog's paving), which no rate mask removed

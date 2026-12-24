@@ -360,22 +360,22 @@ class EnhancedPost {
    * Called between the 3D buckets and the HUD, so the HUD stays untouched.
    */
   /*!
-   * Around the near ocean bucket: save the depth buffer and let the ocean write its surface,
-   * then keep that surface for reflections and put the depth buffer back as it was.
+   * Around the near ocean bucket: the scene's depth before it, and a copy of that which the ocean
+   * draws its surface's depth into, for the reflections.
    */
   void begin_ocean(GLuint render_fbo, int w, int h, SharedRenderState* render_state);
   // right after the mid/far ocean (drawn over the sky, with depth): where the depth is still the
   // same at the end of the frame, the far sea shows
   void capture_far_ocean(GLuint render_fbo, int w, int h);
-  void end_ocean(GLuint render_fbo, int w, int h, SharedRenderState* render_state);
+  void end_ocean(SharedRenderState* render_state);
   // the light effects (Jak 3): the scene copied right before the sprite buckets (which = 0) and
   // right after them (1). Their difference is what the sprites, glows and generic shots added: the
   // composite keeps it out of the day's grade and adds it back after it, with a gain
   void capture_fx(GLuint render_fbo, int w, int h, int which);
-  // around a warp bucket that draws something: a swimmer's ripple mesh kept out of the water
-  // (begin_warp false: nothing to do, no end_warp). flat: only level discs were drawn, no object
+  // around a warp bucket's draws when they're only level discs: a swimmer's ripple mesh kept out of
+  // the water (begin_warp false: nothing to do, no end_warp)
   bool begin_warp(GLuint render_fbo, int w, int h);
-  void end_warp(GLuint render_fbo, int w, int h, bool flat);
+  void end_warp(GLuint render_fbo, int w, int h);
   // the game's sky as drawn, before the levels (Jak 3: after the far ocean)
   void capture_sky(GLuint render_fbo, int w, int h);
 
