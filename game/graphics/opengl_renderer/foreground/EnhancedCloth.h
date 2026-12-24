@@ -14,6 +14,7 @@ struct EnhancedCharLight {
   math::Vector3f key_dir;  // world, toward the light
   math::Vector3f key_color;
   math::Vector3f ambient;
+  bool dry;  // the rain skips it (Merc2's DRY: Jak piloting a hover vehicle), so its cloth too
 };
 
 // a character drawn this frame (Merc2; position and direction in the camera's axes)
@@ -21,7 +22,8 @@ void enhanced_char_light_add(u64 frame,
                              const math::Vector3f& view_pos,
                              const math::Vector3f& view_key_dir,
                              const math::Vector3f& key_color,
-                             const math::Vector3f& ambient);
+                             const math::Vector3f& ambient,
+                             bool dry);
 // the nearest one to a world position, in this frame or the last; null: none within 6 m
 const EnhancedCharLight* enhanced_char_light_near(u64 frame, const math::Vector3f& pos);
 

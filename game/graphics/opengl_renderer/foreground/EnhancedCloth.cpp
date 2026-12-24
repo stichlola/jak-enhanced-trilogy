@@ -46,7 +46,8 @@ void enhanced_char_light_add(u64 frame,
                              const math::Vector3f& view_pos,
                              const math::Vector3f& view_key_dir,
                              const math::Vector3f& key_color,
-                             const math::Vector3f& ambient) {
+                             const math::Vector3f& ambient,
+                             bool dry) {
   if (!g_enhanced_camera.valid) {
     return;
   }
@@ -60,7 +61,7 @@ void enhanced_char_light_add(u64 frame,
   }
   const auto& t = g_enhanced_camera.trans;
   g_now.lights.push_back({to_world(view_pos) + math::Vector3f(t[0], t[1], t[2]),
-                          to_world(view_key_dir), key_color, ambient});
+                          to_world(view_key_dir), key_color, ambient, dry});
 }
 
 const EnhancedCharLight* enhanced_char_light_near(u64 frame, const math::Vector3f& pos) {

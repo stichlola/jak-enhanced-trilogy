@@ -28,6 +28,7 @@ in vec3 enh_pos;
 uniform mat3 enh_world_to_view;
 uniform vec2 enh_rim_spec;  // Enhanced: rim light, highlight strength (0 = vanilla)
 uniform float enh_wet;      // Enhanced: rain on the characters (0 = dry)
+uniform float tune_cloth_wet_body = 1.0;  // the worn cloth wet as the simulated (0: the skin's glint on it too)
 uniform int enh_cloth;      // Enhanced: see-through cloth, shown as the game draws it (no post)
 uniform float enh_char;     // Enhanced: strength of the relief and materials (0 = off, as without them)
 uniform int enh_mat;        // Enhanced: the part's material (EnhancedMaterials.h; 0 = as without it)
@@ -77,6 +78,20 @@ vec3 pbr_ggx(vec3 n, vec3 l, vec3 v, float rough, vec3 f0) {
   float vis = 0.25 / ((ndl * (1.0 - kk) + kk) * (ndv * (1.0 - kk) + kk));
   vec3 F = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
   return D * vis * F * ndl;
+}
+
+// cloth in the rain (the same as generic.frag's, for the simulated): it drinks the water, darker and
+// deeper in color than wet skin, and shines broadly and softly along the folds. Lit only by the light
+// there is, with a ceiling: nothing of its own to glow with at night
+vec3 wet_cloth(vec3 c, vec3 n, vec3 l, vec3 v, vec3 key, vec3 amb, float rough_map, float wet) {
+  const vec3 lum = vec3(0.3, 0.59, 0.11);
+  vec3 deep = c * c;
+  deep *= dot(c, lum) / max(dot(deep, lum), 1e-4);
+  c = mix(c, deep, 0.25 * wet) * (1.0 - 0.3 * wet);
+  vec3 g = pbr_ggx(n, l, v, clamp(0.5 + (rough_map - 0.5) * 0.4, 0.35, 0.7), vec3(0.04)) * 3.14159;
+  g /= 1.0 + max(g.r, max(g.g, g.b));
+  float graze = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 3.0);
+  return c + (key * g + amb * graze * 0.2) * wet;
 }
 
 void main() {
@@ -355,12 +370,22 @@ void main() {
     vec3 n = nb;
     vec3 v = normalize(vtx_view);
     vec3 l = normalize(vtx_key);
+    // cloth by its material, and painted on an arm or a head (Jak's sleeve: bluer than any skin)
+    float cloth = enh_mat == MAT_CLOTH ? 1.0 :
+                  enh_mat == MAT_SKIN ? smoothstep(1.1, 1.3, (T0.b + 0.01) / (T0.r + 0.01)) : 0.0;
+    cloth *= clamp(tune_cloth_wet_body, 0.0, 1.0);
+    vec3 fabric = vec3(0.0);
+    if (cloth > 0.0) {
+      fabric = wet_cloth(color.rgb, n, l, v, clamp(vtx_key_color, 0.0, 1.5), clamp(enh_ambient, 0.0, 1.0),
+                         pbr_r >= 0.0 ? pbr_r : 0.5, min(enh_wet, 1.0));
+    }
     float ndl = max(dot(n, l), 0.0);
     float fres = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 4.0);
     color.rgb *= 1.0 - 0.22 * enh_wet;
     float spec = pow(max(dot(n, normalize(l + v)), 0.0), 120.0) * ndl;
     color.rgb += clamp(vtx_key_color, 0.0, 1.5) * spec * 0.9 * enh_wet;
     color.rgb += (clamp(enh_ambient, 0.0, 1.0) * 0.6 + 0.06) * fres * 0.5 * enh_wet;
+    color.rgb = mix(color.rgb, fabric, cloth);
   }
 
   // Enhanced: live eyes. The eye's mesh spans its whole texture, u and v 0..1 (the EyeRenderer's

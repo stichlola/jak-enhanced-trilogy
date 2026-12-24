@@ -666,22 +666,6 @@ void Merc2::handle_pc_model(const DmaTransfer& setup,
   }
   u32 lights = alloc_lights(current_lights);
   stats->num_lights++;
-  if (render_state->version == GameVersion::Jak3 && sent_slot >= 0) {
-    // Enhanced: the character's place and key light, for the cloth it wears (EnhancedCloth.h). The
-    // model's own origin carried by a bone: near enough to tell the characters apart. (A bone the
-    // game sent: Jak has no slot 0, and with another model's his light was put there. His cloth,
-    // finding none, fell back to the game's own color, pale beside his body at night, and came and
-    // went with what was drawn before him)
-    const auto& t = skel_matrix_buffer[sent_slot].tmat[3];
-    const float d2 = t.x() * t.x() + t.y() * t.y() + t.z() * t.z();
-    if (d2 > 1.f && d2 < 1e14f) {
-      const auto& cl = current_lights;
-      enhanced_char_light_add(render_state->frame_idx, math::Vector3f(t.x(), t.y(), t.z()),
-                              math::Vector3f(cl.direction0.x(), cl.direction1.x(), cl.direction2.x()),
-                              math::Vector3f(cl.color0.x(), cl.color0.y(), cl.color0.z()),
-                              math::Vector3f(cl.ambient.x(), cl.ambient.y(), cl.ambient.z()));
-    }
-  }
 
   u64 hash = fnv64(model->name);
   if (g_enhanced_casters.capture) {
@@ -700,18 +684,37 @@ void Merc2::handle_pc_model(const DmaTransfer& setup,
     // Enhanced: no rain on what flies: the zoomers, hover cars, Hellcat and gunship (always), and
     // Jak and Daxter while piloting one (rain is for characters on foot). Its wet look made a
     // zoomer read soaked and glossy in Haven's rain. (tuning.json "water": {"hover_dry": 0}: as before)
+    // (his model is jakb-c-lod0, or that of the character played in his place; the traffic's riders too)
     static const EnhancedTune t_hover_dry("water.hover_dry", 1.f);
     args.dry = false;
-    if (render_state->version == GameVersion::Jak3 && t_hover_dry > 0.5f && g_enhanced_merc.wet > 0.f) {
+    if (render_state->version == GameVersion::Jak3) {
       const std::string& n = model->name;
       auto starts = [&](const char* s) { return n.rfind(s, 0) == 0; };
-      if (starts("bikea") || starts("bikeb") || starts("bikec") || starts("newbike") ||
-          starts("cara") || starts("carb") || starts("carc") || starts("hellcat") ||
-          starts("kg-robot-transport")) {
-        args.dry = true;
-      } else if (g_enhanced_player.valid && (g_enhanced_player.flags & 8) &&
-                 (starts("jakc") || starts("daxter"))) {
-        args.dry = true;
+      const bool hover = starts("bikea") || starts("bikeb") || starts("bikec") || starts("newbike") ||
+                         starts("cara") || starts("carb") || starts("carc") || starts("hellcat") ||
+                         starts("kg-robot-transport");
+      const bool pilot = starts("citizen-norm-rider") ||
+                         (g_enhanced_player.valid && (g_enhanced_player.flags & 8) &&
+                          (starts("jak") || starts("daxter") ||
+                           starts(kEnhancedCharacterTable[g_enhanced_menu.player].name)));
+      args.dry = t_hover_dry > 0.5f && g_enhanced_merc.wet > 0.f && (hover || pilot);
+      // Enhanced: the character's place and key light, for the cloth it wears (EnhancedCloth.h). The
+      // model's own origin carried by a bone: near enough to tell the characters apart. (A bone the
+      // game sent: Jak has no slot 0, and with another model's his light was put there. His cloth,
+      // finding none, fell back to the game's own color, pale beside his body at night, and came and
+      // went with what was drawn before him. Not the vehicles: beside one Jak's scarf, nearer to it
+      // than to his feet, would have been kept dry)
+      if (sent_slot >= 0 && !hover) {
+        const auto& t = skel_matrix_buffer[sent_slot].tmat[3];
+        const float d2 = t.x() * t.x() + t.y() * t.y() + t.z() * t.z();
+        if (d2 > 1.f && d2 < 1e14f) {
+          const auto& cl = current_lights;
+          enhanced_char_light_add(
+              render_state->frame_idx, math::Vector3f(t.x(), t.y(), t.z()),
+              math::Vector3f(cl.direction0.x(), cl.direction1.x(), cl.direction2.x()),
+              math::Vector3f(cl.color0.x(), cl.color0.y(), cl.color0.z()),
+              math::Vector3f(cl.ambient.x(), cl.ambient.y(), cl.ambient.z()), args.dry);
+        }
       }
     }
   }

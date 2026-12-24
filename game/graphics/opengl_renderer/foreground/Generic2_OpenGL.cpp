@@ -96,6 +96,7 @@ void Generic2::opengl_setup(ShaderLibrary& shaders) {
   m_ogl.enh_char = glGetUniformLocation(id, "enh_char");
   m_ogl.enh_mat = glGetUniformLocation(id, "enh_mat");
   m_ogl.enh_relief = glGetUniformLocation(id, "enh_relief");
+  m_ogl.enh_wet = glGetUniformLocation(id, "enh_wet");
   glUniform1i(glGetUniformLocation(id, "tex_relief"), 1);  // (texture unit 1, as merc2.frag's)
 }
 
@@ -262,9 +263,13 @@ namespace {
 // 0: the cloth as the game draws it, only marked; 1: true PBR as the body's, the post leaving it alone
 // as before; 2: and the post lights it as the body too (it has a depth, and now real normals)
 const EnhancedTune t_pbr_cloth("pbr.cloth", 2.f);
+// and with PBR off (the Performance preset): 1: the same without the relief, 0: as the game draws it
+// (it stayed dry in the rain beside a wet body)
+const EnhancedTune t_plain_cloth("pbr.cloth_plain", 1.f);
 
 bool cloth_pbr_on() {
-  return g_enhanced_pbr && g_enhanced_merc.enabled && g_enhanced_camera.valid && t_pbr_cloth > 0.5f;
+  return (g_enhanced_pbr || t_plain_cloth > 0.5f) && g_enhanced_merc.enabled &&
+         g_enhanced_camera.valid && t_pbr_cloth > 0.5f;
 }
 }  // namespace
 
@@ -299,8 +304,10 @@ void Generic2::enh_setup_cloth(const Bucket& bucket,
                                         : render_state->texture_pool->lookup(tbp);
   const EnhancedTexPbr* pbr = tex ? enhanced_pbr_of((GLuint)*tex) : nullptr;
   glUniform1i(m_ogl.enh_cloth, 2);
-  // (0.45: a character to the composite; 0.52: see-through cloth, shown as the game draws it)
-  glUniform1f(m_ogl.enh_cloth_tag, t_pbr_cloth > 1.5f ? 0.45f : 0.52f);
+  // (0.45: a character to the composite; 0.36: one the rain skips, as its wearer (merc2.frag); 0.52:
+  // see-through cloth, shown as the game draws it)
+  glUniform1f(m_ogl.enh_cloth_tag, t_pbr_cloth > 1.5f ? (light->dry ? 0.36f : 0.45f) : 0.52f);
+  glUniform1f(m_ogl.enh_wet, light->dry ? 0.f : g_enhanced_merc.wet);
   glUniform3f(m_ogl.enh_cam_pos, g_enhanced_camera.trans[0], g_enhanced_camera.trans[1],
               g_enhanced_camera.trans[2]);
   glUniform3fv(m_ogl.enh_key_dir, 1, light->key_dir.data());
@@ -311,8 +318,9 @@ void Generic2::enh_setup_cloth(const Bucket& bucket,
   // (cloth even where its texture's name doesn't say so: that's what is simulated)
   const int mat = pbr && pbr->char_mat != kCharDefault ? pbr->char_mat : (int)kCharCloth;
   glUniform1i(m_ogl.enh_mat, mat);
-  glUniform1i(m_ogl.enh_relief, pbr && pbr->map ? 1 : 0);
-  if (pbr && pbr->map) {
+  const bool relief = g_enhanced_pbr && pbr && pbr->map;
+  glUniform1i(m_ogl.enh_relief, relief ? 1 : 0);
+  if (relief) {
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, pbr->map);
     glActiveTexture(GL_TEXTURE0);
@@ -322,7 +330,7 @@ void Generic2::enh_setup_cloth(const Bucket& bucket,
   if (logged < 8) {
     logged++;
     lg::info("[enhanced] cloth pbr: {} indices, material {}, map {}, {:.1f} m from its wearer",
-             bucket.idx_count, mat, pbr && pbr->map ? "yes" : "no",
+             bucket.idx_count, mat, relief ? "yes" : "no",
              (light->pos - bucket.enh_center).length() / 4096.f);
   }
 }

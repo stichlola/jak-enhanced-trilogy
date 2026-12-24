@@ -220,7 +220,7 @@ class Generic2 {
     GLuint gfx_hack_no_tex;
     GLuint warp_sample_mode;
     GLint enh_cloth, enh_cloth_tag, enh_cam_pos, enh_key_dir, enh_key_color, enh_ambient,
-        enh_rim_spec, enh_char, enh_mat, enh_relief;
+        enh_rim_spec, enh_char, enh_mat, enh_relief, enh_wet;
   } m_ogl;
 
   bool m_empty = false;
