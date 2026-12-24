@@ -965,6 +965,9 @@ Fbo make_fbo(int w, int h, int msaa, bool make_zbuf_and_stencil, bool hdr = fals
       glBindTexture(GL_TEXTURE_2D, ntex);
       glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB10_A2, w, h, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV,
                    nullptr);
+      // (read as it is by the Performance preset's lamps, enh_lamps; the other passes copy it)
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
       glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, ntex, 0);
     }
     // Enhanced: and their albedo (the texture's color before the baked light; a: that light's
@@ -1493,6 +1496,8 @@ void OpenGLRenderer::setup_frame(const RenderOptions& settings) {
   m_render_state.render_fb = m_fbo_state.render_fbo->fbo_id;
   g_enhanced_normals.fbo =
       m_fbo_state.render_fbo->normal_tex_id ? m_fbo_state.render_fbo->fbo_id : 0;
+  g_enhanced_normals.tex =
+      m_fbo_state.render_fbo->multisampled ? 0 : m_fbo_state.render_fbo->normal_tex_id.value_or(0);
 
   if (m_render_state.draw_region_w <= 0 || m_render_state.draw_region_h <= 0) {
     // trying to draw to 0 size region... opengl doesn't like this.

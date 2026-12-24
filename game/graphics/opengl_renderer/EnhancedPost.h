@@ -54,6 +54,7 @@ extern bool g_enhanced_lights_private;
 // normals (computed at load, see compute_vertex_normals). fbo = that framebuffer (0 = none).
 struct EnhancedNormals {
   GLuint fbo = 0;
+  GLuint tex = 0;  // the target itself, to read in a pass that draws elsewhere (0: multisampled)
   bool enabled = true;
   bool albedo = false;  // also the third target: the level's albedo (lights.albedo, M1)
 };
@@ -942,6 +943,24 @@ class EnhancedPost {
   GLuint m_sun_half_tex = 0;
   int m_sun_half_w = 0;
   int m_sun_half_h = 0;
+  // the lamps' light where the composite has no depth copy (the Performance preset), by enh_lamps:
+  // its own depth copy, and the light the composite adds in the indirect light's place (unit 7)
+  void draw_lamps_lite(GLuint id,
+                       int n,
+                       float strength,
+                       int w,
+                       int h,
+                       GLuint render_fbo,
+                       GLuint screen_vao,
+                       ScopedProfilerNode& prof,
+                       SharedRenderState* render_state);
+  void free_lamps_lite();
+  GLuint m_lite_depth_fbo = 0;
+  GLuint m_lite_depth_tex = 0;
+  GLuint m_lite_fbo = 0;
+  GLuint m_lite_tex = 0;
+  int m_lite_w = 0;
+  int m_lite_h = 0;
   GLuint m_noise_tex = 0;  // gnoise as a picture (post.noise_lut, unit 20)
 
   // the area's look and weather, eased toward the current area's each frame (update_scene)
@@ -1057,6 +1076,7 @@ class EnhancedPost {
   int m_sky_force_red = -1;
   void pick_evening();
   float night_darkness() const;
+  float night_depth() const;  // the same, also where the night isn't drawn darker (no occlusion)
   // the vehicles' headlights (world): position, strength; direction. Kept until the game sends
   // the next frame's
   std::vector<std::array<float, 8>> m_headlights;
