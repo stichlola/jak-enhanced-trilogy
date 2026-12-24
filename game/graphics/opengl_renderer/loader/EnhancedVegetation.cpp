@@ -1177,12 +1177,6 @@ void add_ground_class_grass(tfrag3::Level& level,
                             Ground& ground,
                             const Ground& water,
                             const Ground& trans) {
-  // (Jak 1's lawns, grass.lawns: off by default for what they cost. Set before the level loads;
-  // off, nothing is baked)
-  static const EnhancedTune k_lawns("grass.lawns", 0.f);
-  if (g_game_version == GameVersion::Jak1 && k_lawns < 0.5f) {
-    return;
-  }
   const auto& textures = level.textures;
   std::vector<double> area(textures.size(), 0.0);
   float b[4] = {1e30f, 1e30f, -1e30f, -1e30f};
@@ -1497,7 +1491,12 @@ void enhanced_add_vegetation(tfrag3::Level& level, const std::string& name) {
   if (level.shrub_trees.empty()) {
     return;
   }
-  if ((g_game_version == GameVersion::Jak3 || g_game_version == GameVersion::Jak1) && ground.size() > 0) {
+  // (Jak 1's lawns, grass.lawns: off by default for what they cost. Set before the level loads; off,
+  // nothing is gathered or baked for them)
+  static const EnhancedTune k_lawns("grass.lawns", 0.f);
+  const bool ground_grass =
+      g_game_version == GameVersion::Jak3 || (g_game_version == GameVersion::Jak1 && k_lawns >= 0.5f);
+  if (ground_grass && ground.size() > 0) {
     // (the level's water surfaces: no ground-class grass under them)
     // (and its blended layers, by texture: decals keep their spots bare)
     Ground water, trans;
