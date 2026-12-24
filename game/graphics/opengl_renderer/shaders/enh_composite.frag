@@ -280,6 +280,9 @@ uniform float city_glow;        // a lit city at night (0..1): its glow on the l
 uniform float city_windows;     // Haven at night (0..1): its far walls take made-up lit windows
 uniform float pale_ground;      // 1 in Haven's slums (pale flagstones): the night's pale-ground press
 uniform vec4 weather;           // rain, dust (0..1), time (s), wet ground (0..1)
+// (cost: rain, dust and snow die away for minutes, never quite to 0. Under this none of them shows,
+// a hundredth of a step of the picture; their streaks, splashes and streamers ran on unseen)
+const float WEATHER_SEEN = 1e-5;
 uniform float lens_drops;       // raindrops on the lens in a downpour (0 = off)
 uniform float chroma;           // colors split at the screen's edges: a hit, Dark Jak (0..1)
 uniform float dawn_fog;         // the morning's low fog
@@ -6131,7 +6134,7 @@ void composite_unused() {
     // (a damp dark rim around a drying puddle)
     float rim = smoothstep(-0.2 - spread, -0.12 - spread, pd) * wet_flat * water * (1.0 - puddle) * rain_wet;
     c *= 1.0 - 0.25 * puddle * wet - 0.3 * max(wet - soaked, 0.0) - 0.15 * max(rim - soaked, 0.0);
-    vec2 rip = weather.x > 0.0 && z < 20.0 * 4096.0 ? rain_ripples(ww.xz, weather.z) * weather.x * rain_wet *
+    vec2 rip = weather.x > WEATHER_SEEN && z < 20.0 * 4096.0 ? rain_ripples(ww.xz, weather.z) * weather.x * rain_wet *
                                      (1.0 - smoothstep(8.0 * 4096.0, 20.0 * 4096.0, z))
                                : vec2(0.0);
     // outside the puddles the wet ground is rough: a fine noise breaks its reflection up
@@ -6280,7 +6283,7 @@ void composite_unused() {
       }
     }
     // splashes: drops hitting the ground, each a bright crown spreading for a tenth of a second
-    if (weather.x * rain_wet > 0.0 && z < 15.0 * 4096.0) {
+    if (weather.x * rain_wet > WEATHER_SEEN && z < 15.0 * 4096.0) {
       float spl = 0.0;
       for (int k = 0; k < 4; k++) {
         float cs = k == 0 ? 0.3 : 0.45;
@@ -6300,7 +6303,7 @@ void composite_unused() {
       c += (fog_color * 0.5 + 0.22) * spl * fade * weather.x * rain_wet * 0.55;
     }
     // further out: the drops as sparkles about a pixel big, on what faces up, out to 350 m
-    if (weather.x * rain_wet > 0.0 && z > 6.0 * 4096.0 && z < 350.0 * 4096.0 && dot(wet_n, up_view) > 0.7) {
+    if (weather.x * rain_wet > WEATHER_SEEN && z > 6.0 * 4096.0 && z < 350.0 * 4096.0 && dot(wet_n, up_view) > 0.7) {
       float spk = rain_sparkles(ww.xz, weather.z, z / 4096.0 * pixel_rad);
       float fade = smoothstep(6.0 * 4096.0, 15.0 * 4096.0, z) *
                    (1.0 - smoothstep(220.0 * 4096.0, 350.0 * 4096.0, z)) *
@@ -6728,7 +6731,7 @@ void composite_unused() {
   // (how much of the pixel the sandstorm's dust hides: the material relights below are the surface's,
   // not the dust's; on the veil they made the storm's rocks chalk white)
   float dust_veil = 0.0;
-  if (weather.y > 0.0) {
+  if (weather.y > WEATHER_SEEN) {
     float dust = weather.y;
     float daylight = clamp(sky_sun.w * 2.5, 0.0, 1.0) * (1.0 - clouds.w) + 0.15;
     vec3 sand = mix(vec3(0.8, 0.63, 0.42) * (0.3 + 0.8 * daylight), fog_color, 0.25);
@@ -7118,7 +7121,7 @@ void composite_unused() {
   }
 
   // rain streaks in front of everything, lit by the sky and by the lights around (the bloom)
-  if (weather.x > 0.0) {
+  if (weather.x > WEATHER_SEEN) {
     float streaks = rain_drops(ray, z, pixel_rad) * (1.0 + 0.9 * weather2.x);
     if (streaks > 0.0) {
       vec3 glow = texture(tex_T1, tex_coord).rgb;
@@ -7130,7 +7133,7 @@ void composite_unused() {
   }
 
   // snowflakes in front of everything, white, a little dimmer in dim light
-  if (snow_heat.x > 0.0) {
+  if (snow_heat.x > WEATHER_SEEN) {
     float flakes = snow_flakes(ray, z, pixel_rad);
     if (flakes > 0.0) {
       vec3 white = vec3(0.92, 0.95, 1.0) * (0.55 + 0.45 * smoothstep(0.05, 0.5, luma(fog_color))) +
