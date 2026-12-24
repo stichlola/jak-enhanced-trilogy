@@ -842,6 +842,9 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     glFlush();
   }
   const bool have_scene = m_ssao_ready;
+  if (have_scene && m_lite_fbo) {
+    free_lamps_lite();  // (back from the Performance preset)
+  }
   if (enh_probe::on() && (!have_scene || !cam.valid)) {
     enh_probe::state(!cam.valid ? "no-camera" : "no-scene");
   }
@@ -1323,7 +1326,31 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     const float glow_day = g_enhanced_sun.valid
                                ? (1.f - std::max(m_night, night_darkness())) * (1.f - enclosed)
                                : 0.f;
-    for (int i = 0; on && i < g_enhanced_lights.count; i++) {
+    // Without the occlusion (the Performance preset) the composite has no depth copy, and none of
+    // its lights: the nights were black where only the lamps light them (Haven). The same list goes
+    // to a small pass with a depth copy of its own, draw_lamps_lite below; what the composite
+    // itself draws from the lights stays off there (the beacons, the fires' hot air, the smoke:
+    // nothing hides them). Eased in as the night falls (and over half a second at a cave's mouth):
+    // by day neither the list nor the pass is made. Nor in the enclosed levels (caves, temples):
+    // there the composite puts the game's own picture back wherever it finds no depth, here
+    // everywhere (tuning "lights": {"lite": 0}: off)
+    static const EnhancedTune t_lite("lights.lite", 1.f);
+    static float lite_k = 0.f;
+    static double lite_t = 0.0;
+    const float lite_step = 2.f * (float)std::clamp(m_time - lite_t, 0.0, 0.1);
+    lite_t = m_time;
+    lite_k = m_enclosed ? 0.f
+                        : std::clamp(std::clamp((1.f - glow_day) / 0.15f, 0.f, 1.f),
+                                     lite_k - lite_step, lite_k + lite_step);
+    const bool lite = !have_scene && m_settings.lights && cam.valid &&
+                      std::abs(cam.depth_b) > 1e-12f && lite_k > 0.f && (float)t_lite > 0.5f &&
+                      render_state->shaders[ShaderId::ENH_LAMPS].okay();
+    const bool lamps_on = on || lite;
+    const auto composite_proj = m_last_proj;  // (the composite's own, as it is, put back below)
+    if (lite) {
+      m_last_proj = {cam.depth_a, cam.depth_b, cam.fx, cam.fy * scissor_height_scale()};
+    }
+    for (int i = 0; lamps_on && i < g_enhanced_lights.count; i++) {
       const auto& raw = g_enhanced_lights.lights[i];
       auto l = raw;  // as the game draws it, faded with distance: the light it casts
       for (int k = 0; k < 3; k++) {
@@ -1486,7 +1513,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // seconds; one gone from right in front of the camera was put out or destroyed: forgotten)
     const float mem_ix = 1.f / std::max(std::abs(m_last_proj[2]), 1e-3f);
     const float mem_iy = 1.f / std::max(std::abs(m_last_proj[3]), 1e-3f);
-    for (size_t i = 0; on && i < m_lamps.size();) {
+    for (size_t i = 0; lamps_on && i < m_lamps.size();) {
       auto& l = m_lamps[i];
       float v[3] = {0.f, 0.f, 0.f};
       for (int col = 0; col < 3; col++) {
@@ -1652,7 +1679,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       out[3] = std::max(r * std::min(age / 0.3f, 1.f) * std::clamp((1.1f - age) / 0.6f, 0.f, 1.f), 1.f);
     }
     for (const auto& b : m_blasts) {
-      if (!on || m_settings.blast <= 0.f) {
+      if (!lamps_on || m_settings.blast <= 0.f) {
         break;
       }
       float age = (float)(m_time - b.start);
@@ -1711,7 +1738,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     ENH_CPU_SPLIT("glows+blasts");
     // the levels' own lamps (light spheres), sent by the game with their time-of-day palette
     int lamps = 0;
-    if (on) {
+    if (lamps_on) {
       std::lock_guard<std::mutex> lock(g_enhanced_game_lights.mutex);
       lamps = g_enhanced_game_lights.count;
       for (int i = 0; i < lamps; i++) {
@@ -1762,7 +1789,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     const float fire_night = std::max({m_night, night_darkness(), enclosed});
     const size_t glow_lights = candidates.size();
     for (const auto& fs : m_fire_spawners) {
-      if (!on || !m_settings.fire) {
+      if (!lamps_on || !m_settings.fire) {
         break;
       }
       const int kind = (int)fs[3];
@@ -1878,7 +1905,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       m_lamp_on += (want - m_lamp_on) * 0.05f;
       const float dt = std::clamp((float)(m_time - m_bulb_time), 0.f, 0.1f);
       m_bulb_time = m_time;
-      if (on && pl.valid && m_lamp_on > 0.01f) {
+      if (lamps_on && pl.valid && m_lamp_on > 0.01f) {
         float fx = cam.rot[0][2], fz = cam.rot[2][2];
         float len = std::max(std::sqrt(fx * fx + fz * fz), 1e-3f);
         fx /= len;
@@ -1959,7 +1986,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // the lights placed by hand (lights.json), the night ones lit as the night falls
     for (const auto& ml : g_manual_lights[game_index()]) {
       const float lit = ml.night ? std::max(m_night, night_darkness()) : 1.f;
-      if (!on || lit <= 0.01f) {
+      if (!lamps_on || lit <= 0.01f) {
         continue;
       }
       Candidate c;
@@ -2017,7 +2044,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       static const EnhancedTune t_glow_reach("glow.reach", 1.f);
       static const EnhancedTune t_glow_day("glow.day", 0.6f);
       static const EnhancedTune t_glow_range("glow.range_m", 70.f);
-      const bool glow_on = on && m_settings.glow_lights && (float)t_glow_on > 0.5f;
+      const bool glow_on = lamps_on && m_settings.glow_lights && (float)t_glow_on > 0.5f;
       auto levels = render_state->loader->get_in_use_levels();
       std::vector<u64> live;
       for (auto* lev : levels) {
@@ -2333,7 +2360,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       const float iy = 1.f / std::max(std::abs(m_last_proj[3]), 1e-3f);
       const float nx = 1.f / std::sqrt(1.f + ix * ix), ny = 1.f / std::sqrt(1.f + iy * iy);
       // (the reach as the composite gets it, grown in the dark, and its halo)
-      const float reach_x = 1.5f * (1.f + 0.6f * night_darkness());
+      const float reach_x = 1.5f * (1.f + 0.6f * (lite ? night_depth() : night_darkness()));
       // (a light's change held to lights.max_luma_per_s of r+g+b a second: a bright one fading in
       // over 0.15 s, or a big step eased over 0.25 s, still lit a street in a few frames. Never
       // slower than 2 s for a fade, 1 s for a step)
@@ -3086,7 +3113,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     {
       // the strongest few back in world space for the smoke particles, drawn next frame
       auto& sl = g_enhanced_smoke_lights;
-      sl.count = std::min(n, EnhancedSmokeLights::kMax);
+      sl.count = lite ? 0 : std::min(n, EnhancedSmokeLights::kMax);
       for (int i = 0; i < sl.count; i++) {
         const auto& c = candidates[i];
         for (int row = 0; row < 3; row++) {
@@ -3144,7 +3171,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     float fire_seed[kFires] = {};
     int fire_count = 0;
     for (const auto& f : fires) {
-      if (fire_count == kFires) {
+      if (fire_count == kFires || lite) {
         break;
       }
       std::memcpy(fire_pos + fire_count * 4, f.pos, sizeof(float) * 4);
@@ -3824,9 +3851,12 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       glUniform4f(glGetUniformLocation(id, "player_view"), v[0], v[1] + 1.f * kMeter, v[2],
                   pl.valid && cam.valid ? 1.f : 0.f);
     }
+    // (Performance: the lamps' pools as wide as at Medium, though its night isn't drawn darker)
+    const float reach_dark = lite ? night_depth() : dark;
     for (int i = 0; i < n; i++) {
-      pos[i * 4 + 3] *= 1.f + 0.6f * dark;
+      pos[i * 4 + 3] *= 1.f + 0.6f * reach_dark;
     }
+    int headlights = 0;
     {
       // headlights: the nearest few, in view space, shown in the dark only
       bool fresh_list = false;
@@ -3980,11 +4010,12 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         spot_pos[spots * 4 + 3] = h[3] * s.w * shown * m_grade.headlights;
         spots++;
       }
+      headlights = spots;
       glUniform1i(glGetUniformLocation(id, "spot_count"), spots);
       glUniform4fv(glGetUniformLocation(id, "spot_pos"), kSpots, spot_pos);
       glUniform4fv(glGetUniformLocation(id, "spot_dir"), kSpots, spot_dir);
     }
-    glUniform1i(glGetUniformLocation(id, "light_count"), n_main);
+    glUniform1i(glGetUniformLocation(id, "light_count"), lite ? 0 : n_main);
     ENH_CPU_SPLIT("dark+beacons");
     // the screen tiles' masks, uploaded after the beacons: per 32x18 tile r = the lights 0-31 that may
     // reach it, a = 32-63, g/b = the beacons 0-31/32-63 whose point and halo may show in it; below
@@ -4298,7 +4329,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         st.quads = std::max(st.quads, n_quads);
       }
     }
-    glUniform4fv(glGetUniformLocation(id, "lantern"), 1, m_lantern);
+    static const float no_lantern[4] = {};
+    glUniform4fv(glGetUniformLocation(id, "lantern"), 1, lite ? no_lantern : m_lantern);
     {
       // lamps' shadow maps (lights.shadow_maps): the shadow casters (the steady set of up to 8
       // lamps, see Steady lights) back in the world for next frame's pass, strongest first; this
@@ -4658,7 +4690,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       float bcol[kBeacons * 4] = {};
       int nb = 0;
       for (const auto& b : beacons) {
-        if (shown <= 0.01f || nb == kBeacons) {
+        if (shown <= 0.01f || nb == kBeacons || lite) {
           break;
         }
         // one point per lamp: a glow next to a brighter one already taken (a flame is several
@@ -4742,6 +4774,10 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       }
       glUniform1f(glGetUniformLocation(id, "light_tiles_on"), (float)tile_flags);
     }
+    if (lite && (n > 0 || headlights > 0 || m_lantern[3] > 0.f)) {
+      draw_lamps_lite(id, n, lite_k, w, h, render_fbo, screen_vao, prof, render_state);
+    }
+    m_last_proj = composite_proj;
     static int debug_counter = 0;
     ENH_CPU_SPLIT("b2073");
     if (m_settings.ssao_debug && (debug_counter++ % 300) == 0) {

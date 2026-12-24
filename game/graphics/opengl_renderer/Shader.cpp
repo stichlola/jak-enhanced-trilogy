@@ -680,6 +680,7 @@ ShaderLibrary::ShaderLibrary(GameVersion version) : m_version(version) {
   at(ShaderId::ENH_PROBES) = {"enh_probes", version};
   at(ShaderId::ENH_COMPOSITE_DRY) = {"enh_composite_dry", version};
   at(ShaderId::ENH_COMPOSITE_WET) = {"enh_composite_wet", version};
+  at(ShaderId::ENH_LAMPS) = {"enh_lamps", version};
 
   for (auto& shader : m_shaders) {
     // (Enhanced: only the game's own shaders stop it, see check_enhanced)
@@ -700,6 +701,7 @@ void ShaderLibrary::check_enhanced() {
     // (these have a stand-in: enh_composite itself for its slim variants; the others' own draws are
     // left out)
     const bool optional = name.rfind("enh_", 0) != 0 || name == "enh_terrain" ||
+                          name == "enh_lamps" ||
                           (Shader::frag_file(name) == "enh_composite" && name != "enh_composite");
     m_enhanced_ok = m_enhanced_ok && optional;
   }

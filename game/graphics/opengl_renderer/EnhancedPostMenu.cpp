@@ -1271,8 +1271,11 @@ bool all_on(int preset) {
 // Classico: the game as it was (the enhanced pass off), Medio: the costly passes off (mist, indirect
 // light, depth of field, the lights' shadows...), Massimo: everything on. Performance (3): Medium
 // without the passes that cost the most on a weak graphics card (the sun's shadow map, the
-// occlusion, the traced reflections, the far view, the extra plants), the look kept (grade, lights,
-// weather, nights)
+// occlusion, the traced reflections, the far view, the extra plants). The occlusion also makes the
+// depth copy the composite works from, so without it the composite has no clouds, weather, darker
+// nights, TAA (FXAA instead) nor lights of its own. Kept: the grade, the bloom and, at night, the
+// lamps' light on the scene, by a small pass with its own depth copy (draw_lamps_lite; not in the
+// enclosed levels, caves and temples: there the composite puts the game's own picture back)
 void EnhancedPost::apply_preset(int preset) {
   const bool perf = preset == 3;
   if (perf) {

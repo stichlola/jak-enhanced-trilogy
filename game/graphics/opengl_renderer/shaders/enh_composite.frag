@@ -88,7 +88,7 @@ const float PBR_F0 = 0.04;           // dielectrics' reflectance head-on
 const float PBR_SPEC = 1.4;          // the sun's GGX highlight on the plain classes
 const float PBR_SUN_SHARE = 0.7;     // of the baked light, the sun's (the rest is the sky's)
 const float PBR_DIFFUSE_LOSS = 1.0;  // the diffuse taken by the Fresnel (energy; 0: none)
-const float PBR_RELIEF = 1.6;        // the normal maps' shade against the broad facing
+const float PBR_RELIEF = 1.6;        // the normal maps' shade against the normal without them
 const float PBR_RELIEF_DARK = 0.15;  // its dark side rolls off toward this (x PBR_RELIEF: at most ~24% darker)
 const float PBR_FAR = 300.0;         // m: the highlight gone by here (from 60 %)
 const float PBR_METAL_FADE = 80.0;   // m: metal and glass's reflections fade from here to twice it (was 60)
@@ -1331,6 +1331,32 @@ vec3 soft_normal(vec2 uv, vec3 n, float z) {
     if (g.a > 0.17 && abs(view_z(texture(tex_T3, q).r) - z) < 1.5 * 4096.0) {
       vec3 m = normalize((g.rgb * 2.0 - 1.0) * view_to_world);
       sum += dot(m, n) < -0.2 ? -m : m;
+    }
+  }
+  return normalize(sum);
+}
+
+// a level pixel's normal without its texture's bumps: the average over the 30 cm around it (4 pixels,
+// where that's more) that lie on its own flat face (its plane's normal, by the depth). For the true
+// PBR terms: the vertices along a slab's rim lean out over the edge with the faces around the corner,
+// so whole faces of it are lit up to 20 degrees off their own plane, and soft_normal's meter reaches
+// over to the others
+vec3 own_normal(vec3 p, vec3 n, vec3 face) {
+  float r = max(0.3 * 4096.0, 8.0 * texel.y / abs(proj.w) * p.z);
+  vec3 t = normalize(cross(face, abs(face.x) < 0.7 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+  vec3 b = cross(face, t);
+  float rot = pixel_angle();
+  vec3 sum = n * 0.4;  // (as much relief on a flat face as against soft_normal)
+  for (int i = 0; i < 4; i++) {
+    vec2 o = vogel(i, 4, rot) * r;
+    vec3 s = p + t * o.x + b * o.y;
+    vec2 q = s.xy * proj.zw / max(s.z, 1.0) * 0.5 + 0.5;
+    q = (floor(q / texel) + 0.5) * texel;
+    vec4 g = gbuf(q);
+    vec3 d = view_pos(q, texture(tex_T3, q).r) - p;
+    if (g.a > 0.17) {
+      vec3 m = normalize((g.rgb * 2.0 - 1.0) * view_to_world);
+      sum += (dot(m, n) < 0.0 ? -m : m) * (1.0 - smoothstep(0.04, 0.1, abs(dot(d, face)) / max(length(d), 1.0)));
     }
   }
   return normalize(sum);
@@ -6287,11 +6313,25 @@ void composite_unused() {
   // relief: the texture's light and dark read as small bumps (bright = raised), lit by the sun:
   // the normal tilts along the brightness slope on the surface; near only, not across edges
   float rk = relief > 1.5 ? (tex_coord.x < 0.5 ? 1.0 : 0.0) : relief;
-  // (true PBR: the texture's own normal map is in surf_n already; the shade of its bumps against the
-  // surface's broad facing (soft_n), stronger in the sun, kept a little in the shade, out to 150 m)
+  // (true PBR: the normal here without the map's bumps, and how much more edge-on it is seen than the
+  // flat face it lies on. Past the relief's 40 m only where the Fresnel below would take more for it.
+  // Nothing to do without the level's normals: the Performance preset)
+  vec3 own_n = surf_n;
+  float lean = 0.0;
+  if (pbr_rough >= 0.0 && pix_normal.a > 0.17 && sun_dir.w > 0.0 && z > 0.0 &&
+      z < PBR_FAR * 4096.0 && WS_DRY) {
+    vec3 v = normalize(-p), face = depth_normal(tex_coord, p);
+    face = dot(face, v) > 0.0 ? face : surf_n;  // (also a NaN's way out: sky on both sides of it)
+    if (z < 40.0 * 4096.0 || dot(surf_n, v) < min(dot(face, v), 0.5)) {
+      own_n = own_normal(p, surf_n, face);
+      lean = max(dot(face - own_n, v), 0.0);
+    }
+  }
+  // (the texture's own normal map is in surf_n already: the shade of its bumps against that normal,
+  // stronger in the sun, kept a little in the shade, out to 40 m)
   if (pbr_rough >= 0.0 && rk > 0.0 && sun_dir.w > 0.0 && z > 0.0 && WS_DRY) {
-    float fade = 1.0 - smoothstep(60.0 * 4096.0, 150.0 * 4096.0, z);
-    float shade = dot(surf_n, sun_dir.xyz) - dot(soft_n, sun_dir.xyz);
+    float fade = 1.0 - smoothstep(30.0 * 4096.0, 40.0 * 4096.0, z);
+    float shade = dot(surf_n - own_n, sun_dir.xyz);
     // (the dark side rolled off: clamped at -0.5 a pit turned from a low sun went to a fifth of its light,
     // a black speckle close up that the same ground's mips never show farther on; with
     // shaders.tune_ground_fine < 0 as before)
@@ -6347,7 +6387,9 @@ void composite_unused() {
     vec3 v = normalize(-p);
     vec3 l = sun_dir.xyz;
     float ndl = dot(n, l);
-    float ndv = max(dot(n, v), 1e-3);
+    // (lean: the rim normals above were seen edge-on, the Fresnel took half the light of whole faces of
+    // the slabs, black up to their edges)
+    float ndv = clamp(dot(n, v) + lean, 1e-3, 1.0);
     // (specular AA: the normal's spread in the pixel widens the lobe)
     float a = max(pbr_rough * pbr_rough, 0.002);
     a = sqrt(a * a + min(n_var, tune_spec_aa_max));

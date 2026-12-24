@@ -9,7 +9,11 @@ using namespace enh_post;
 // once a frame: the area Jak is in and the hour pick the grade and the weather, eased in over a
 // few seconds so a level change or nightfall doesn't snap
 float EnhancedPost::night_darkness() const {
-  if (m_settings.dark_nights <= 0.f || !m_ssao_ready) {
+  return m_ssao_ready ? night_depth() : 0.f;  // (the composite darkens by the depth copy)
+}
+
+float EnhancedPost::night_depth() const {
+  if (m_settings.dark_nights <= 0.f) {
     return 0.f;
   }
   const float zone = m_city ? 0.68f : (m_pond ? 0.9f : 0.78f);
@@ -3804,4 +3808,99 @@ void EnhancedPost::draw_sun_half(GLuint id,
   glUniform1i(glGetUniformLocation(id, "tex_T34"), 34);
   glBindFramebuffer(GL_FRAMEBUFFER, render_fbo);
   glViewport(0, 0, w, h);
+}
+
+void EnhancedPost::free_lamps_lite() {
+  if (m_lite_fbo) {
+    glDeleteFramebuffers(1, &m_lite_depth_fbo);
+    glDeleteTextures(1, &m_lite_depth_tex);
+    glDeleteFramebuffers(1, &m_lite_fbo);
+    glDeleteTextures(1, &m_lite_tex);
+  }
+  m_lite_depth_fbo = m_lite_depth_tex = m_lite_fbo = m_lite_tex = 0;
+  m_lite_w = m_lite_h = 0;
+}
+
+void EnhancedPost::draw_lamps_lite(GLuint id,
+                                   int n,
+                                   float strength,
+                                   int w,
+                                   int h,
+                                   GLuint render_fbo,
+                                   GLuint screen_vao,
+                                   ScopedProfilerNode& prof,
+                                   SharedRenderState* render_state) {
+  // the lamps where the composite has no depth copy (the Performance preset): enh_lamps adds up the
+  // n lights of this frame's list (their block and tiles are bound already) from a depth copy that
+  // only it reads, and the composite lays them over the picture in the indirect light's place,
+  // which needs the occlusion and so is always free here (unit 7, gi_strength). RTX 5070 Laptop,
+  // Haven's slums at night: 0.2 ms and 0.06 for the depth copy at 1920x1080, 0.34 and 0.11 at
+  // 2560x1600; the worst found, 150 lights in one room (Jak 3's bar): 0.73 and 1.5
+  if (w != m_lite_w || h != m_lite_h) {
+    EnhancedPost::note_realloc("lamps-lite", w, h);
+    enh_post::KeepTexture2D keep;  // (unit 0: the composite's scene)
+    free_lamps_lite();
+    m_lite_w = w;
+    m_lite_h = h;
+    glGenFramebuffers(1, &m_lite_depth_fbo);
+    glGenTextures(1, &m_lite_depth_tex);
+    glBindTexture(GL_TEXTURE_2D, m_lite_depth_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL,
+                 GL_UNSIGNED_INT_24_8, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_lite_depth_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D,
+                           m_lite_depth_tex, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    glGenFramebuffers(1, &m_lite_fbo);
+    glGenTextures(1, &m_lite_tex);
+    glBindTexture(GL_TEXTURE_2D, m_lite_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB10_A2, w, h, 0, GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV,
+                 nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_lite_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_lite_tex, 0);
+  }
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, render_fbo);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_lite_depth_fbo);
+  ENH_TIMED("enh-lamps-depth",
+            glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT,
+                              GL_NEAREST));
+  glBindFramebuffer(GL_FRAMEBUFFER, m_lite_fbo);
+  glViewport(0, 0, w, h);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_BLEND);
+  glBindVertexArray(screen_vao);
+  const Shader& lamps = render_state->shaders[ShaderId::ENH_LAMPS];
+  lamps.activate();
+  // (the camera's axes, the tiles' flags, the headlights)
+  lamps.copy_uniforms_from(render_state->shaders[ShaderId::ENH_COMPOSITE]);
+  const GLuint lid = lamps.id();
+  // (past this nothing gets: the soft ceiling's 1 / 0.35 and the share of it a white surface shows)
+  constexpr float kOutMax = 2.4f;
+  glUniform4fv(glGetUniformLocation(lid, "proj"), 1, m_last_proj.data());
+  glUniform4fv(glGetUniformLocation(lid, "lantern"), 1, m_lantern);
+  glUniform1i(glGetUniformLocation(lid, "light_words"), (n + 31) / 32);
+  glUniform1f(glGetUniformLocation(lid, "out_max"), kOutMax);
+  glUniform1f(glGetUniformLocation(lid, "night"), night_depth());
+  glActiveTexture(GL_TEXTURE0 + 40);
+  glBindTexture(GL_TEXTURE_2D, m_lite_depth_tex);
+  glActiveTexture(GL_TEXTURE0 + 41);
+  // (the normals as the levels and characters wrote them, not copied; multisampled: from the depth)
+  const bool normals =
+      g_enhanced_normals.enabled && g_enhanced_normals.fbo == render_fbo && g_enhanced_normals.tex;
+  glBindTexture(GL_TEXTURE_2D, normals ? g_enhanced_normals.tex : m_black_tex);
+  ENH_TIMED("enh-lamps", glDrawArrays(GL_TRIANGLE_STRIP, 0, 4));
+  prof.add_draw_call();
+  glUseProgram(id);
+  glActiveTexture(GL_TEXTURE7);
+  glBindTexture(GL_TEXTURE_2D, m_lite_tex);
+  glActiveTexture(GL_TEXTURE0);
+  glUniform1f(glGetUniformLocation(id, "gi_strength"), kOutMax * strength);
+  glBindFramebuffer(GL_FRAMEBUFFER, render_fbo);
 }
