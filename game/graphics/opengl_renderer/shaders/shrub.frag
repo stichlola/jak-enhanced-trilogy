@@ -28,6 +28,7 @@ uniform float enh_foliage;  // Enhanced: 1 on grass and leaves (cutout draws)
 uniform float enh_stone;    // Enhanced: 1 on a stone's detailed model (tagged rock: a normal 0.75 long)
 uniform float enh_wet;      // Enhanced: how soaked they are (rain), 0..1
 uniform float enh_tag_len;  // Enhanced: the normal's length (the post's material tag) when set, else the usual
+uniform float enh_own_normal;  // Enhanced: 1: the vertices' normals as they are, not the faces' (blades lit as their floor)
 
 // the smooth normal from the vertices where it stays within ~35 degrees of the triangle's own
 // face (curved surfaces), else the face's (hard edges a shared strip vertex would round off)
@@ -35,7 +36,7 @@ vec4 enh_pack_normal(vec3 n) {
   vec3 f = cross(dFdx(enh_pos), dFdy(enh_pos));
   float flen = length(f);
   float len = length(n);
-  if (flen > 0.0) {
+  if (flen > 0.0 && (enh_own_normal < 0.5 || len <= 0.1)) {
     f /= flen;
     if (len > 0.1) {
       n /= len;

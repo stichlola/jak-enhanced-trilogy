@@ -1441,6 +1441,9 @@ static int enhanced_fire_kind(const std::string& name) {
       return -1;
     }
   }
+  if (g_game_version == GameVersion::Jak1 && name == "group-village1-pot") {
+    return EnhancedFires::HEARTH;  // the fire under the kettle in Sandover's huts
+  }
   const bool lamp = has("lamp") || has("lantern");
   if (has("blue") && (lamp || has("fire"))) {
     return EnhancedFires::BLUE;
@@ -1740,6 +1743,15 @@ u64 pc_enhanced_photo(u32 op) {
       g_enhanced_menu.photo_active = false;
       break;
     default:
+      // (Jak 1 has no editor to move photo mode's camera (pc-enhanced-editor-cam): its free camera's
+      // place and axes set here, so tuning debug.view holds it for test shots there too)
+      if (g_game_version == GameVersion::Jak1 && g_enhanced_menu.photo_active) {
+        const u32 cam = *Ptr<u32>(g_pc_port_funcs.intern_from_c("*math-camera*").offset);
+        const u32 rot = *Ptr<u32>(g_pc_port_funcs.intern_from_c("*save-camera-inv-rot*").offset);
+        if (cam && rot) {
+          enhanced_editor_camera(Ptr<float>(cam + 848 - 4).c(), Ptr<float>(rot).c());
+        }
+      }
       break;
   }
   return g_enhanced_menu.photo ? 1 : 0;

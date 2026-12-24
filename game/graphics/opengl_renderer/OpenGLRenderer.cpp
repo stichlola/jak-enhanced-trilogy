@@ -30,6 +30,7 @@
 #include "game/graphics/opengl_renderer/foreground/Generic2BucketRenderer.h"
 #include "game/graphics/opengl_renderer/foreground/Merc2BucketRenderer.h"
 #include "game/graphics/opengl_renderer/foreground/Shadow2.h"
+#include "game/graphics/opengl_renderer/loader/EnhancedGrass.h"
 #include "game/graphics/opengl_renderer/ocean/OceanMidAndFar.h"
 #include "game/graphics/opengl_renderer/ocean/OceanNear.h"
 #include "game/graphics/opengl_renderer/sprite/Sprite3.h"
@@ -1565,6 +1566,10 @@ void OpenGLRenderer::dispatch_buckets_jak1(DmaFollower dma,
     if (bucket_id == (int)jak1::BucketId::OCEAN_MID_AND_FAR && m_enhanced_post) {
       m_enhanced_post->capture_far_ocean(m_render_state.render_fb, m_render_state.render_fb_w,
                                          m_render_state.render_fb_h);
+    }
+    if (bucket_id == (int)jak1::BucketId::TFRAG_ICE_LEVEL1) {
+      // (Enhanced: the lawns' dense grass, after both levels' floors and what's blended over them)
+      enhanced_flush_ground_grass(&m_render_state, bucket_prof);
     }
     if (sync_after_buckets) {
       auto pp = scoped_prof("finish");

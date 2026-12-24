@@ -31,6 +31,8 @@ uniform vec3 enh_key_color;
 uniform vec3 enh_ambient;
 uniform vec2 enh_rim_spec;
 uniform float enh_char;
+uniform float enh_wet;               // rain on its wearer, as merc2.frag's (0: dry)
+uniform float tune_cloth_wet = 1.0;  // the wet look (0: none, dry cloth on a wet body)
 // (as merc2.frag's)
 const float PBR_CHAR_R[10] = float[10](0.55, 0.5, 0.45, 0.3, 0.45, 0.85, 0.8, 0.1, 0.05, 0.5);
 const float PBR_CHAR_F0[10] = float[10](0.04, 0.028, 0.046, 1.0, 0.04, 0.04, 0.04, 0.025, 0.04, 0.04);
@@ -50,6 +52,20 @@ vec3 pbr_ggx(vec3 n, vec3 l, vec3 v, float rough, vec3 f0) {
   float vis = 0.25 / ((ndl * (1.0 - kk) + kk) * (ndv * (1.0 - kk) + kk));
   vec3 F = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
   return D * vis * F * ndl;
+}
+
+// cloth in the rain (the same as merc2.frag's): it drinks the water, darker and
+// deeper in color than wet skin, and shines broadly and softly along the folds. Lit only by the light
+// there is, with a ceiling: nothing of its own to glow with at night
+vec3 wet_cloth(vec3 c, vec3 n, vec3 l, vec3 v, vec3 key, vec3 amb, float rough_map, float wet) {
+  const vec3 lum = vec3(0.3, 0.59, 0.11);
+  vec3 deep = c * c;
+  deep *= dot(c, lum) / max(dot(deep, lum), 1e-4);
+  c = mix(c, deep, 0.25 * wet) * (1.0 - 0.3 * wet);
+  vec3 g = pbr_ggx(n, l, v, clamp(0.5 + (rough_map - 0.5) * 0.4, 0.35, 0.7), vec3(0.04)) * 3.14159;
+  g /= 1.0 + max(g.r, max(g.g, g.b));
+  float graze = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 3.0);
+  return c + (key * g + amb * graze * 0.2) * wet;
 }
 
 // the lit color with the relief, highlight and rims merc2.frag gives the body; nb: the bumped normal
@@ -113,7 +129,8 @@ vec3 cloth_shade(vec3 c, vec3 T0, vec3 p_dx, vec3 p_dy, vec2 st_dx, vec2 st_dy, 
     float sheen = pow(1.0 - clamp(abs(dot(nb, v)), 0.0, 1.0), 3.0) * (0.3 + 0.7 * wrapped);
     c += key * (0.25 + 0.75 * albedo) * sheen * 0.3 * enh_rim_spec.x * ck;
   }
-  return c;
+  float wet = clamp(enh_wet * tune_cloth_wet, 0.0, 1.0);
+  return wet > 0.0 ? wet_cloth(c, nb, l, v, key, clamp(enh_ambient, 0.0, 1.0), rough_map, wet) : c;
 }
 
 vec4 sample_tex(vec2 coord, uint unit) {

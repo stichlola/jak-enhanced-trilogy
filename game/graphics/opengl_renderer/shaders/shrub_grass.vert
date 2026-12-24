@@ -40,6 +40,16 @@ uniform vec3 enh_grass_color;   // its green
 uniform vec3 enh_grass_dry;     // its drier tips
 uniform float tune_grass_ground_sat = 1.2;  // (tuning: the floor color's saturation for the blades)
 uniform vec4 enh_grass_ground;  // ground-class fields: a tint over the floor's color (rgb), w: how much the blades take each spot's color (the field's b, packed)
+// Jak 1's lawns (0: the other games' fields): how bright the blades are over their floor, those whose
+// floor isn't in view, their saturation, their ceiling: past it the bright green clipped to yellow
+uniform vec4 enh_lawn = vec4(0.0);
+uniform vec3 tune_grass_lawn_tint = vec3(1.0);  // (tuning: times the floor's color)
+uniform float tune_grass_lawn_blur = 0.01;  // (tuning: their floor's color blurred over this share of the screen's height)
+uniform float tune_grass_lawn_steep = 1.6;  // (tuning: the steepest floor they grow on, its rise over its run)
+uniform float tune_grass_lawn_up = 0.85;  // (tuning: their normals toward the floor's: lit by the post nearly as the floor)
+uniform float tune_grass_lawn_widen = 4.0;  // (tuning: how much wider the far blades get at most, for the ones left out)
+uniform float tune_grass_lawn_far = 1.0;  // (tuning: their floor's color blurred more with the distance, past 25 m)
+uniform float tune_grass_lawn_yellow = 1.05;  // (tuning: how much redder than the lawn around a spot is)
 uniform float enh_screen;            // ground-class fields: the frame so far copied (1: blades take the floor's color as drawn under their foot)
 uniform sampler2D enh_scene_color;   // its color, mipmapped
 uniform sampler2D enh_scene_depth;   // its depth
@@ -145,6 +155,12 @@ float floor_at(vec2 xz) {
   return texture(tex_T3, (xz - enh_field.xy) / enh_field.z).r;
 }
 
+// the floor's drop within the half meter of heights around a spot
+float floor_step(vec2 xz) {
+  vec4 h = textureGather(tex_T3, (xz - enh_field.xy) / enh_field.z, 0);
+  return max(max(h.x, h.y), max(h.z, h.w)) - min(min(h.x, h.y), min(h.z, h.w));
+}
+
 void hide() {
   gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   fragment_color = vec4(0.0);
@@ -219,12 +235,15 @@ void main() {
     clump_lean = vec2(cos(cy), sin(cy)) * rnd(cs, 4u) * 0.4;
   }
 
-  // the floor: none, under the water, or too steep: no blade
+  // the floor: none, under the water, or too steep (Jak 1's lawns have banks and steps of their own:
+  // bare bands across them; but they end at cliffs too: blades hung in the air before the rock,
+  // between the edge's height and that of the floor far below): no blade
   float y = floor_at(xz);
   float e = 0.35 * m;
   float yx = floor_at(xz + vec2(e, 0.0)), yz = floor_at(xz + vec2(0.0, e));
   if (y < -1e6 || yx < -1e6 || yz < -1e6 || y < enh_field.w + 0.12 * m ||
-      length(vec2(yx - y, yz - y)) / e > 0.75) {
+      length(vec2(yx - y, yz - y)) / e > (enh_lawn.x > 0.0 ? tune_grass_lawn_steep : 0.75) ||
+      (enh_lawn.x > 0.0 && floor_step(xz) > tune_grass_lawn_steep * 0.71 * m)) {
     hide();
     return;
   }
@@ -298,7 +317,8 @@ void main() {
     // many as are gone)
     float reach = reach_of((float(b) + 0.5) / enh_counts.x) * mix(0.85, 1.0, rnd(bs, 10u));
     keep = 1.0 - smoothstep(reach * 0.8, reach, d);
-    widen = clamp(1.0 / max(rank_of(d * 1.15), 1e-3), 1.0, enh_counts.x / enh_counts.z);
+    widen = clamp(1.0 / max(rank_of(d * 1.15), 1e-3), 1.0,
+                  enh_lawn.x > 0.0 ? tune_grass_lawn_widen : enh_counts.x / enh_counts.z);
   } else {
     float reach = float(b) < enh_counts.z ? enh_reach.z : float(b) < enh_counts.y ? enh_reach.y : enh_reach.x;
     keep = 1.0 - smoothstep(reach * 0.75, reach, d);
@@ -522,9 +542,11 @@ void main() {
     }
     if (acc.w > 0.0) {
       vec3 c = acc.rgb / acc.w;
-      c = max(mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, tune_grass_ground_sat), 0.0) * enh_grass_ground.rgb;
+      float gs = enh_lawn.x > 0.0 ? enh_lawn.z : tune_grass_ground_sat;
+      c = max(mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, gs), 0.0) * enh_grass_ground.rgb;
       green = mix(green, c, enh_grass_ground.w);
-      dry = mix(dry, min(c * 1.25 + 0.04, vec3(2.0)), enh_grass_ground.w);
+      // (Jak 1's lawns stay green, their dry spots only a lighter green: straw isn't in its palette)
+      dry = mix(dry, enh_lawn.x > 0.0 ? c * vec3(1.15, 1.08, 1.0) : min(c * 1.25 + 0.04, vec3(2.0)), enh_grass_ground.w);
     }
   }
   vec3 tipc = mix(green, dry, smoothstep(0.45, 0.85, dryness) * 0.6 * t);
@@ -532,7 +554,7 @@ void main() {
   if (v2) {
     // (each blade its own shade, less so on the short ground-class grass: no dark dots)
     tipc *= (gc ? mix(0.9, 1.1, rnd(bs, 9u)) : mix(0.8, 1.15, rnd(bs, 9u))) * big_tone * mix(1.0, clump_tone, 0.5);
-    tipc *= gc ? tune_grass_v2_spot : 1.0;
+    tipc *= !gc ? vec3(1.0) : enh_lawn.x > 0.0 ? tune_grass_lawn_tint * enh_lawn.y : vec3(tune_grass_v2_spot);
     if (var) {
       // (the area's tint; in a dry streak toward straw, more so up the blade)
       float lum = dot(tipc, vec3(0.3, 0.59, 0.11));
@@ -570,7 +592,8 @@ void main() {
     // and not hidden behind something nearer (its depth within a meter or so of the foot's along
     // the view), the blade takes its color
     vec3 foot = vec3(xz.x, y, xz.y);
-    vec3 dir = normalize(foot - cam) * tune_grass_scr_tol * m;
+    // (Jak 1's lawns: more farther off, a pixel of the small copy is meters of floor there)
+    vec3 dir = normalize(foot - cam) * tune_grass_scr_tol * m * (enh_lawn.x > 0.0 ? 1.0 + d / (15.0 * m) : 1.0);
     vec4 c0 = to_clip(foot);
     vec4 cn = to_clip(foot - dir), cf = to_clip(foot + dir);
     float seen = 0.0;
@@ -589,7 +612,18 @@ void main() {
         seen = off > 0.0 ? 1.0 - smoothstep(0.06, 0.12, off)
                          : smoothstep(lo - pad, lo, ds) * (1.0 - smoothstep(hi, hi + pad, ds));
         suv = inside;
-        floor_c = textureLod(enh_scene_color, suv, tune_grass_scr_lod).rgb;
+        float blur = enh_lawn.x > 0.0 ? max(log2(float(textureSize(enh_scene_color, 0).y) * tune_grass_lawn_blur), 0.0) +
+                                            tune_grass_lawn_far * max(log2(d / (25.0 * m)), 0.0)
+                                      : tune_grass_scr_lod;
+        floor_c = textureLod(enh_scene_color, suv, blur).rgb;
+        if (enh_lawn.x > 0.0) {
+          // (not from the red flowers in front of the lawns: orange blades along the beds; and the
+          // yellow of the flowers painted on the floor toward the lawn's green around them)
+          float ry = floor_c.r / max(floor_c.g, 1e-3);
+          vec3 wide = textureLod(enh_scene_color, suv, blur + 2.0).rgb;
+          seen *= 1.0 - smoothstep(1.15, 1.5, ry);
+          floor_c.r *= min(1.0, tune_grass_lawn_yellow * wide.r / max(wide.g, 1e-3) / max(ry, 1e-3));
+        }
         floor_tag = length(texture(enh_scene_normal, suv).rgb * 2.0 - 1.0);
       }
     }
@@ -599,13 +633,18 @@ void main() {
       // (shrub.frag tones foliage down, 0.62 of its saturation and 0.92 of it: undone here, so the
       // blades come out the floor's own tone)
       float l = dot(floor_c, vec3(0.3, 0.59, 0.11));
-      vec3 pre = max(vec3(l) + (floor_c - vec3(l)) * tune_grass_scr_sat / 0.62, vec3(0.0)) / 0.92;
+      vec3 pre = enh_lawn.x > 0.0
+                     ? max(vec3(l) + (floor_c - vec3(l)) * enh_lawn.z, vec3(0.0))
+                     : max(vec3(l) + (floor_c - vec3(l)) * tune_grass_scr_sat / 0.62, vec3(0.0)) / 0.92;
       // (seen from the side farther away, the tips cover the darker feet: less gain there)
       float gain = tune_grass_scr_gain * mix(1.0, tune_grass_scr_far, smoothstep(15.0 * m, 60.0 * m, d));
       vec3 sc;
       if (v2) {
         vec3 tip = pre * gain * tune_grass_v2_gain * mix(0.9, 1.1, rnd(bs, 9u)) * big_tone *
                    mix(1.0, clump_tone, 0.5) * mix(1.0, 1.08, smoothstep(0.45, 0.85, dryness) * t);
+        if (enh_lawn.x > 0.0) {
+          tip *= enh_lawn.x * tune_grass_lawn_tint;
+        }
         sc = mix(tip * tune_grass_v2_foot, tip, pow(t, 0.6));
       } else {
         vec3 tip = pre * gain * mix(0.8, 1.15, rnd(bs, 9u)) *
@@ -616,12 +655,27 @@ void main() {
     }
     // (lit by the post like the floor they stand on: their normals toward the floor's)
     vec3 fn = normalize(vec3(-(yx - y) / e, 1.0, -(yz - y) / e));
-    n = normalize(mix(n, fn, v2 ? max(tune_grass_ground_up, tune_grass_v2_up) : tune_grass_ground_up));
+    n = normalize(mix(n, fn, enh_lawn.x > 0.0 ? tune_grass_lawn_up
+                             : v2 ? max(tune_grass_ground_up, tune_grass_v2_up) : tune_grass_ground_up));
+    if (enh_lawn.x > 0.0) {
+      // (and turned to the eye as far as need be: the post flips a normal seen from behind, and the
+      // blades of a lawn above the eye would be lit from below)
+      vec3 eye = normalize(cam - foot);
+      n = normalize(n + eye * max(0.08 - dot(n, eye), 0.0));
+    }
     if (tune_grass_scr_dbg > 1.5) {
       fragment_color.rgb = floor_c;
     } else if (tune_grass_scr_dbg > 0.5) {
       fragment_color.rgb = vec3(1.0 - seen, seen, 0.0) * 0.5;
     }
+  }
+
+  if (enh_lawn.x > 0.0) {
+    // (Jak 1's lawns: under their ceiling, then shrub.frag's toning undone whole, below zero if need
+    // be: held at zero as above, the little blue of their vivid greens came out pale)
+    vec3 w = fragment_color.rgb * min(1.0, enh_lawn.w / max(max(fragment_color.r, fragment_color.g), 1e-3));
+    vec3 l = vec3(dot(w, vec3(0.3, 0.59, 0.11)));
+    fragment_color.rgb = (l + (w - l) / 0.62) / 0.92;
   }
 
   tex_coord = vec3(0.5, 0.5, 1.0);

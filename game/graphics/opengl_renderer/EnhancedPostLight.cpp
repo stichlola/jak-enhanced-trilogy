@@ -166,6 +166,13 @@ void EnhancedPost::update_scene() {
   auto ramp = [](float a, float b, float x) { return std::clamp((x - a) / (b - a), 0.f, 1.f); };
   m_night = std::max(ramp(19.f, 21.f, hour), 1.f - ramp(5.f, 7.f, hour));
   g_enhanced_play_weather.night = m_night;
+  // (Jak 1's villages and the levels with their lanterns: the lanterns real lamps, the huts' hearths
+  // lit, more lights at once, as the game lights the glass: its palettes cross over from 18 to 19 and
+  // from 6 to 7, everywhere outdoors. tuning lights.villages 0: as before)
+  static const EnhancedTune t_villages("lights.villages", 1.f);
+  m_village_lit = m_village_near && (float)t_villages > 0.5f
+                      ? std::max(ramp(18.f, 19.f, hour), 1.f - ramp(6.f, 7.f, hour))
+                      : 0.f;
   // a new evening's sky as the afternoon passes 16:00 (or the clock is set past it)
   if (m_last_hour < 0.f || (m_last_hour < 16.f && hour >= 16.f) ||
       (hour < m_last_hour - 0.5f && hour >= 16.f)) {
@@ -2514,7 +2521,12 @@ void EnhancedPost::do_lamp_shadows(SharedRenderState* render_state, ScopedProfil
     }
   }
   m_lamp_frame++;
-  const float near_u = std::max((float)t_near, 0.05f) * kMeter;
+  // (Jak 1's lanterns: 1 m of frame, base and little roof around the light, left out of its map or
+  // the lantern shuts its own light in: lights.shadow_near_lantern_m)
+  static const EnhancedTune t_near_lantern("lights.shadow_near_lantern_m", 1.1f);
+  const float near_u =
+      std::max({(float)t_near, 0.05f, m_village_lit > 0.f ? (float)t_near_lantern : 0.f}) *
+      kMeter;
   if (near_u != m_lamp_near_u) {
     // (the kept faces' depth goes with the near plane: drawn again)
     m_lamp_near_u = near_u;
