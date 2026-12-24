@@ -205,18 +205,21 @@ bool is_enhanced_shader(const std::string& name) {
 }
 }  // namespace
 
-Shader::Shader(const std::string& shader_name, GameVersion version) : m_name(shader_name) {
+Shader::Shader(const std::string& shader_name, GameVersion version, const std::string& folder)
+    : m_name(shader_name) {
+  auto source = [&](const std::string& file) {
+    return ascii_only(file_util::read_text_file(
+        folder.empty() ? file_util::get_file_path({shader_folder, file}) : folder + "/" + file));
+  };
   const std::string height_scale = version == GameVersion::Jak1 ? "1.0" : "0.5";
   const std::string scissor_height = version == GameVersion::Jak1 ? "448.0" : "416.0";
   const std::string scissor_adjust = "512.0 / " + scissor_height;
 
   // read the shader source
-  auto vert_src = ascii_only(file_util::read_text_file(
-      file_util::get_file_path({shader_folder, vert_file(shader_name) + ".vert"})));
+  auto vert_src = source(vert_file(shader_name) + ".vert");
   // (Enhanced: the detailed scenery's instanced models are colored like the shrubs they replace)
   const std::string frag_name = frag_file(shader_name);
-  auto frag_src = ascii_only(
-      file_util::read_text_file(file_util::get_file_path({shader_folder, frag_name + ".frag"})));
+  auto frag_src = source(frag_name + ".frag");
   // (Enhanced: the cloud pass alone, without the composite's registers: more pixels in flight)
   // (and the cloud rays alone, enh_cloud_rays)
   // (and the world's sun shadow looks at half size, enh_sun_half)
@@ -237,7 +240,7 @@ Shader::Shader(const std::string& shader_name, GameVersion version) : m_name(sha
   // pixel the registers of the busiest line, used or not; the views that return halfway down main()
   // took them from 168 to 255, two groups of pixels at a time on a processor instead of three. With
   // one of them on, enh_composite draws the frame whole: EnhancedPostScene.cpp, nothing_tested)
-  if (shader_name == "enh_composite_dry" || shader_name == "enh_composite_wet") {
+  if (folder.empty() && (shader_name == "enh_composite_dry" || shader_name == "enh_composite_wet")) {
     const std::regex test_only(
         "\\nuniform (float|int|vec4) (tune_\\w+_(?:dbg|debug|view|split|ab)|ao_debug|normal_debug|"
         "cloud_pass|shadow_mid_on|probe_grid)(?: = 0\\.0)?;");

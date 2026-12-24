@@ -557,6 +557,13 @@ only inside it. The dark nights' exposure (20 points of the frame, one value for
 once, in the vertex shader, as the white balance. The Hip Hog's door at 22h with one vehicle near, on battery:
 the land's program 13.7 -> 10.6 ms, as much as without the vehicle.
 
+To set a changed composite against an older one in one run: `JAK_ENHANCED_COMPOSITE_REF=<a folder with that
+release's enh_composite.frag and .vert>` builds its two programs too, just as the files are, and the tuning's
+`"debug": {"composite_ref": n}` picks: 1 they draw the frame, 0 the current ones again (whole-frame timings,
+old/new/old/new), 2 they draw every other frame (`cmp-new`, `cmp-ref` in the log's passes: the clocks of a
+laptop drift, two runs don't compare), each new n from 10 both draw the same frame and the log says how many
+pixels differ and by how much (`JAK_ENHANCED_DUMP_DIR` gets a picture of where).
+
 VRS rebuilt by the TAA (2026-12-22, `post.vrs_recon` 1; the menu's VRS switch, saved as `vrs_taa`, is on by
 default again). A coarse fragment used to shade the middle of its 2 or 4 pixels and give all of them that color:
 2-pixel cells on flat fine ground (Haven's port paving, the Hip Hog's paving), which no rate mask removed

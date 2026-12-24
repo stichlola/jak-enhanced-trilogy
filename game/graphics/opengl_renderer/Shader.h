@@ -9,7 +9,9 @@
 class Shader {
  public:
   static constexpr char shader_folder[] = "game/graphics/opengl_renderer/shaders/";
-  Shader(const std::string& shader_name, GameVersion version);
+  // `folder`: its .vert/.frag from there instead of the game's shaders (test switch
+  // JAK_ENHANCED_COMPOSITE_REF)
+  Shader(const std::string& shader_name, GameVersion version, const std::string& folder = "");
   Shader() = default;
   void activate() const;
   bool okay() const { return m_is_okay; }

@@ -785,6 +785,104 @@ bool nothing_tested(GLuint whole, const Shader& dry) {
   }
   return on.empty();
 }
+
+// Test switch JAK_ENHANCED_COMPOSITE_REF=<folder>: the composite's dry and wet programs built a
+// second time from the enh_composite.frag and .vert in there (the last release's, say), to set a
+// faster one against. "debug": {"composite_ref": 1}: they draw the frame; 2: they draw every other
+// frame, both timed ("cmp-new", "cmp-ref" in the log's passes); each new n >= 10: both draw this
+// frame, and the log says how far apart the two pictures are (JAK_ENHANCED_DUMP_DIR: a picture of it).
+// "composite_ref_set": n > 0: from the folder's subfolder n, built when n changes.
+struct CompositeRef {
+  Shader dry, wet;
+  enh_post::PassTimer t_new{"cmp-new"}, t_ref{"cmp-ref"};
+  int built = -1, compared = 0;
+  static int mode() {
+    static const EnhancedTune t("debug.composite_ref", 0.f);
+    return (int)(float)t;
+  }
+  bool draws(GameVersion version) {
+    static const char* const folder = std::getenv("JAK_ENHANCED_COMPOSITE_REF");
+    if (!folder) {
+      return false;
+    }
+    static const EnhancedTune t_set("debug.composite_ref_set", 0.f);
+    const int set = (int)(float)t_set;
+    if (built != set) {
+      built = set;
+      for (auto* s : {&dry, &wet}) {
+        if (s->okay()) {
+          glDeleteProgram(s->id());
+        }
+      }
+      const std::string from = set > 0 ? fmt::format("{}/{}", folder, set) : folder;
+      dry = Shader("enh_composite_dry", version, from);
+      wet = Shader("enh_composite_wet", version, from);
+      lg::info("[enhanced] composite_ref from {}: {}", from, dry.okay() && wet.okay() ? "ok" : "FAILED");
+    }
+    return dry.okay() && wet.okay() && (mode() == 1 || (mode() == 2 && (enh_post::pass_timer_frame() & 1)));
+  }
+  void compare(const Shader& src, const Shader& dry1, const Shader& wet1, bool water, GLuint fbo, int w, int h) {
+    const int n = mode();
+    if (!dry.okay() || !wet.okay() || n < 10 || n == compared) {
+      return;
+    }
+    compared = n;
+    auto draw = [&](const Shader& d, const Shader& we, std::vector<float>& px) {
+      d.copy_uniforms_from(src);
+      glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+      if (water) {
+        we.copy_uniforms_from(src);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+      }
+      px.resize((size_t)w * h * 4);
+      glPixelStorei(GL_PACK_ALIGNMENT, 1);
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+      glReadPixels(0, 0, w, h, GL_RGBA, GL_FLOAT, px.data());
+    };
+    std::vector<float> a, b;
+    for (int pass = 0; pass < 2; pass++) {
+      if (pass == 0) {
+        draw(dry1, wet1, a);
+        draw(dry, wet, b);
+      } else {
+        draw(dry1, wet1, b);  // (and the new one against itself: what two draws differ by anyway)
+      }
+      const float step[6] = {0.f, 0.1f, 0.5f, 1.f, 2.f, 4.f};
+      size_t over[6] = {}, worst = 0;
+      float most = 0.f;
+      double sum = 0.0;
+      std::vector<u32> pic(pass == 0 ? (size_t)w * h : 0);
+      for (size_t i = 0; i < (size_t)w * h; i++) {
+        float d = 0.f;
+        for (int k = 0; k < 3; k++) {
+          d = std::max(d, std::abs(a[i * 4 + k] - b[i * 4 + k]) * 255.f);
+        }
+        sum += d;
+        for (int k = 0; k < 6; k++) {
+          over[k] += d > step[k];
+        }
+        if (d > most) {
+          most = d;
+          worst = i;
+        }
+        if (pass == 0) {
+          const u32 v = (u32)std::clamp((int)std::lround(d * 32.f), 0, 255);
+          pic[(size_t)(h - 1 - i / w) * w + i % w] = 0xff000000 | v | v << 8 | v << 16;
+        }
+      }
+      lg::info(
+          "[enhanced] composite_ref {} {}: {}x{}, apart by more than 0: {}, 0.1/255: {}, 0.5: {}, 1: {}, "
+          "2: {}, 4: {}; most {:.3f}/255 at {},{} ({:.4f} {:.4f} {:.4f} / {:.4f} {:.4f} {:.4f}), mean {:.5f}/255",
+          n, pass == 0 ? "new/ref" : "new/new", w, h, over[0], over[1], over[2], over[3], over[4], over[5],
+          most, worst % w, h - 1 - worst / w, a[worst * 4], a[worst * 4 + 1], a[worst * 4 + 2],
+          b[worst * 4], b[worst * 4 + 1], b[worst * 4 + 2], sum / ((double)w * h));
+      const char* dir = std::getenv("JAK_ENHANCED_DUMP_DIR");
+      if (pass == 0 && dir && over[0]) {
+        file_util::write_rgba_png(fmt::format("{}/ref_{}_diff.png", dir, n), pic.data(), w, h);
+      }
+    }
+  }
+};
 }  // namespace
 
 void EnhancedPost::apply_to_scene(GLuint render_fbo,
@@ -5051,12 +5149,18 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   // with cloud_pass 2 only the water's pixels. The water's ~700 lines set every pixel's registers,
   // so fewer pixels ran at once: Spargus 18h at 2560x1600, all full rate, 30 -> 15 ms. Same picture)
   static const EnhancedTune t_dry("post.dry_composite", 1.f);
-  const Shader& dry = render_state->shaders[ShaderId::ENH_COMPOSITE_DRY];
+  static CompositeRef composite_ref;
+  const bool ref_frame = composite_ref.draws(render_state->version);
+  const Shader& dry = ref_frame ? composite_ref.dry : render_state->shaders[ShaderId::ENH_COMPOSITE_DRY];
   const bool use_dry = (float)t_dry > 0.5f && dry.okay() && nothing_tested(id, dry);
   float water_on = 0.f;
   if (use_dry) {
     glGetUniformfv(id, glGetUniformLocation(id, "water_strength"), &water_on);
     dry.copy_uniforms_from(shader);  // (binds it)
+  }
+  std::optional<enh_post::PassTimerScope> ref_span;
+  if (CompositeRef::mode() == 2) {
+    ref_span.emplace(ref_frame ? composite_ref.t_ref : composite_ref.t_new);
   }
   ENH_TIMED("enh-composite", glDrawArrays(GL_TRIANGLE_STRIP, 0, 4));
   if (use_dry) {
@@ -5066,7 +5170,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // 2000x1250, 13% of the screen water: the pass 4.8 -> 2.1 ms, same picture. 0: this program
     // with cloud_pass 2, as before)
     static const EnhancedTune t_wet("post.wet_composite", 1.f);
-    const Shader& wet = render_state->shaders[ShaderId::ENH_COMPOSITE_WET];
+    const Shader& wet = ref_frame ? composite_ref.wet : render_state->shaders[ShaderId::ENH_COMPOSITE_WET];
     const bool use_wet = (float)t_wet > 0.5f && wet.okay();
     if (water_on > 0.f && use_wet) {
       wet.copy_uniforms_from(shader);  // (binds it)
@@ -5079,6 +5183,9 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       glUniform1i(glGetUniformLocation(id, "cloud_pass"), 0);
     }
   }
+  ref_span.reset();
+  composite_ref.compare(shader, render_state->shaders[ShaderId::ENH_COMPOSITE_DRY],
+                        render_state->shaders[ShaderId::ENH_COMPOSITE_WET], water_on > 0.f, render_fbo, w, h);
   {
     // (test switch "debug": {"gpu_burn": n}: the composite drawn n more times, the same picture,
     // to make the graphics card the bottleneck when testing the auto quality)
