@@ -22,7 +22,10 @@ class SkyBlendCPU {
 
  private:
   static constexpr int m_sizes[2] = {32, 64};
+  // Enhanced: the side of the picture blended now (the HD textures' skies are 4x the game's)
+  int m_side[2] = {32, 64};
   std::vector<u8> m_texture_data[2];
+  std::vector<u8> m_fitted;
 
   struct TexInfo {
     GLuint gl;

@@ -1643,21 +1643,24 @@ float water_side_fade(float x) {
   return smoothstep(0.0, w, e);
 }
 
-// Water: our sky's share of what a reflection reads at a sky pixel of the game's picture (pic).
-// Where our day sky is drawn over a sky the game left black (Jak 1 by day: its picture has no sky
-// there, only the stars at night), the water mirrored that black: its near part, whose rays end
-// in the sky, went dark, to a hard line where the far part mirrors the far sea. As much of ours
-// as the sky itself shows there (none of it under a roof); a sky the game drew (any other, and
-// the night's) stays as read. Jak 1 only (water_unify 0): in Jak II and 3 a black pixel without
-// depth is a dark backdrop or a void, and is mirrored as it is.
+// Our sky's share over the game's where the sky shows: none under a roof, none at night
+float own_sky() {
+  return clouds.x <= 0.0 ? 0.0
+                         : clamp(clouds.x * (1.0 - clouds.w * (1.0 - sky_day)), 0.0, 1.0) *
+                               (1.0 - enclosed * tune_sky_enclosed);
+}
+
+// Water: our sky's share of what a reflection reads at a sky pixel of the game's picture: as much
+// of it as the sky itself shows there, for the game's own sky has other colors: Sandover's bay lay
+// lavender under our orange evening. Jak 1 only (water_unify
+// 0): in Jak II and 3 a pixel without depth may be a dark backdrop or a void, and is mirrored as
+// it is.
 // tune_water_dbg 81: off, test
-float water_own_sky(vec3 pic) {
+float water_own_sky() {
   if (clouds.x <= 0.0 || water_unify > 0.5 || abs(tune_water_dbg - 81.0) < 0.5) {
     return 0.0;
   }
-  return clamp(clouds.x * (1.0 - clouds.w * (1.0 - sky_day)), 0.0, 1.0) *
-         (1.0 - enclosed * tune_sky_enclosed) *
-         (1.0 - smoothstep(0.02, 0.08, max(pic.r, max(pic.g, pic.b))));
+  return own_sky();
 }
 
 // the probes at world point w (game units), n its world normal: the 8 around it, trilinear, each
@@ -4297,7 +4300,7 @@ void composite_unused() {
       float ed = texture(tex_T3, env_uv).r;
       float efd = texture(tex_T6, env_uv).r;
       if (ed <= 1e-7) {
-        refl = mix(refl, env_sky, water_own_sky(refl));  // (a sky the game left black: ours)
+        refl = mix(refl, env_sky, water_own_sky());  // (where the sky shown is ours: ours)
       }
       bool env_near = texture(tex_T5, vec3(env_uv, 1.0)).r > ed + 1e-7;
       if ((env_near || (efd > 1e-7 && abs(efd - ed) < 1e-7)) && abs(tune_water_dbg - 12.0) > 0.5) {
@@ -4381,7 +4384,7 @@ void composite_unused() {
           }
           // (the sky too: a far backdrop, Haven's great walls, is drawn as sky, without depth)
           if (ed <= 1e-7) {
-            pic = mix(pic, env_sky, water_own_sky(pic));  // (a sky the game left black: ours)
+            pic = mix(pic, env_sky, water_own_sky());  // (where the sky shown is ours: ours)
           }
           refl = pic;
           env_up = up_k;
@@ -4542,7 +4545,7 @@ void composite_unused() {
             vec2 jt = vec2(fract(pic_j + 0.618 * float(i)), fract(pic_j * 7.0 + 0.382 * float(i))) - 0.5;
             pic = textureLod(tex_T0, clamp(tuv + jt * 0.07 * vec2(1.0, texel.y / texel.x), 0.0, 1.0), 0.0).rgb;
             if (open) {
-              pic = mix(pic, env_sky, water_own_sky(pic));  // (a sky the game left black: ours)
+              pic = mix(pic, env_sky, water_own_sky());  // (where the sky shown is ours: ours)
             }
           }
           if (pic_k > 0.0 && !(open && tu < 0.01)) {
@@ -7122,6 +7125,13 @@ void composite_unused() {
                    texture(tex_T4, tex_coord + vec2(-st.x, st.y)).rgb +
                    texture(tex_T4, tex_coord + vec2(st.x, -st.y)).rgb +
                    texture(tex_T4, tex_coord + vec2(-st.x, -st.y)).rgb) * 0.15;
+    // (they carry the game's own sky, in Jak 1 a bright lilac where ours is blue or gold: over
+    // Sandover at 18h a purple veil. There the sun's color, half as strong. tune_water_dbg 90: as
+    // they are, test)
+    if (water_unify < 0.5 && abs(tune_water_dbg - 90.0) > 0.5) {
+      vec3 sc = sun_color();
+      shafts = mix(shafts, sc * (0.5 * luma(shafts) / max(luma(sc), 1e-3)), own_sky());
+    }
     c += shafts * shafts_strength * 0.75;
   }
 
