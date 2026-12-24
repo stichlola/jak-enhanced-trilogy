@@ -1082,6 +1082,18 @@ bool rt_trace(vec3 o, vec3 d, float tmax, out vec3 color, out float dist) {
   return true;
 }
 
+// lava, by its color in the game's own picture: red, much less green, next to no blue. A full orange
+// is only 0.3-0.4 in luma, so by brightness alone the night took it for scenery and nine tenths of its
+// light off it: Jak 1's lava lakes went to a dull brown. Only where there is lava around (the hot
+// air's amount, snow_heat.y): elsewhere a wall in warm lamplight has these colors too.
+// (tune_water_dbg 85: off, test)
+float red_hot(vec3 game) {
+  float r = max(game.r, 1e-3);
+  return abs(tune_water_dbg - 85.0) < 0.5 ? 0.0
+      : snow_heat.y * smoothstep(0.32, 0.62, game.r) * smoothstep(0.5, 0.8, 1.0 - game.b / r) *
+            (1.0 - smoothstep(0.7, 0.9, game.g / r));
+}
+
 // dark nights on a color taken from the scene (reflections read it before the night darkens it):
 // the same darkening, what shines by itself kept
 vec3 night_dim(vec3 col) {
@@ -1091,7 +1103,7 @@ vec3 night_dim(vec3 col) {
   float l = luma(col);
   vec3 moon = vec3(l) * mix(vec3(0.7, 0.82, 1.1), vec3(1.1, 0.55, 0.45), sky_kind.z);
   vec3 darkened = mix(col, moon, 0.45 * night_dark.x) * (1.0 - 0.9 * night_dark.x);
-  return mix(darkened, col, smoothstep(0.4, 0.85, l));
+  return mix(darkened, col, max(smoothstep(0.4, 0.85, l), red_hot(col)));
 }
 
 // a reflection: the screen-space one where it found something (ssr_hit), else what the ray meets
@@ -5535,6 +5547,7 @@ void composite_unused() {
     }
   }
   float exposure = 1.0;
+  float hot = snow_heat.y > 0.0 ? red_hot(texture(tex_T0, tex_coord).rgb) : 0.0;  // (lava)
   if (night_dark.x > 0.0) {
     float dk = night_dark.x;
     if (player_view.w > 0.0 && z > 0.0) {
@@ -5549,6 +5562,7 @@ void composite_unused() {
     float raw_l = luma(texture(tex_T0, tex_coord).rgb);
     float keep = max(smoothstep(0.4, 0.85, l),
                      tune_night_keep_raw * smoothstep(tune_night_raw_lo, max(tune_night_raw_lo + 0.1, 0.85), raw_l));
+    keep = max(keep, hot);
     vec3 moon = vec3(l) * mix(vec3(0.7, 0.82, 1.1), vec3(1.1, 0.55, 0.45), sky_kind.z);
     vec3 darkened = mix(c, moon, 0.45 * dk) * (1.0 - 0.9 * dk);
     c = mix(darkened, c, keep);
@@ -5574,14 +5588,14 @@ void composite_unused() {
   }
 
   // (the eyes adapt to the dark, not to the lights below: on those they burned the ground white)
-  c *= exposure;
+  c *= mix(exposure, 1.0, hot);
 
   // light spill: at night what shines by itself (windows, signs, fires, the lamps' bulbs) lights
   // the surfaces near it on screen, in their own color: the bloom (the bright pixels spread wide)
   // taken as the light falling there. Not on what shines itself.
   if (light_spill > 0.0 && night_dark.x > 0.0 && z > 0.0 && WS_DRY) {
     vec3 spill = texture(tex_T1, tex_coord).rgb;
-    float self_lit = smoothstep(0.4, 0.85, luma(albedo));
+    float self_lit = max(smoothstep(0.4, 0.85, luma(albedo)), hot);
     // (an effect's colored cloud in the bloom, a fight's violet smoke around Jak, lit the whole
     // character in its hue: magenta Jak in the slums at 21h. The spill's own color held to a pale
     // tint (violet to magenta only: the windows' and fires' warm spill stays), and on characters (in front of the cloud, not lit by it) a part of it)
@@ -5686,7 +5700,8 @@ void composite_unused() {
     // with no normal or depth of its own to tell it by: its quad comes with the tiles, and this pixel
     // shows it where the eye's ray crosses the quad at this surface or in front of it. Jak standing
     // before the sign is past it on the ray, and lit)
-    float glow_keep = 1.0;
+    // (nor lava: its own lights, over it, burned it to a pale cream along the shore)
+    float glow_keep = 1.0 - hot;
     for (uint sbits = g_light_bits[5]; sbits != 0u && tune_glow_self > 0.0; sbits &= sbits - 1u) {
       int si = findLSB(sbits) * 3;
       vec4 sq = sign_quad[si];
