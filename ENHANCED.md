@@ -586,6 +586,16 @@ the Hip Hog too, with not a pixel of it in view). Checked by drawing the sea bot
 water of Jak 3's harbour with up to 3.9 million pixels of it: the same depth on every one, and the ripples as
 they were. Not checked: the game's MSAA above 1, where the sea used to be tested against each sample.
 
+The water's program on the water's pixels only (2026-12-24, `post.land_mark` 1). The composite's second
+program (`enh_composite_wet`) ran on the whole screen and threw away what isn't water. The first one now marks
+the pixels it draws in the frame's stencil, and the second runs on the others (`LandMark`). Its cost at
+2560x1600, mains, on/off/on/off in one run: Haven's Hip Hog at 22h, no water in view, 0.24 -> 0.01 ms; the
+harbour at 22h 1.06 -> 0.65; Jak 3's harbour at noon 1.24 -> 0.80; Sandover at noon 0.77 -> 0.27; the whole
+post 0.3-0.8 ms less. The same picture, not a pixel apart in the three games, by day, by night, in the rain and
+from the water. Any card can do it. Tried first: the tiles without water given the shading rate "no
+invocations" (NVIDIA's cards only). Finding them takes two more depth reads a pixel, 0.13 ms, and a harbour's
+tiles nearly all hold some water: nothing gained there.
+
 VRS rebuilt by the TAA (2026-12-22, `post.vrs_recon` 1; the menu's VRS switch, saved as `vrs_taa`, is on by
 default again). A coarse fragment used to shade the middle of its 2 or 4 pixels and give all of them that color:
 2-pixel cells on flat fine ground (Haven's port paving, the Hip Hog's paving), which no rate mask removed

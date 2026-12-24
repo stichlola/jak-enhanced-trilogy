@@ -786,6 +786,35 @@ bool nothing_tested(GLuint whole, const Shader& dry) {
   return on.empty();
 }
 
+// The composite's land program marks the pixels it draws in the frame's stencil; the water's program
+// then runs only on the others. It used to run on the whole screen and throw away what isn't water
+// (0.24 ms at 2560x1600 with none in view, 0.4 over a harbour). The same picture: each pixel is
+// drawn by one of the two. (render_state->stencil_dirty after it: the game's shadows clear theirs)
+struct LandMark {
+  bool on;
+  explicit LandMark(bool wanted) : on(wanted) {
+    if (on) {
+      glStencilMask(0xFF);
+      glClearStencil(0);
+      glClear(GL_STENCIL_BUFFER_BIT);
+      glEnable(GL_STENCIL_TEST);
+      glStencilFunc(GL_ALWAYS, 1, 0xFF);
+      glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    }
+  }
+  void water() const {
+    if (on) {
+      glStencilFunc(GL_EQUAL, 0, 0xFF);
+      glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    }
+  }
+  ~LandMark() {
+    if (on) {
+      glDisable(GL_STENCIL_TEST);
+    }
+  }
+};
+
 // Test switch JAK_ENHANCED_COMPOSITE_REF=<folder>: the composite's dry and wet programs built a
 // second time from the enh_composite.frag and .vert in there (the last release's, say), to set a
 // faster one against. "debug": {"composite_ref": 1}: they draw the frame; 2: they draw every other
@@ -821,18 +850,31 @@ struct CompositeRef {
     }
     return dry.okay() && wet.okay() && (mode() == 1 || (mode() == 2 && (enh_post::pass_timer_frame() & 1)));
   }
-  void compare(const Shader& src, const Shader& dry1, const Shader& wet1, bool water, GLuint fbo, int w, int h) {
+  // (marks: these programs' own pictures drawn with the LandMark, as the frame is; the older ones'
+  // without, as they were)
+  void compare(const Shader& src,
+               const Shader& dry1,
+               const Shader& wet1,
+               bool water,
+               bool marks,
+               GLuint fbo,
+               int w,
+               int h) {
     const int n = mode();
     if (!dry.okay() || !wet.okay() || n < 10 || n == compared) {
       return;
     }
     compared = n;
     auto draw = [&](const Shader& d, const Shader& we, std::vector<float>& px) {
-      d.copy_uniforms_from(src);
-      glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-      if (water) {
-        we.copy_uniforms_from(src);
+      {
+        const LandMark mark(water && marks && &we == &wet1);
+        d.copy_uniforms_from(src);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (water) {
+          mark.water();
+          we.copy_uniforms_from(src);
+          glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        }
       }
       px.resize((size_t)w * h * 4);
       glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -5153,16 +5195,22 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   const bool ref_frame = composite_ref.draws(render_state->version);
   const Shader& dry = ref_frame ? composite_ref.dry : render_state->shaders[ShaderId::ENH_COMPOSITE_DRY];
   const bool use_dry = (float)t_dry > 0.5f && dry.okay() && nothing_tested(id, dry);
+  // (post.land_mark 1: the water's program only where the land's drew nothing, LandMark; 0: everywhere)
+  static const EnhancedTune t_mark("post.land_mark", 1.f);
   float water_on = 0.f;
   if (use_dry) {
     glGetUniformfv(id, glGetUniformLocation(id, "water_strength"), &water_on);
     dry.copy_uniforms_from(shader);  // (binds it)
   }
+  std::optional<LandMark> mark;
+  mark.emplace(water_on > 0.f && (float)t_mark > 0.5f && !ref_frame);
+  render_state->stencil_dirty |= mark->on;
   std::optional<enh_post::PassTimerScope> ref_span;
   if (CompositeRef::mode() == 2) {
     ref_span.emplace(ref_frame ? composite_ref.t_ref : composite_ref.t_new);
   }
   ENH_TIMED("enh-composite", glDrawArrays(GL_TRIANGLE_STRIP, 0, 4));
+  mark->water();
   if (use_dry) {
     // (post.wet_composite 1: the water's pixels by enh_composite_wet, the composite with only them in
     // it (ENH_WET_ONLY): the land's code (shadows, the lights' loop, puddles, decals, ...) dropped
@@ -5183,9 +5231,11 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       glUniform1i(glGetUniformLocation(id, "cloud_pass"), 0);
     }
   }
+  mark.reset();
   ref_span.reset();
   composite_ref.compare(shader, render_state->shaders[ShaderId::ENH_COMPOSITE_DRY],
-                        render_state->shaders[ShaderId::ENH_COMPOSITE_WET], water_on > 0.f, render_fbo, w, h);
+                        render_state->shaders[ShaderId::ENH_COMPOSITE_WET], water_on > 0.f,
+                        (float)t_mark > 0.5f, render_fbo, w, h);
   {
     // (test switch "debug": {"gpu_burn": n}: the composite drawn n more times, the same picture,
     // to make the graphics card the bottleneck when testing the auto quality)
