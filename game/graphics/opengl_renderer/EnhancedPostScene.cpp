@@ -1329,15 +1329,18 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // its lights: the nights were black where only the lamps light them (Haven). The same list goes
     // to a small pass with a depth copy of its own, draw_lamps_lite below; what the composite
     // itself draws from the lights stays off there (the beacons, the fires' hot air, the smoke:
-    // nothing hides them). Eased in as the night falls (and over half a second at a cave's mouth);
-    // by day in the open neither the list nor the pass is made (tuning "lights": {"lite": 0}: off)
+    // nothing hides them). Eased in as the night falls (and over half a second at a cave's mouth):
+    // by day neither the list nor the pass is made. Nor in the enclosed levels (caves, temples):
+    // there the composite puts the game's own picture back wherever it finds no depth, here
+    // everywhere (tuning "lights": {"lite": 0}: off)
     static const EnhancedTune t_lite("lights.lite", 1.f);
     static float lite_k = 0.f;
     static double lite_t = 0.0;
     const float lite_step = 2.f * (float)std::clamp(m_time - lite_t, 0.0, 0.1);
     lite_t = m_time;
-    lite_k = std::clamp(std::clamp((1.f - glow_day) / 0.15f, 0.f, 1.f), lite_k - lite_step,
-                        lite_k + lite_step);
+    lite_k = m_enclosed ? 0.f
+                        : std::clamp(std::clamp((1.f - glow_day) / 0.15f, 0.f, 1.f),
+                                     lite_k - lite_step, lite_k + lite_step);
     const bool lite = !have_scene && m_settings.lights && cam.valid &&
                       std::abs(cam.depth_b) > 1e-12f && lite_k > 0.f && (float)t_lite > 0.5f &&
                       render_state->shaders[ShaderId::ENH_LAMPS].okay();

@@ -3835,7 +3835,7 @@ void EnhancedPost::draw_lamps_lite(GLuint id,
   // only it reads, and the composite lays them over the picture in the indirect light's place,
   // which needs the occlusion and so is always free here (unit 7, gi_strength). RTX 5070 Laptop,
   // Haven's slums at night: 0.2 ms and 0.06 for the depth copy at 1920x1080, 0.34 and 0.11 at
-  // 2560x1600
+  // 2560x1600; the worst found, 150 lights in one room (Jak 3's bar): 0.73 and 1.5
   if (w != m_lite_w || h != m_lite_h) {
     EnhancedPost::note_realloc("lamps-lite", w, h);
     enh_post::KeepTexture2D keep;  // (unit 0: the composite's scene)
