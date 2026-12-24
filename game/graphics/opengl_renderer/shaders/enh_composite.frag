@@ -229,6 +229,8 @@ const float WATER_GRADE = 0.4;        // the area's color grade on the water: th
 const float WATER_F0 = 0.04;          // the water's reflectance head-on (was 0.02)
 const float WATER_SKY_MIN = 0.08;     // the reflection's least weight, also seen from above (was 0)
 const float WATER_GAME_SKY = 0.25;    // where the game's own sea is the body (Jak 1): the sky's share of the mirror (1: in full)
+const float WATER_DUSK_SKY = 0.7;     // ...and as the sun goes down
+const float WATER_DUSK_HUE = 0.6;     // ...when this much of the game's hue gives way to the low sky's
 const float WATER_GRAZE = 0.8;        // grazing, the reflection's strength setting gives way to a full mirror by this share (was 0)
 const float WATER_SCATTER = 0.06;     // the sky's light scattered in the water's body (was 0)
 const float WATER_LOW_SHADE = 0.5;    // in the low sun's shade (dusk, dawn) the water's body dimmer by this share, as the yard around it (was 0)
@@ -1664,15 +1666,26 @@ float own_sky() {
 
 // Water: our sky's share of what a reflection reads at a sky pixel of the game's picture: as much
 // of it as the sky itself shows there, for the game's own sky has other colors: Sandover's bay lay
-// lavender under our orange evening. Jak 1 only (water_unify
-// 0): in Jak II and 3 a pixel without depth may be a dark backdrop or a void, and is mirrored as
-// it is.
-// tune_water_dbg 81: off, test
-float water_own_sky() {
-  if (clouds.x <= 0.0 || water_unify > 0.5 || abs(tune_water_dbg - 81.0) < 0.5) {
+// lavender under our orange evening. In Jak II and 3 (water_unify 1) a pixel without depth may be
+// a dark backdrop or a void, and is mirrored as it is, but for Jak 3's evening: its own sky is dark
+// long before ours, and off Spargus at 19h a near-black sea lay under an orange sky. There ours by
+// the hour (dusk), where the game's picture is its sky with nothing over it (at: the pixel read;
+// told by the copy of the sky, which only Jak 3 has).
+// tune_water_dbg 81: off, 88: Jak 3's evening off, tests
+vec3 sky_over(vec2 q);
+float water_own_sky(vec2 at) {
+  if (clouds.x <= 0.0 || abs(tune_water_dbg - 81.0) < 0.5) {
     return 0.0;
   }
-  return own_sky();
+  float own = own_sky();
+  if (water_unify > 0.5) {
+    if (dusk <= 0.0 || sky_copy < 0.5 || abs(tune_water_dbg - 88.0) < 0.5) {
+      return 0.0;
+    }
+    vec3 over = abs(sky_over(at));
+    own *= dusk * (1.0 - smoothstep(0.02, 0.08, max(over.r, max(over.g, over.b))));
+  }
+  return own;
 }
 
 // the probes at world point w (game units), n its world normal: the 8 around it, trilinear, each
@@ -3551,7 +3564,11 @@ void composite_unused() {
   if (water_strength > 0.0) {
     float wd = texture(tex_T5, vec3(uv, 1.0)).r;
     float fd = texture(tex_T6, uv).r;
-    bool under_is_sea = fd > 1e-7 && abs(fd - d) < 1e-7 && dot(up_view, view_pos(uv, fd)) < -4096.0;
+    // (kilometers out, level with the eye and a hair over it too: the far sea's last rows, left out of
+    // the water, were a dark line along the whole horizon. tune_water_dbg 88: as before)
+    vec3 fp = view_pos(uv, fd);
+    float sea_top = fp.z > 1000.0 * 4096.0 && abs(tune_water_dbg - 88.0) > 0.5 ? 0.004 * fp.z : -4096.0;
+    bool under_is_sea = fd > 1e-7 && abs(fd - d) < 1e-7 && dot(up_view, fp) < sea_top;
     // (where the scene's depth changed after the sea was drawn, something drawn later covers it,
     // as the game shows it: Spargus palace's floor, under the sea's level)
     float pre_d = texture(tex_T5, vec3(uv, 0.0)).r;
@@ -4282,6 +4299,14 @@ void composite_unused() {
       float w_black = 1.0 - smoothstep(0.004, 0.02, max(c.r, max(c.g, c.b)));
       c = mix(c, mix(body, fog_color, 0.85 * smoothstep(60.0 * 4096.0, 450.0 * 4096.0, z)), w_black);
     }
+    // (and as the sun goes down the game's sea, already its night's royal blue at 19h, lay to a hard
+    // line under our sunset: it takes the low sky's hue there, and mirrors more of it (rsky below).
+    // tune_water_dbg 89: as before)
+    float w_dusk = water_unify < 0.5 && abs(tune_water_dbg - 89.0) > 0.5 ? dusk * (1.0 - clouds.w) : 0.0;
+    if (w_dusk > 0.0) {
+      vec3 low = sky_color(normalize(fwd_view + up_view * 0.2));
+      c = mix(c, luma(c) * min(low / max(luma(low), 1e-3), vec3(2.0)), WATER_DUSK_HUE * w_dusk);
+    }
     vec3 wc = mix(body, c, clear_water * 0.3 * w_unify + (1.0 - w_unify));
     if (!w_old_clear && !pond_here) {
       vec3 trans = water_shallow_color / max(max(water_shallow_color.g, water_shallow_color.b), 1e-3);
@@ -4333,7 +4358,7 @@ void composite_unused() {
       float ed = texture(tex_T3, env_uv).r;
       float efd = texture(tex_T6, env_uv).r;
       if (ed <= 1e-7) {
-        refl = mix(refl, env_sky, water_own_sky());  // (where the sky shown is ours: ours)
+        refl = mix(refl, env_sky, water_own_sky(env_uv));  // (where the sky shown is ours: ours)
       }
       bool env_near = texture(tex_T5, vec3(env_uv, 1.0)).r > ed + 1e-7;
       if ((env_near || (efd > 1e-7 && abs(efd - ed) < 1e-7)) && abs(tune_water_dbg - 12.0) > 0.5) {
@@ -4361,11 +4386,17 @@ void composite_unused() {
           float kfd = textureLod(tex_T6, kuv, 0.0).r;
           if (!(textureLod(tex_T5, vec3(kuv, 1.0), 0.0).r > kd + 1e-7 || (kfd > 1e-7 && abs(kfd - kd) < 1e-7))) {
             refl = textureLod(tex_T0, kuv, 0.0).rgb;
+            if (kd <= 1e-7) {
+              refl = mix(refl, env_sky, water_own_sky(kuv));
+            }
             refl_uv = kuv;
             env_dbg.r = 0.5;
             break;
           }
         }
+        // (Jak 1 as the sun goes down: that far ocean is fogged in the game's pink, a flat band of it
+        // along the horizon under our orange sky)
+        refl = mix(refl, env_sky, w_dusk);
       }
       env_dbg.b = env_uv.y;
       // (toward the picture's sides the sample gives way to the world's tone: at the edge it
@@ -4417,7 +4448,7 @@ void composite_unused() {
           }
           // (the sky too: a far backdrop, Haven's great walls, is drawn as sky, without depth)
           if (ed <= 1e-7) {
-            pic = mix(pic, env_sky, water_own_sky());  // (where the sky shown is ours: ours)
+            pic = mix(pic, env_sky, water_own_sky(suv));  // (where the sky shown is ours: ours)
           }
           refl = pic;
           env_up = up_k;
@@ -4425,6 +4456,10 @@ void composite_unused() {
           refl_uv = e_far ? vec2(-1.0) : suv;
         }
       }
+    }
+    // (and those last rows' ray lands on the game's own horizon, a dark pixel: the sky's color)
+    if (water_unify > 0.5 && abs(tune_water_dbg - 88.0) > 0.5) {
+      refl = mix(refl, env_sky, (1.0 - smoothstep(0.002, 0.005, -dot(vdir, up_view))) * (1.0 - clouds.w));
     }
     vec3 ssr = refl;
     float ssr_hit = 0.0;
@@ -4577,12 +4612,12 @@ void composite_unused() {
           if (pic_pt && !(open && tu < 0.01)) {
             vec2 jt = vec2(fract(pic_j + 0.618 * float(i)), fract(pic_j * 7.0 + 0.382 * float(i))) - 0.5;
             pic = textureLod(tex_T0, clamp(tuv + jt * 0.07 * vec2(1.0, texel.y / texel.x), 0.0, 1.0), 0.0).rgb;
-            if (open) {
-              pic = mix(pic, env_sky, water_own_sky());  // (where the sky shown is ours: ours)
-            }
           }
           if (pic_k > 0.0 && !(open && tu < 0.01)) {
             pic = mix(pic, textureLod(tex_T23, vec3(tuv, 0.0), mipw).rgb, pic_k);
+          }
+          if (open) {
+            pic = mix(pic, env_sky, water_own_sky(tuv));  // (where the sky shown is ours: ours)
           }
           acc += vec4(mix(env_sky, pic * (open ? 1.0 : shade_k), water_top_reach(env_tr, tu)), 1.0) * tw;
         }
@@ -4605,7 +4640,8 @@ void composite_unused() {
     // turquoise is the look there, and a sea that mirrors the pale low sky in full goes milky a
     // few meters out. What the traced ray finds, rocks, the shore, an island, mirrors in full.
     // tune_water_dbg 82: the sky in full too, test)
-    float rsky = abs(tune_water_dbg - 82.0) < 0.5 ? 1.0 : mix(WATER_GAME_SKY, 1.0, w_unify);
+    float rsky = abs(tune_water_dbg - 82.0) < 0.5 ? 1.0
+        : mix(mix(WATER_GAME_SKY, WATER_DUSK_SKY, w_dusk), 1.0, w_unify);
     wc = rt_mode == 3 ? refl : mix(wc, refl, rw * rws * mix(rsky, 1.0, ssr_hit));
     if (abs(tune_water_dbg - 3.0) < 0.5) {
       wc = body;  // (test: no reflection)
