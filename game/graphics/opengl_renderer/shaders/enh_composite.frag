@@ -3426,6 +3426,23 @@ float flare_ghost(vec2 at, float aspect, float rad) {
   return (1.0 - smoothstep(rad * 0.5, rad, d)) * 0.07;
 }
 
+// snow in the sun, by the game's own picture: a near white with no warmth. Jak 1's snow lost its look
+// by day to three rules made for other things: the flames', the lawns', the highlights' roll-off
+// (tune_water_dbg 86: off, test)
+float snow_white(vec3 game) {
+  return abs(tune_water_dbg - 86.0) < 0.5 ? 0.0
+      : smoothstep(0.58, 0.74, min(game.r, min(game.g, game.b))) *
+            smoothstep(0.86, 0.94, game.b / max(game.r, 1e-3));
+}
+// ...and as white as a flame's core, where what glows around it (the bloom) isn't warm
+float snow_glare(vec3 game) {
+  float white = min(game.r, min(game.g, game.b));
+  if (white < 0.86 || abs(tune_water_dbg - 86.0) < 0.5) {
+    return 0.0;
+  }
+  vec3 glow = textureLod(tex_T1, tex_coord, 0.0).rgb;
+  return smoothstep(0.86, 0.93, white) * smoothstep(0.88, 0.95, glow.b / max(glow.r, 1e-3));
+}
 // how much of the sun the shadow map blocks here (the rock's light below asks)
 float rock_sh = 0.0;
 float chr_bounce = 0.0;  // (a character's shade lit back by the ground: the sun's height, 0..1)
@@ -3831,6 +3848,10 @@ void composite_unused() {
     flame_keep = max(flame_keep, smoothstep(0.85, 0.92, luma(flame_raw)) * smoothstep(0.94, 0.985, flame_raw.r) * (1.0 - over_land) *
                                      step(flame_raw.b, flame_raw.g + 0.02) * step(flame_raw.g, flame_raw.r + 0.02) *
                                      step(0.9 * flame_raw.r, flame_raw.g) *
+                                     // (nor over snow: at noon it is as white as a flame's core, and stood in the
+                                     // graded snow as hard-edged white blots. A flame's surroundings glow warm (the
+                                     // bloom), the snow's are white)
+                                     (1.0 - snow_glare(flame_raw)) *
                                      // (by day not the game's own sun, which has these colors: its glow on the sky, and on what
                                      // stands toward it, kept its raw yellow as a hard-edged patch)
                                      (1.0 - max(z == 0.0 ? 1.0 : 0.0, smoothstep(0.3, 0.6, dot(ray, sky_sun.xyz))) * (1.0 - clouds.w)));
@@ -7303,6 +7324,7 @@ void composite_unused() {
       c = mix(c, under, sky_part);
     }
   }
+  vec3 snow_c = c;
   // highlights roll off instead of clipping (bloom can push past 1): first the brightness, from
   // 0.7 up (the hue kept: sunlit sand and walls keep their color instead of burning to yellow and
   // white), then each channel
@@ -7318,6 +7340,10 @@ void composite_unused() {
     }
   }
   c = c / (1.0 + max(c - 0.85, 0.0) * 1.2);
+  // (snow in the sun: all three of its channels are past 0.85, where the line above is flat, so its
+  // drifts and its faint pink and blue went to one grey sheet. There one curve that never goes flat)
+  float snow = WS_DRY && z > 0.0 ? snow_white(flame_raw) * (1.0 - flame_keep) : 0.0;
+  c = mix(c, snow_c * 1.45 / (1.0 + 0.75 * snow_c), snow);
   // by day, a white balance: the scene's average color (a few points of it) brought part of the
   // way to grey, so a strong cast (the desert's yellow afternoons) doesn't tint everything
   if (clouds.w < 0.99) {
@@ -7334,6 +7360,9 @@ void composite_unused() {
     vec3 raw = texture(tex_T0, tex_coord).rgb;
     // (by the green over the red: at dusk the game's own light turns the forest's lawn teal)
     float green = smoothstep(0.015, 0.05, raw.g - raw.r) * (1.0 - smoothstep(0.04, 0.12, raw.b - raw.g)) * min(tune_lawn, 1.0);
+    // (snow under a blue sky has a little more green than red too: the lawn's drift made it beige, with
+    // moss in its hollows. No lawn is this pale. tune_water_dbg 86: as before)
+    green *= abs(tune_water_dbg - 86.0) < 0.5 ? 1.0 : 1.0 - smoothstep(0.4, 0.6, min(raw.r, raw.b));
     if (green > 0.0) {
       vec3 wp = cam_pos / 4096.0 + world_dir(p) / 4096.0;  // m
       float v = gnoise(wp.xz / 23.0 + 4.7) * 0.65 + gnoise(wp.xz / 7.0 + 1.9) * 0.35;
