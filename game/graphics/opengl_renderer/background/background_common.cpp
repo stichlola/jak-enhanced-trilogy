@@ -281,6 +281,23 @@ std::unordered_map<std::string, FadeSeen>& fade_seen() {
   static std::unordered_map<std::string, FadeSeen> seen;
   return seen;
 }
+
+// The frame the whole world came (back) into view: no level at all was drawn in the bg.fade_gap
+// frames before it (the game starting, the pause menu closed). Its levels are shown whole: there is
+// no ground for them to join, and dithered over the bare sea they let the water show through every
+// floor and the sky through every house until the fade was over, on each unpause (the longer the
+// slower the machine: a handheld at 30 to 45 fps). bg.fade_world 1: faded too, as before.
+u64 world_back_frame(u64 frame) {
+  static const EnhancedTune t_gap("bg.fade_gap", 30.f);
+  static u64 last = 0, back = 0;
+  static bool any = false;
+  if (!any || frame > last + (u64)std::max((float)t_gap, 2.f)) {
+    back = frame;
+    any = true;
+  }
+  last = std::max(last, frame);
+  return back;
+}
 }  // namespace
 
 static float enhanced_level_fade_in(const std::string& name, u64 frame) {
@@ -289,11 +306,18 @@ static float enhanced_level_fade_in(const std::string& name, u64 frame) {
   if (name.empty() || t_fade <= 0.f) {
     return 1.f;
   }
+  static const EnhancedTune t_world("bg.fade_world", 0.f);
+  const u64 back = world_back_frame(frame);
   auto& s = fade_seen()[name];
   if (!s.any || frame > s.last + (u64)std::max((float)t_gap, 2.f)) {
     s.first = frame;
     s.any = true;
-    if (frame <= s.whole_until) {
+    // (two frames of grace: a level's trees may miss the first one)
+    const bool with_world = t_world < 0.5f && frame <= back + 2;
+    if (with_world) {
+      s.first = frame - std::min<u64>(frame, (u64)(t_fade * 60.f) + 1);
+      lg::info("[enhanced] level {} shown whole (the world came into view)", name);
+    } else if (frame <= s.whole_until) {
       // behind a load door that waited for it: no dither as the door opens
       s.first = frame - std::min<u64>(frame, (u64)(t_fade * 60.f) + 1);
       s.whole_until = 0;
