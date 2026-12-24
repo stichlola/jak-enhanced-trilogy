@@ -1119,6 +1119,7 @@ class EnhancedPost {
   int m_taa_cur = 0;
   bool m_taa_history = false;
   bool m_jittered = false;
+  bool m_had_scene = true;  // the last composite had the scene's depth (no TAA without it: no jitter)
   u32 m_frame = 0;
 
   // auto quality: the GPU time of each frame (timestamps at begin_frame and the end of the post

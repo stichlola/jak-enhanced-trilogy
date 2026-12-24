@@ -914,6 +914,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
   // flickered. (JAK_ENHANCED_TAA_CYCLE: early, late and off in turn, 6 s each, to compare.)
   GLuint scene_tex = m_scene_tex;
   const bool taa_on = m_settings.taa && m_jittered && have_scene;
+  m_had_scene = have_scene;
   static const bool taa_cycle = std::getenv("JAK_ENHANCED_TAA_CYCLE") != nullptr;
   int taa_mode = taa_on ? 1 : -1;  // 0 early, 1 late
   ENH_CPU_SPLIT("to_prev");

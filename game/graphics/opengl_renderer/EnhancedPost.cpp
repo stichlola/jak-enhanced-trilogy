@@ -868,7 +868,9 @@ void EnhancedPost::begin_frame(ShaderLibrary& shaders, int w, int h) {
     glDrawBuffers(1, &color);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prev);
   }
-  const bool on = m_settings.enabled && m_settings.taa && w > 0 && h > 0;
+  // (the Performance preset keeps no depth copy, so its frames are never resolved: jittered all the
+  // same, the whole picture shook by up to half a pixel, edges shimmering on a still camera)
+  const bool on = m_settings.enabled && m_settings.taa && m_had_scene && w > 0 && h > 0;
   if (!on) {
     if (m_jittered) {
       shaders.set_jitter(0.f, 0.f);
