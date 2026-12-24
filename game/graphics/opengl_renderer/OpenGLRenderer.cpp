@@ -1560,8 +1560,7 @@ void OpenGLRenderer::dispatch_buckets_jak1(DmaFollower dma,
     }
     renderer->render(dma, &m_render_state, bucket_prof);
     if (ocean) {
-      m_enhanced_post->end_ocean(m_render_state.render_fb, m_render_state.render_fb_w,
-                                 m_render_state.render_fb_h, &m_render_state);
+      m_enhanced_post->end_ocean(&m_render_state);
     }
     if (bucket_id == (int)jak1::BucketId::OCEAN_MID_AND_FAR && m_enhanced_post) {
       m_enhanced_post->capture_far_ocean(m_render_state.render_fb, m_render_state.render_fb_w,
@@ -1625,20 +1624,23 @@ void OpenGLRenderer::dispatch_buckets_jak2(DmaFollower dma,
                                    m_render_state.render_fb_h, &m_render_state);
     }
     // Enhanced: a swimmer's ripple mesh stays out of our water
-    const bool warp =
-        bucket_id == (int)jak2::BucketId::GMERC_WARP && m_enhanced_post &&
-        !bucket_is_empty(dma, m_render_state.next_bucket) &&
-        m_enhanced_post->begin_warp(m_render_state.render_fb, m_render_state.render_fb_w,
-                                    m_render_state.render_fb_h);
+    bool warp = false;
+    if (bucket_id == (int)jak2::BucketId::GMERC_WARP && m_enhanced_post &&
+        !bucket_is_empty(dma, m_render_state.next_bucket)) {
+      auto* mesh = static_cast<Warp*>(renderer.get());
+      mesh->before_draws([&, mesh] {
+        warp = mesh->is_flat(g_enhanced_camera.rot[1]) &&
+               m_enhanced_post->begin_warp(m_render_state.render_fb, m_render_state.render_fb_w,
+                                           m_render_state.render_fb_h);
+      });
+    }
     renderer->render(dma, &m_render_state, bucket_prof);
     if (warp) {
-      m_enhanced_post->end_warp(
-          m_render_state.render_fb, m_render_state.render_fb_w, m_render_state.render_fb_h,
-          static_cast<Warp*>(renderer.get())->drew_flat(g_enhanced_camera.rot[1]));
+      m_enhanced_post->end_warp(m_render_state.render_fb, m_render_state.render_fb_w,
+                                m_render_state.render_fb_h);
     }
     if (ocean) {
-      m_enhanced_post->end_ocean(m_render_state.render_fb, m_render_state.render_fb_w,
-                                 m_render_state.render_fb_h, &m_render_state);
+      m_enhanced_post->end_ocean(&m_render_state);
     }
     if (bucket_id == (int)jak2::BucketId::OCEAN_MID_FAR && m_enhanced_post) {
       m_enhanced_post->capture_far_ocean(m_render_state.render_fb, m_render_state.render_fb_w,
@@ -1703,20 +1705,23 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
                                   m_render_state.render_fb_h, 0);
     }
     // Enhanced: a swimmer's ripple mesh stays out of our water
-    const bool warp =
-        bucket_id == (int)jak3::BucketId::GENERIC_WARP && m_enhanced_post &&
-        !bucket_is_empty(dma, m_render_state.next_bucket) &&
-        m_enhanced_post->begin_warp(m_render_state.render_fb, m_render_state.render_fb_w,
-                                    m_render_state.render_fb_h);
+    bool warp = false;
+    if (bucket_id == (int)jak3::BucketId::GENERIC_WARP && m_enhanced_post &&
+        !bucket_is_empty(dma, m_render_state.next_bucket)) {
+      auto* mesh = static_cast<Warp*>(renderer.get());
+      mesh->before_draws([&, mesh] {
+        warp = mesh->is_flat(g_enhanced_camera.rot[1]) &&
+               m_enhanced_post->begin_warp(m_render_state.render_fb, m_render_state.render_fb_w,
+                                           m_render_state.render_fb_h);
+      });
+    }
     renderer->render(dma, &m_render_state, bucket_prof);
     if (warp) {
-      m_enhanced_post->end_warp(
-          m_render_state.render_fb, m_render_state.render_fb_w, m_render_state.render_fb_h,
-          static_cast<Warp*>(renderer.get())->drew_flat(g_enhanced_camera.rot[1]));
+      m_enhanced_post->end_warp(m_render_state.render_fb, m_render_state.render_fb_w,
+                                m_render_state.render_fb_h);
     }
     if (ocean) {
-      m_enhanced_post->end_ocean(m_render_state.render_fb, m_render_state.render_fb_w,
-                                 m_render_state.render_fb_h, &m_render_state);
+      m_enhanced_post->end_ocean(&m_render_state);
     }
     // (and right after them, before the warp buckets bend the picture)
     if (bucket_id == (int)jak3::BucketId::GENERIC_SPRITE_3 && m_enhanced_post) {

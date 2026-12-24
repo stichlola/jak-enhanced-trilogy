@@ -9,7 +9,9 @@
 class Shader {
  public:
   static constexpr char shader_folder[] = "game/graphics/opengl_renderer/shaders/";
-  Shader(const std::string& shader_name, GameVersion version);
+  // `folder`: its .vert/.frag from there instead of the game's shaders (test switch
+  // JAK_ENHANCED_COMPOSITE_REF)
+  Shader(const std::string& shader_name, GameVersion version, const std::string& folder = "");
   Shader() = default;
   void activate() const;
   bool okay() const { return m_is_okay; }
@@ -30,6 +32,8 @@ class Shader {
   // takes the values its uniforms have in `src` now; the matching list is made once per program
   // pair. Leaves this program bound.
   void copy_uniforms_from(const Shader& src) const;
+  // ...and what only a test turns on, left out of it (constants, 0): enh_composite_dry and _wet
+  const std::vector<std::string>& test_only() const { return m_test_only; }
   static std::string vert_file(const std::string& shader_name);
 
  private:
@@ -40,6 +44,7 @@ class Shader {
   };
   mutable std::vector<CopiedUniform> m_copy;
   mutable u64 m_copy_src = 0, m_copy_dst = 0;
+  std::vector<std::string> m_test_only;
   struct TuneUniform {
     int loc = -1;
     unsigned type = 0;

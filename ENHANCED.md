@@ -535,6 +535,81 @@ samplers). Cost probe: tuning `"debug": {"composite_probe": 1}` (each new value 
 boot keeps it off) times the composite with each `JAK_ENHANCED_COMPOSITE_OFF` group zeroed in turn,
 `JAK_ENHANCED_COMPOSITE_SLOT` seconds a slot (default 3).
 
+The composite a third faster, the same picture (2026-12-24). NVIDIA's processors run several groups of 32
+pixels at a time to fill the waits for the textures; two limits decide how many, and the composite was past
+both. Registers: a pixel gets what the program's busiest line needs, used or not, and from 169 on two groups
+run instead of three. `enh_composite_dry` and `enh_composite_wet` stood at 255 only for the debug views that
+return halfway down `main()` and two maps no setting turns on. `Shader.cpp` now makes constants (0) in these
+two of whatever only a test turns on, by its name (`tune_*_dbg`, `_debug`, `_view`, `_split`, `_ab`; and
+`ao_debug`, `normal_debug`, `cloud_pass`, `shadow_mid_on`, `probe_grid`): both are at 168. While one of them
+is on, the whole `enh_composite` draws the frame, as with `post.dry_composite` 0, and the log says which. A
+new test switch with such a name is left out by itself. Memory: what finds no register goes to memory, and so
+does any array read by a loop's index; past 1024 bytes a pixel fewer groups run, even at 168 registers. One
+`ivec2[4]` in `ao_upsample` was enough: 11.0 -> 8.0 ms without it. Land and water together at 2560x1600, the
+same captured frames, VRS on, RTX 5070 Laptop on mains: the Hip Hog's door at 22h 11.9 -> 8.1 ms, in a
+thunderstorm 15.9 -> 10.8, Haven's port 12.2 -> 8.2. `scripts/enhanced/shader_regs.py` reads both numbers from
+the driver's shader cache: worth a look after a change to `enh_composite.frag`, a program can cross either
+limit by one variable.
+
+And work that added nothing, taken out of every pixel, the picture still the same. One vehicle with its
+headlights on had the whole screen walk up to 48 cells of air for the dust in its beams, and take 10 steps for
+the beams: now only where the eye's ray passes inside the cone (`ray_in_beam`), and the light on the surfaces
+only inside it. The dark nights' exposure (20 points of the frame, one value for all the pixels) is worked out
+once, in the vertex shader, as the white balance. The Hip Hog's door at 22h with one vehicle near, on battery:
+the land's program 13.7 -> 10.6 ms, as much as without the vehicle.
+
+To set a changed composite against an older one in one run: `JAK_ENHANCED_COMPOSITE_REF=<a folder with that
+release's enh_composite.frag and .vert>` builds its two programs too, just as the files are, and the tuning's
+`"debug": {"composite_ref": n}` picks: 1 they draw the frame, 0 the current ones again (whole-frame timings,
+old/new/old/new), 2 they draw every other frame (`cmp-new`, `cmp-ref` in the log's passes: the clocks of a
+laptop drift, two runs don't compare), each new n from 10 both draw the same frame and the log says how many
+pixels differ and by how much (`JAK_ENHANCED_DUMP_DIR` gets a picture of where).
+
+Rain and wet metal, work done before knowing it showed (2026-12-24). A rain streak's walk crosses about 40
+cells and read the gusts' noise in each before testing whether the eye's ray meets that cell's column: the
+two cheap tests come first now, the noise only for the few streaks that are hit, the rain the same bit for
+bit. The sun's shadow in the metals' and glossy things' highlight (28 reads) is taken only where the highlight
+shows; the wet ground's ripples, splashes and roughness only within the distance they show at. Jak II at
+2560x1600, VRS on, mains, frames of the two shaders in turn in one run: a storm at 22h 10.57 -> 10.15 ms, wet
+ground at noon 8.99 -> 8.65, at night 10.41 -> 9.99. Of 4.1 million pixels 167 round to the next of the
+screen's 255 steps. Tried without gain: the textures of a loop read all at once instead of one after the
+other (within 1%), `#pragma optionNV(unroll none)` (5-14% slower).
+
+Full-screen copies only where they serve (2026-12-24). At 2560x1600 a copy of the frame's depth takes
+0.06-0.12 ms, and a frame makes several. The warp bucket's two (the picture and the depth before a swimmer's
+ripples, to keep their mesh out of the water: `begin_warp`) were made whenever that bucket held anything and
+thrown away when it wasn't ripples: Haven's Hip Hog has a shimmering thing in view every frame, 0.2 ms for
+nothing. The bucket's vertices are known before it draws, so the copies are made then, and only for ripples
+(`Generic2::is_flat`, `Warp::before_draws`). The near sea's depth, for the reflections, was drawn into the
+frame's own buffer, copied out, and the frame's put back from a third copy: it is drawn straight into the
+copy of the scene's depth now, two copies instead of three (0.1 ms of every frame: the sea's bucket draws at
+the Hip Hog too, with not a pixel of it in view). Checked by drawing the sea both ways in one frame, in the
+water of Jak 3's harbour with up to 3.9 million pixels of it: the same depth on every one, and the ripples as
+they were. Not checked: the game's MSAA above 1, where the sea used to be tested against each sample.
+
+The water's program on the water's pixels only (2026-12-24, `post.land_mark` 1). The composite's second
+program (`enh_composite_wet`) ran on the whole screen and threw away what isn't water. The first one now marks
+the pixels it draws in the frame's stencil, and the second runs on the others (`LandMark`). Its cost at
+2560x1600, mains, on/off/on/off in one run: Haven's Hip Hog at 22h, no water in view, 0.24 -> 0.01 ms; the
+harbour at 22h 1.06 -> 0.65; Jak 3's harbour at noon 1.24 -> 0.80; Sandover at noon 0.77 -> 0.27; the whole
+post 0.3-0.8 ms less. The same picture, not a pixel apart in the three games, by day, by night, in the rain and
+from the water. Any card can do it. Tried first: the tiles without water given the shading rate "no
+invocations" (NVIDIA's cards only). Finding them takes two more depth reads a pixel, 0.13 ms, and a harbour's
+tiles nearly all hold some water: nothing gained there.
+
+Weather that no longer shows (2026-12-24). Rain, dust and snow lose the same share of what is left every
+frame, so they never get to 0: for three and a half minutes after a shower its streaks, splashes and sparkles
+(and the dust's march, the snowflakes) ran on with weights down to 1e-38. Under 1e-5, half a minute after the
+rain, they are skipped (WEATHER_SEEN). The composite of captured frames at 2560x1600, VRS on, mains: Spargus
+drying at noon 13.0 -> 11.2 ms, Haven's port drying at 22h 7.6 -> 6.5, the slums 7.7 -> 6.6. In eleven such
+frames three pixels move, by at most 0.016 of one of the screen's 255 steps, in the running games none.
+
+Left as they are after a shower, because they change the picture: `full_day` (no torch shadows in full
+daylight) asks for a rain of exactly 0 too, so by day the torches' shadows stay for those three and a half
+minutes and then go in one frame. And the wet ground's reflections, the largest part of a drying street (2.6
+ms in Spargus at noon, 1.4 at the Hip Hog): a walk of 12 tiles where they are faint (under 2 %), as the damp
+streets take, moved up to 30,000 pixels by more than a step.
+
 VRS rebuilt by the TAA (2026-12-22, `post.vrs_recon` 1; the menu's VRS switch, saved as `vrs_taa`, is on by
 default again). A coarse fragment used to shade the middle of its 2 or 4 pixels and give all of them that color:
 2-pixel cells on flat fine ground (Haven's port paving, the Hip Hog's paving), which no rate mask removed

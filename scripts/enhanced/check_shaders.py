@@ -32,6 +32,10 @@ VARIANTS = {
     "enh_composite_dry": ("enh_composite", "ENH_NO_WATER"),
     "enh_composite_wet": ("enh_composite", "ENH_WET_ONLY"),
 }
+# (what only a test turns on, a constant in the two that draw the picture: Shader.cpp's pattern)
+TEST_ONLY_IN = {"enh_composite_dry", "enh_composite_wet"}
+TEST_ONLY = (r"\nuniform (float|int|vec4) (tune_\w+_(?:dbg|debug|view|split|ab)|ao_debug|normal_debug|"
+             r"cloud_pass|shadow_mid_on|probe_grid)(?: = 0\.0)?;")
 # the samplers a stage may have: 32 / 32 on Mesa, but GL 4.3 only promises 16 for a vertex shader
 MAX_SAMPLERS = {".frag": 32, ".vert": 16, ".comp": 16}
 SHOW_SAMPLERS = 24  # (a count worth a line even when it passes)
@@ -87,6 +91,9 @@ def check_limits():
     if ours != theirs or any(f'"{v}"' not in text for v in VARIANTS):
         bad += 1
         print(f"== Shader.cpp builds other variants than VARIANTS here: {sorted(ours ^ theirs)}")
+    if TEST_ONLY.replace("\\", "\\\\") not in re.sub(r'"\s*\n\s*"', "", text):
+        bad += 1
+        print("== Shader.cpp's test_only pattern isn't TEST_ONLY here")
     return bad
 
 
@@ -156,6 +163,8 @@ def main():
             if define:
                 first, _, rest = frag.partition("\n")
                 frag = f"{first}\n#define {define} 1\n{rest}"
+            if name in TEST_ONLY_IN:
+                frag = re.sub(TEST_ONLY, r"\nconst \1 \2 = \1(0);", frag)
             v, f = Path(tmp) / f"{name}.vert", Path(tmp) / f"{name}.frag"
             v.write_text(vert, encoding="utf-8")
             f.write_text(frag, encoding="utf-8")

@@ -280,6 +280,9 @@ uniform float city_glow;        // a lit city at night (0..1): its glow on the l
 uniform float city_windows;     // Haven at night (0..1): its far walls take made-up lit windows
 uniform float pale_ground;      // 1 in Haven's slums (pale flagstones): the night's pale-ground press
 uniform vec4 weather;           // rain, dust (0..1), time (s), wet ground (0..1)
+// (cost: rain, dust and snow die away for minutes, never quite to 0. Under this none of them shows,
+// a hundredth of a step of the picture; their streaks, splashes and streamers ran on unseen)
+const float WEATHER_SEEN = 1e-5;
 uniform float lens_drops;       // raindrops on the lens in a downpour (0 = off)
 uniform float chroma;           // colors split at the screen's edges: a hit, Dark Jak (0..1)
 uniform float dawn_fog;         // the morning's low fog
@@ -588,6 +591,7 @@ void vrs_shade_px() {
 #define fwidth(v) (abs(dFdx(v)) + abs(dFdy(v)))
 flat in float flare_vis;     // (enh_composite.vert: once a frame)
 flat in vec3 white_balance;
+flat in float night_exposure;
 out vec4 color;
 float pale_w = 0.0;  // the night's pale ground: how much it's pressed down at the end
 
@@ -2814,10 +2818,7 @@ float rain_grid(vec3 o, vec3 d, float near, float far, float cell, float px, flo
       break;
     }
     float h = hash1(c + seed);
-    // gusts: denser and sparser sheets of rain drifting with the wind
-    vec2 cw = c * cell;
-    float gust = 0.55 + 0.45 * smoothstep(-0.3, 0.4, gnoise(cw * 0.06 - dust_wind.xy * t_rain * 0.25));
-    if (h < 0.92 * gust) {
+    if (h < 0.92) {
       // the column, somewhere in the cell
       vec2 col = (c + 0.15 + 0.7 * vec2(fract(h * 13.7), fract(h * 71.3))) * cell;
       float tc = dot(col - o.xz, dh) / (hl * hl);  // closest along the ray
@@ -2826,7 +2827,10 @@ float rain_grid(vec3 o, vec3 d, float near, float far, float cell, float px, flo
         float foot = tc * px;           // a pixel's size there (m)
         float width = max(0.002, foot * 0.7);
         float line = 1.0 - smoothstep(0.0, width, miss);
-        if (line > 0.0) {
+        // gusts: denser and sparser sheets of rain drifting with the wind (their noise read last: a
+        // ray crosses some 40 cells and meets the column of one or two)
+        if (line > 0.0 && h < 0.92 * (0.55 + 0.45 * smoothstep(-0.3, 0.4, gnoise(c * cell * 0.06 -
+                                                                 dust_wind.xy * t_rain * 0.25)))) {
           // drops every 1.5 m down the column, falling 9 m/s, each 0.4 m long (motion blur)
           float y = o.y + d.y * tc;
           float v = fract((y + t_rain * 9.0) / 1.5 + fract(h * 37.1));
@@ -2993,7 +2997,26 @@ float mote_grid(vec3 o, vec3 d, float near, float far, float cell, float px, flo
   return sum;
 }
 
+// whether the eye's ray passes inside headlight i's cone (its cosine) before `far`: where it doesn't,
+// the beam's steps and the dust's walk through the air all add nothing
+bool ray_in_beam(vec3 dir, float far, int i, float cosine) {
+  vec3 s = spot_pos[i].xyz;
+  float a = dot(dir, spot_dir[i].xyz), b = -dot(s, spot_dir[i].xyz);
+  float m = dot(dir, s), s2 = dot(s, s), k2 = cosine * cosine;
+  // (the point at t: a t + b along the beam, sqrt(t t - 2 t m + s2) from the lamp. Deepest in the
+  // cone at the ends or at the parabola's top between them)
+  float A = a * a - k2;
+  float top = A < 0.0 ? clamp(-(a * b + k2 * m) / A, 0.0, far) : 0.0;
+  vec3 t = vec3(0.0, top, far);
+  return any(greaterThan(a * t + b, cosine * sqrt(max(t * t - 2.0 * t * m + s2, 0.0))));
+}
+
 float beam_motes(vec3 ray_view, float scene_z, float px) {
+  // (a mote shows inside the first two lamps' cones alone, 0.4 m and more from them, a few cm off the ray)
+  float reach = 23.0 * 4096.0;
+  if (!ray_in_beam(ray_view, reach, 0, 0.8) && !(spot_count > 1 && ray_in_beam(ray_view, reach, 1, 0.8))) {
+    return 0.0;
+  }
   vec3 d = world_dir(ray_view);
   vec3 o = cam_pos / 4096.0;
   float far = scene_z > 0.0 ? scene_z / 4096.0 / max(ray_view.z, 1e-3) : 1e4;
@@ -3325,14 +3348,17 @@ vec3 fxaa_at(vec2 uv) {
 // the occlusion and the characters' sun shadows, made at half the resolution a side: of the four
 // texels around, those at this pixel's depth (plain bilinear blurred them across the edges of
 // grass blades and pebbles, and the TAA's jitter moved those edges each frame: they flickered)
-// (the four texels and their weights, kept for sun_half_upsample: its picture has the same size)
-ivec2 up_ic[4];
+// (the first texel and the weights, kept for sun_half_upsample: its picture has the same size. Not
+// the four of them: an array read by a loop's index goes to memory, and past 1024 bytes of it a
+// pixel NVIDIA runs fewer pixels at once: the land's program 11.0 -> 8.0 ms at 2560x1600 without it)
+ivec2 up_i0;
 vec4 up_w = vec4(0.25);
 float ao_upsample(vec2 uv, float zc) {
   vec2 size = vec2(textureSize(tex_T2, 0));
   vec2 g = uv * size - 0.5;
   ivec2 i0 = ivec2(floor(g));
   vec2 f = g - vec2(i0);
+  up_i0 = i0;
   if (zc <= 0.0) {
     return texture(tex_T2, uv).r;
   }
@@ -3348,7 +3374,6 @@ float ao_upsample(vec2 uv, float zc) {
     float w = (bw + 1e-3) / (1.0 + dz * dz * 16.0);
     sum += texelFetch(tex_T2, ic, 0).r * w;
     wsum += w;
-    up_ic[k] = ic;
     up_w[k] = w;
   }
   up_w /= wsum;
@@ -3361,8 +3386,10 @@ float ao_upsample(vec2 uv, float zc) {
 uniform float sun_half_on;
 uniform sampler2D tex_T34;
 vec3 sun_half_upsample() {
-  return texelFetch(tex_T34, up_ic[0], 0).rgb * up_w.x + texelFetch(tex_T34, up_ic[1], 0).rgb * up_w.y +
-         texelFetch(tex_T34, up_ic[2], 0).rgb * up_w.z + texelFetch(tex_T34, up_ic[3], 0).rgb * up_w.w;
+  ivec2 top = textureSize(tex_T34, 0) - 1;
+  ivec2 a = clamp(up_i0, ivec2(0), top), b = clamp(up_i0 + 1, ivec2(0), top);
+  return texelFetch(tex_T34, a, 0).rgb * up_w.x + texelFetch(tex_T34, ivec2(b.x, a.y), 0).rgb * up_w.y +
+         texelFetch(tex_T34, ivec2(a.x, b.y), 0).rgb * up_w.z + texelFetch(tex_T34, b, 0).rgb * up_w.w;
 }
 
 // the terrain's pictures without their repeats showing (Inigo Quilez's "texture repetition" 3): a
@@ -5585,15 +5612,7 @@ void composite_unused() {
       float w = upf * (1.0 - pool) * smoothstep(0.1, 0.45, dk) * min(tune_night_pale, 1.0) * pale_ground;
       pale_w = w;
     }
-    float seen = 0.0;
-    for (int j = 0; j < 4; j++) {
-      for (int i = 0; i < 5; i++) {
-        float sl = luma(texture(tex_T0, vec2((float(i) + 0.5) / 5.0, (float(j) + 0.5) / 4.0)).rgb);
-        seen += mix(sl * (1.0 - 0.9 * night_dark.x), sl, smoothstep(0.4, 0.85, sl));
-      }
-    }
-    seen /= 20.0;
-    exposure = clamp(0.05 / max(seen, 1e-3), 1.0, 1.0 + 1.2 * night_dark.x);
+    exposure = night_exposure;  // (the same for every pixel: worked out once, in the vertex shader)
   }
 
   // (the eyes adapt to the dark, not to the lights below: on those they burned the ground white)
@@ -5637,6 +5656,9 @@ void composite_unused() {
       vec3 l = tl / max(d, 1.0);
       float facing = dot(-l, spot_dir[i].xyz);
       float dm = d / 4096.0;
+      if (facing <= 0.4 || dm >= 100.0) {
+        continue;  // (outside its cone, past its reach: nothing to add)
+      }
       float ndl = clamp(dot(nn, l) * 0.85 + 0.15, 0.0, 1.0);
       float cone = smoothstep(0.74, 0.95, facing) + 0.12 * smoothstep(0.4, 0.8, facing);
       // gentler in the first meters (the ground under the lamps would burn white)
@@ -6016,39 +6038,44 @@ void composite_unused() {
       // (a reflection that found nothing it can trust: less of it, the surface's own color shows;
       // was a smeared copy of whatever stood in front, or the flat fog color on walls facing us)
       fade *= mix(REFL_MISS_KEEP, 1.0, refl_conf);
-      // the sun's highlight, where the sun reaches
+      // the sun's highlight, where the sun reaches (its shadow, 28 reads, only where one shows:
+      // elsewhere it is under a fifth of a step of the screen's 255)
+      float sr = max(dot(r, sun_dir.xyz), 0.0);
+      float glint = mat == 1 ? (mfine == 1 ? pow(sr, 6.0) * 0.25
+                                           : (mfine == 2 ? pow(sr, 120.0) * 0.7 + pow(sr, 20.0) * 0.06
+                                                         : pow(sr, 64.0) * 2.0 + pow(sr, 12.0) * 0.45))
+                             : (mfine == 1 ? pow(sr, 150.0) : pow(sr, 300.0) * 2.0);
       float sunlit = 0.0;
-      if (sun_dir.w > 0.0 && dot(nn, sun_dir.xyz) > 0.0) {
+      if (glint > 0.0002 && sun_dir.w > 0.0 && dot(nn, sun_dir.xyz) > 0.0) {
         sunlit = 1.0;
         if (shadow_strength > 0.0) {
           sunlit -= sun_shadow(view_to_world * (p + nn * (0.08 * 4096.0 + z * 0.002)) + cam_pos);
         }
         sunlit *= ao;
       }
-      float sr = max(dot(r, sun_dir.xyz), 0.0);
       float lum = max(dot(c, vec3(0.3, 0.59, 0.11)), 0.02);
       if (mat == 1 && mfine == 1) {
         // rust: only a dull, wide sheen in its own color
-        c += c * (clamp(c / lum, 0.0, 2.0) * 0.5 + 0.5) * pow(sr, 6.0) * 0.25 * sunlit * mk;
+        c += c * (clamp(c / lum, 0.0, 2.0) * 0.5 + 0.5) * glint * sunlit * mk;
       } else if (mat == 1 && mfine == 2) {
         // paint: a coat over the color: the surroundings only at grazing angles, untinted
         float f = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
         c = mix(c, refl, clamp(f * 0.5 + 0.05, 0.0, 1.0) * mk * fade);
-        c += vec3(1.0, 0.97, 0.92) * (pow(sr, 120.0) * 0.7 + pow(sr, 20.0) * 0.06) * sunlit * mk;
+        c += vec3(1.0, 0.97, 0.92) * glint * sunlit * mk;
       } else if (mat == 1) {
         vec3 tint = clamp(c / lum, 0.0, 2.0) * 0.5 + 0.5;
         float f = 0.5 + 0.5 * pow(1.0 - facing, 5.0);
         c = mix(c, refl * tint * (0.5 + lum), f * 0.55 * mk * fade);
-        c += c * tint * (pow(sr, 64.0) * 2.0 + pow(sr, 12.0) * 0.45) * sunlit * mk;
+        c += c * tint * glint * sunlit * mk;
       } else if (mfine == 1) {
         // tile: glazed, softer than glass
         float f = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
         c = mix(c, refl, clamp(f * 0.35 + 0.03, 0.0, 1.0) * mk * fade);
-        c += vec3(1.0, 0.95, 0.85) * pow(sr, 150.0) * sunlit * mk;
+        c += vec3(1.0, 0.95, 0.85) * glint * sunlit * mk;
       } else {
         float f = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
         c = mix(c, refl, clamp(f * 0.45 + 0.06, 0.0, 1.0) * mk * fade);
-        c += vec3(1.0, 0.95, 0.85) * pow(sr, 300.0) * 2.0 * sunlit * mk;
+        c += vec3(1.0, 0.95, 0.85) * glint * sunlit * mk;
       }
       if (abs(tune_hiz_dbg - 4.0) < 0.5) {
         c = vec3(refl_conf);  // (test: how far the reflection is trusted, black = not at all)
@@ -6133,12 +6160,13 @@ void composite_unused() {
     // (a damp dark rim around a drying puddle)
     float rim = smoothstep(-0.2 - spread, -0.12 - spread, pd) * wet_flat * water * (1.0 - puddle) * rain_wet;
     c *= 1.0 - 0.25 * puddle * wet - 0.3 * max(wet - soaked, 0.0) - 0.15 * max(rim - soaked, 0.0);
-    vec2 rip = weather.x > 0.0 ? rain_ripples(ww.xz, weather.z) * weather.x * rain_wet *
+    vec2 rip = weather.x > WEATHER_SEEN && z < 20.0 * 4096.0 ? rain_ripples(ww.xz, weather.z) * weather.x * rain_wet *
                                      (1.0 - smoothstep(8.0 * 4096.0, 20.0 * 4096.0, z))
                                : vec2(0.0);
     // outside the puddles the wet ground is rough: a fine noise breaks its reflection up
-    vec2 rough = vec2(gnoise(ww.xz * 9.0), gnoise(ww.xz * 9.0 + 5.3)) * (1.0 - puddle) *
-                 (1.0 - smoothstep(10.0 * 4096.0, 30.0 * 4096.0, z));
+    vec2 rough = z < 30.0 * 4096.0 ? vec2(gnoise(ww.xz * 9.0), gnoise(ww.xz * 9.0 + 5.3)) * (1.0 - puddle) *
+                                         (1.0 - smoothstep(10.0 * 4096.0, 30.0 * 4096.0, z))
+                                   : vec2(0.0);
     float tw = weather.z;
     vec2 wave = puddle > 0.0 ? vec2(gnoise(ww.xz * 2.2 + vec2(tw * 0.35, tw * 0.2)),
                                     gnoise(ww.xz * 2.2 + vec2(5.0 - tw * 0.25, tw * 0.3))) * 0.07 +
@@ -6281,7 +6309,7 @@ void composite_unused() {
       }
     }
     // splashes: drops hitting the ground, each a bright crown spreading for a tenth of a second
-    if (weather.x > 0.0 && z < 15.0 * 4096.0) {
+    if (weather.x * rain_wet > WEATHER_SEEN && z < 15.0 * 4096.0) {
       float spl = 0.0;
       for (int k = 0; k < 4; k++) {
         float cs = k == 0 ? 0.3 : 0.45;
@@ -6301,7 +6329,7 @@ void composite_unused() {
       c += (fog_color * 0.5 + 0.22) * spl * fade * weather.x * rain_wet * 0.55;
     }
     // further out: the drops as sparkles about a pixel big, on what faces up, out to 350 m
-    if (weather.x > 0.0 && z > 6.0 * 4096.0 && z < 350.0 * 4096.0) {
+    if (weather.x * rain_wet > WEATHER_SEEN && z > 6.0 * 4096.0 && z < 350.0 * 4096.0 && dot(wet_n, up_view) > 0.7) {
       float spk = rain_sparkles(ww.xz, weather.z, z / 4096.0 * pixel_rad);
       float fade = smoothstep(6.0 * 4096.0, 15.0 * 4096.0, z) *
                    (1.0 - smoothstep(220.0 * 4096.0, 350.0 * 4096.0, z)) *
@@ -6745,7 +6773,7 @@ void composite_unused() {
   // (how much of the pixel the sandstorm's dust hides: the material relights below are the surface's,
   // not the dust's; on the veil they made the storm's rocks chalk white)
   float dust_veil = 0.0;
-  if (weather.y > 0.0) {
+  if (weather.y > WEATHER_SEEN) {
     float dust = weather.y;
     float daylight = clamp(sky_sun.w * 2.5, 0.0, 1.0) * (1.0 - clouds.w) + 0.15;
     vec3 sand = mix(vec3(0.8, 0.63, 0.42) * (0.3 + 0.8 * daylight), fog_color, 0.25);
@@ -7023,6 +7051,9 @@ void composite_unused() {
     float beam = 0.0;
     float jit = fract(52.9829189 * fract(dot(noise_px(), vec2(0.06711056, 0.00583715))));
     for (int i = 0; i < spot_count; i++) {
+      if (!ray_in_beam(ray, tmax, i, 0.855)) {
+        continue;
+      }
       for (int k = 0; k < 10; k++) {
         float t = tmax * (float(k) + jit) / 10.0;
         vec3 q = ray * t - spot_pos[i].xyz;
@@ -7132,7 +7163,7 @@ void composite_unused() {
   }
 
   // rain streaks in front of everything, lit by the sky and by the lights around (the bloom)
-  if (weather.x > 0.0) {
+  if (weather.x > WEATHER_SEEN) {
     float streaks = rain_drops(ray, z, pixel_rad) * (1.0 + 0.9 * weather2.x);
     if (streaks > 0.0) {
       vec3 glow = texture(tex_T1, tex_coord).rgb;
@@ -7144,7 +7175,7 @@ void composite_unused() {
   }
 
   // snowflakes in front of everything, white, a little dimmer in dim light
-  if (snow_heat.x > 0.0) {
+  if (snow_heat.x > WEATHER_SEEN) {
     float flakes = snow_flakes(ray, z, pixel_rad);
     if (flakes > 0.0) {
       vec3 white = vec3(0.92, 0.95, 1.0) * (0.55 + 0.45 * smoothstep(0.05, 0.5, luma(fog_color))) +
