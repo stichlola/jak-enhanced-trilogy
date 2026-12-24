@@ -3439,16 +3439,17 @@ float flare_ghost(vec2 at, float aspect, float rad) {
 
 // snow in the sun, by the game's own picture: a near white with no warmth. Jak 1's snow lost its look
 // by day to three rules made for other things: the flames', the lawns', the highlights' roll-off
-// (tune_water_dbg 86: off, test)
+// (Jak 1 only: the other games have no snow of their own, and pale walls in the sun are as white.
+// tune_water_dbg 86: off, test)
 float snow_white(vec3 game) {
-  return abs(tune_water_dbg - 86.0) < 0.5 ? 0.0
+  return water_unify > 0.5 || abs(tune_water_dbg - 86.0) < 0.5 ? 0.0
       : smoothstep(0.58, 0.74, min(game.r, min(game.g, game.b))) *
             smoothstep(0.86, 0.94, game.b / max(game.r, 1e-3));
 }
 // ...and as white as a flame's core, where what glows around it (the bloom) isn't warm
 float snow_glare(vec3 game) {
   float white = min(game.r, min(game.g, game.b));
-  if (white < 0.86 || abs(tune_water_dbg - 86.0) < 0.5) {
+  if (water_unify > 0.5 || white < 0.86 || abs(tune_water_dbg - 86.0) < 0.5) {
     return 0.0;
   }
   vec3 glow = textureLod(tex_T1, tex_coord, 0.0).rgb;
@@ -4455,9 +4456,10 @@ void composite_unused() {
         }
       }
     }
-    // (and those last rows' ray lands on the game's own horizon, a dark pixel: the sky's color)
+    // (and those last rows' ray lands on the game's own horizon, a dark pixel: the sky's color, as much
+    // as the sky shown is ours. Not a test of clouds.x in the if: it cost the water's program registers)
     if (water_unify > 0.5 && abs(tune_water_dbg - 88.0) > 0.5) {
-      refl = mix(refl, env_sky, (1.0 - smoothstep(0.002, 0.005, -dot(vdir, up_view))) * (1.0 - clouds.w));
+      refl = mix(refl, env_sky, (1.0 - smoothstep(0.002, 0.005, -dot(vdir, up_view))) * min(clouds.x, 1.0) * (1.0 - clouds.w));
     }
     vec3 ssr = refl;
     float ssr_hit = 0.0;
@@ -4638,10 +4640,10 @@ void composite_unused() {
     // turquoise is the look there, and a sea that mirrors the pale low sky in full goes milky a
     // few meters out. What the traced ray finds, rocks, the shore, an island, mirrors in full.
     // tune_water_dbg 82: the sky in full too, test)
-    // (dusk, not w_dusk: a value kept from up there to here takes a register from every pixel of the
-    // water's program, and on NVIDIA one too many costs it a third of its speed)
+    // (w_dusk worked out again: a value kept from up there to here takes a register from every pixel of
+    // the water's program, and on NVIDIA one too many costs it a third of its speed)
     float rsky = abs(tune_water_dbg - 82.0) < 0.5 ? 1.0
-        : mix(mix(WATER_GAME_SKY, WATER_DUSK_SKY, abs(tune_water_dbg - 89.0) < 0.5 ? 0.0 : dusk), 1.0, w_unify);
+        : mix(mix(WATER_GAME_SKY, WATER_DUSK_SKY, abs(tune_water_dbg - 89.0) < 0.5 ? 0.0 : dusk * (1.0 - clouds.w)), 1.0, w_unify);
     wc = rt_mode == 3 ? refl : mix(wc, refl, rw * rws * mix(rsky, 1.0, ssr_hit));
     if (abs(tune_water_dbg - 3.0) < 0.5) {
       wc = body;  // (test: no reflection)
