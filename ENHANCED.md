@@ -564,6 +564,16 @@ old/new/old/new), 2 they draw every other frame (`cmp-new`, `cmp-ref` in the log
 laptop drift, two runs don't compare), each new n from 10 both draw the same frame and the log says how many
 pixels differ and by how much (`JAK_ENHANCED_DUMP_DIR` gets a picture of where).
 
+Rain and wet metal, work done before knowing it showed (2026-12-24). A rain streak's walk crosses about 40
+cells and read the gusts' noise in each before testing whether the eye's ray meets that cell's column: the
+two cheap tests come first now, the noise only for the few streaks that are hit, the rain the same bit for
+bit. The sun's shadow in the metals' and glossy things' highlight (28 reads) is taken only where the highlight
+shows; the wet ground's ripples, splashes and roughness only within the distance they show at. Jak II at
+2560x1600, VRS on, mains, frames of the two shaders in turn in one run: a storm at 22h 10.57 -> 10.15 ms, wet
+ground at noon 8.99 -> 8.65, at night 10.41 -> 9.99. Of 4.1 million pixels 167 round to the next of the
+screen's 255 steps. Tried without gain: the textures of a loop read all at once instead of one after the
+other (within 1%), `#pragma optionNV(unroll none)` (5-14% slower).
+
 VRS rebuilt by the TAA (2026-12-22, `post.vrs_recon` 1; the menu's VRS switch, saved as `vrs_taa`, is on by
 default again). A coarse fragment used to shade the middle of its 2 or 4 pixels and give all of them that color:
 2-pixel cells on flat fine ground (Haven's port paving, the Hip Hog's paving), which no rate mask removed

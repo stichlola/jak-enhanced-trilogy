@@ -2789,10 +2789,7 @@ float rain_grid(vec3 o, vec3 d, float near, float far, float cell, float px, flo
       break;
     }
     float h = hash1(c + seed);
-    // gusts: denser and sparser sheets of rain drifting with the wind
-    vec2 cw = c * cell;
-    float gust = 0.55 + 0.45 * smoothstep(-0.3, 0.4, gnoise(cw * 0.06 - dust_wind.xy * t_rain * 0.25));
-    if (h < 0.92 * gust) {
+    if (h < 0.92) {
       // the column, somewhere in the cell
       vec2 col = (c + 0.15 + 0.7 * vec2(fract(h * 13.7), fract(h * 71.3))) * cell;
       float tc = dot(col - o.xz, dh) / (hl * hl);  // closest along the ray
@@ -2801,7 +2798,10 @@ float rain_grid(vec3 o, vec3 d, float near, float far, float cell, float px, flo
         float foot = tc * px;           // a pixel's size there (m)
         float width = max(0.002, foot * 0.7);
         float line = 1.0 - smoothstep(0.0, width, miss);
-        if (line > 0.0) {
+        // gusts: denser and sparser sheets of rain drifting with the wind (their noise read last: a
+        // ray crosses some 40 cells and meets the column of one or two)
+        if (line > 0.0 && h < 0.92 * (0.55 + 0.45 * smoothstep(-0.3, 0.4, gnoise(c * cell * 0.06 -
+                                                                 dust_wind.xy * t_rain * 0.25)))) {
           // drops every 1.5 m down the column, falling 9 m/s, each 0.4 m long (motion blur)
           float y = o.y + d.y * tc;
           float v = fract((y + t_rain * 9.0) / 1.5 + fract(h * 37.1));
@@ -6009,39 +6009,44 @@ void composite_unused() {
       // (a reflection that found nothing it can trust: less of it, the surface's own color shows;
       // was a smeared copy of whatever stood in front, or the flat fog color on walls facing us)
       fade *= mix(REFL_MISS_KEEP, 1.0, refl_conf);
-      // the sun's highlight, where the sun reaches
+      // the sun's highlight, where the sun reaches (its shadow, 28 reads, only where one shows:
+      // elsewhere it is under a fifth of a step of the screen's 255)
+      float sr = max(dot(r, sun_dir.xyz), 0.0);
+      float glint = mat == 1 ? (mfine == 1 ? pow(sr, 6.0) * 0.25
+                                           : (mfine == 2 ? pow(sr, 120.0) * 0.7 + pow(sr, 20.0) * 0.06
+                                                         : pow(sr, 64.0) * 2.0 + pow(sr, 12.0) * 0.45))
+                             : (mfine == 1 ? pow(sr, 150.0) : pow(sr, 300.0) * 2.0);
       float sunlit = 0.0;
-      if (sun_dir.w > 0.0 && dot(nn, sun_dir.xyz) > 0.0) {
+      if (glint > 0.0002 && sun_dir.w > 0.0 && dot(nn, sun_dir.xyz) > 0.0) {
         sunlit = 1.0;
         if (shadow_strength > 0.0) {
           sunlit -= sun_shadow(view_to_world * (p + nn * (0.08 * 4096.0 + z * 0.002)) + cam_pos);
         }
         sunlit *= ao;
       }
-      float sr = max(dot(r, sun_dir.xyz), 0.0);
       float lum = max(dot(c, vec3(0.3, 0.59, 0.11)), 0.02);
       if (mat == 1 && mfine == 1) {
         // rust: only a dull, wide sheen in its own color
-        c += c * (clamp(c / lum, 0.0, 2.0) * 0.5 + 0.5) * pow(sr, 6.0) * 0.25 * sunlit * mk;
+        c += c * (clamp(c / lum, 0.0, 2.0) * 0.5 + 0.5) * glint * sunlit * mk;
       } else if (mat == 1 && mfine == 2) {
         // paint: a coat over the color: the surroundings only at grazing angles, untinted
         float f = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
         c = mix(c, refl, clamp(f * 0.5 + 0.05, 0.0, 1.0) * mk * fade);
-        c += vec3(1.0, 0.97, 0.92) * (pow(sr, 120.0) * 0.7 + pow(sr, 20.0) * 0.06) * sunlit * mk;
+        c += vec3(1.0, 0.97, 0.92) * glint * sunlit * mk;
       } else if (mat == 1) {
         vec3 tint = clamp(c / lum, 0.0, 2.0) * 0.5 + 0.5;
         float f = 0.5 + 0.5 * pow(1.0 - facing, 5.0);
         c = mix(c, refl * tint * (0.5 + lum), f * 0.55 * mk * fade);
-        c += c * tint * (pow(sr, 64.0) * 2.0 + pow(sr, 12.0) * 0.45) * sunlit * mk;
+        c += c * tint * glint * sunlit * mk;
       } else if (mfine == 1) {
         // tile: glazed, softer than glass
         float f = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
         c = mix(c, refl, clamp(f * 0.35 + 0.03, 0.0, 1.0) * mk * fade);
-        c += vec3(1.0, 0.95, 0.85) * pow(sr, 150.0) * sunlit * mk;
+        c += vec3(1.0, 0.95, 0.85) * glint * sunlit * mk;
       } else {
         float f = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
         c = mix(c, refl, clamp(f * 0.45 + 0.06, 0.0, 1.0) * mk * fade);
-        c += vec3(1.0, 0.95, 0.85) * pow(sr, 300.0) * 2.0 * sunlit * mk;
+        c += vec3(1.0, 0.95, 0.85) * glint * sunlit * mk;
       }
       if (abs(tune_hiz_dbg - 4.0) < 0.5) {
         c = vec3(refl_conf);  // (test: how far the reflection is trusted, black = not at all)
@@ -6126,12 +6131,13 @@ void composite_unused() {
     // (a damp dark rim around a drying puddle)
     float rim = smoothstep(-0.2 - spread, -0.12 - spread, pd) * wet_flat * water * (1.0 - puddle) * rain_wet;
     c *= 1.0 - 0.25 * puddle * wet - 0.3 * max(wet - soaked, 0.0) - 0.15 * max(rim - soaked, 0.0);
-    vec2 rip = weather.x > 0.0 ? rain_ripples(ww.xz, weather.z) * weather.x * rain_wet *
+    vec2 rip = weather.x > 0.0 && z < 20.0 * 4096.0 ? rain_ripples(ww.xz, weather.z) * weather.x * rain_wet *
                                      (1.0 - smoothstep(8.0 * 4096.0, 20.0 * 4096.0, z))
                                : vec2(0.0);
     // outside the puddles the wet ground is rough: a fine noise breaks its reflection up
-    vec2 rough = vec2(gnoise(ww.xz * 9.0), gnoise(ww.xz * 9.0 + 5.3)) * (1.0 - puddle) *
-                 (1.0 - smoothstep(10.0 * 4096.0, 30.0 * 4096.0, z));
+    vec2 rough = z < 30.0 * 4096.0 ? vec2(gnoise(ww.xz * 9.0), gnoise(ww.xz * 9.0 + 5.3)) * (1.0 - puddle) *
+                                         (1.0 - smoothstep(10.0 * 4096.0, 30.0 * 4096.0, z))
+                                   : vec2(0.0);
     float tw = weather.z;
     vec2 wave = puddle > 0.0 ? vec2(gnoise(ww.xz * 2.2 + vec2(tw * 0.35, tw * 0.2)),
                                     gnoise(ww.xz * 2.2 + vec2(5.0 - tw * 0.25, tw * 0.3))) * 0.07 +
@@ -6274,7 +6280,7 @@ void composite_unused() {
       }
     }
     // splashes: drops hitting the ground, each a bright crown spreading for a tenth of a second
-    if (weather.x > 0.0 && z < 15.0 * 4096.0) {
+    if (weather.x * rain_wet > 0.0 && z < 15.0 * 4096.0) {
       float spl = 0.0;
       for (int k = 0; k < 4; k++) {
         float cs = k == 0 ? 0.3 : 0.45;
@@ -6294,7 +6300,7 @@ void composite_unused() {
       c += (fog_color * 0.5 + 0.22) * spl * fade * weather.x * rain_wet * 0.55;
     }
     // further out: the drops as sparkles about a pixel big, on what faces up, out to 350 m
-    if (weather.x > 0.0 && z > 6.0 * 4096.0 && z < 350.0 * 4096.0) {
+    if (weather.x * rain_wet > 0.0 && z > 6.0 * 4096.0 && z < 350.0 * 4096.0 && dot(wet_n, up_view) > 0.7) {
       float spk = rain_sparkles(ww.xz, weather.z, z / 4096.0 * pixel_rad);
       float fade = smoothstep(6.0 * 4096.0, 15.0 * 4096.0, z) *
                    (1.0 - smoothstep(220.0 * 4096.0, 350.0 * 4096.0, z)) *
