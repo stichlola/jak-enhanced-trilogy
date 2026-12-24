@@ -3129,6 +3129,20 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     m_fires.erase(std::remove_if(m_fires.begin(), m_fires.end(),
                                  [&](const FireMemory& f) { return m_time - f.last > 1.0; }),
                   m_fires.end());
+    // (Jak II: no fire joins or leaves in one frame. A flame keeps what's round it on screen as the
+    // game drew it, out of the night's grade and of the fog (enh_composite's flame_keep), and one
+    // of Haven's big lamps is a 5 m flame: as it came abreast of the eye its place on screen ran
+    // off to infinity, all the street was raw for the last meters, and it changed at once when the
+    // lamp fell behind (into the bazaar's tent at 22h; -66 of 255 on the paving at 19h in the heavy
+    // fog). So a fire's size eases to nothing on its way out of the view, at 45 m and as its glow
+    // goes, and one that joins or leaves the four does it in half a second. Tuning fires.ease 0: as
+    // before)
+    static const EnhancedTune t_fire_ease("fires.ease", 1.f);
+    const bool fire_ease = g_game_version == GameVersion::Jak2 && (float)t_fire_ease > 0.5f;
+    auto ease = [](float x) {
+      x = std::clamp(x, 0.f, 1.f);
+      return x * x * (3.f - 2.f * x);
+    };
     for (const auto& f : m_fires) {
       if (!on || !is_fire(f)) {
         continue;
@@ -3143,6 +3157,10 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       v.pos[3] = f.size;
       v.dist = std::sqrt(v.pos[0] * v.pos[0] + v.pos[1] * v.pos[1] + v.pos[2] * v.pos[2]);
       v.seed = std::fmod(std::abs(f.pos[0] * 0.013f + f.pos[2] * 0.007f), 6.2832f);
+      if (fire_ease) {
+        v.pos[3] *= ease(2.f - 2.f * (float)(m_time - f.last)) *
+                    ease((45.f * kMeter - v.dist) / (6.f * kMeter));
+      }
       if (v.dist < 45.f * kMeter && v.pos[2] > -f.size) {
         // (the glow of a placed fire: that one, sized by its glow)
         bool same = false;
@@ -3152,6 +3170,10 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
             d2 += (o.pos[k] - v.pos[k]) * (o.pos[k] - v.pos[k]);
           }
           if (d2 < 2.f * kMeter * 2.f * kMeter) {
+            if (fire_ease) {
+              v.pos[3] = std::max(v.pos[3], o.pos[3]);
+              v.seed = o.seed;
+            }
             o = v;
             same = true;
             break;
@@ -3164,6 +3186,46 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     }
     std::sort(fires.begin(), fires.end(), [](const Fire& a, const Fire& b) { return a.dist < b.dist; });
     constexpr int kFires = 4;
+    if (fire_ease) {
+      for (auto& f : fires) {
+        // (1: at the screen's edge)
+        const float edge =
+            std::max(std::abs(f.pos[0] * m_last_proj[2]), std::abs(f.pos[1] * m_last_proj[3])) /
+            std::max(f.pos[2], 1.f);
+        f.pos[3] *= ease((3.f - edge) / 1.5f) * ease(f.pos[2] / kMeter - 1.f);
+      }
+      fires.erase(
+          std::remove_if(fires.begin(), fires.end(), [](const Fire& f) { return f.pos[3] < 1.f; }),
+          fires.end());
+      // (each of the four holds a slot, by its seed: one that a nearer fire pushes out goes first,
+      // then the other comes in its place)
+      static struct {
+        float seed, in;
+      } slots[kFires] = {};
+      static double slots_time = 0.0;
+      const float step = 2.f * (float)std::clamp(m_time - slots_time, 0.0, 0.1);
+      slots_time = m_time;
+      std::vector<Fire> four;
+      for (auto& s : slots) {
+        auto f = std::find_if(fires.begin(), fires.end(),
+                              [&](const Fire& x) { return s.in > 0.f && x.seed == s.seed; });
+        if (f == fires.end()) {
+          s.in = 0.f;
+          f = std::find_if(fires.begin(), fires.end(), [&](const Fire& x) {
+            return std::none_of(slots, slots + kFires,
+                                [&](const auto& o) { return o.in > 0.f && o.seed == x.seed; });
+          });
+          if (f == fires.end()) {
+            continue;
+          }
+          s.seed = f->seed;
+        }
+        s.in = std::clamp(s.in + (f - fires.begin() < kFires ? step : -step), 0.f, 1.f);
+        four.push_back(*f);
+        four.back().pos[3] *= ease(s.in);
+      }
+      fires = four;
+    }
     float fire_pos[kFires * 4] = {};
     float fire_seed[kFires] = {};
     int fire_count = 0;
