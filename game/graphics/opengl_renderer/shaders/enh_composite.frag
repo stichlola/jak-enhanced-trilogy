@@ -7307,6 +7307,7 @@ void composite_unused() {
     c *= mix(vec3(1.0), white_balance, 0.35 * (1.0 - clouds.w));
   }
 
+  vec3 pre_ground = c;
   // lawns (plain level ground, facing up, green in the game's colors: the forest's floor): one flat
   // evenly lit carpet. A slow light and dark and an olive to deep-green drift over tens of meters,
   // and moss-dark dirt where the occlusion is (the feet of rocks, trunks and grass tufts)
@@ -7779,6 +7780,8 @@ void composite_unused() {
       c = mix(c, soil, under * 0.8);
     }
   }
+  // (surf_share: the lawns' and the rock's patches tinted the fog before far roofs and hills ochre and blue)
+  c = mix(pre_ground, c, surf_share);
 
   // grading: the area's tint (shadows lifted toward one color, highlights toward another), then
   // saturation, gentle S-curve, warm highlights / cool shadows
@@ -8243,7 +8246,7 @@ void composite_unused() {
     } else if (k > 0.0) {
       vec3 g = max(texture(tex_T0, tex_coord).rgb - fx_w * fx_d, 0.0);
       vec3 leaf = g * g / max(max(g.r, max(g.g, g.b)), 0.02);  // (its hue, deeper)
-      c += leaf * sun_color() * k * tune_backlight;
+      c += leaf * sun_color() * k * tune_backlight * surf_share;
     }
   }
   // the low sun's sky fill: the ground turned from it is still lit by the whole bright sky and the
