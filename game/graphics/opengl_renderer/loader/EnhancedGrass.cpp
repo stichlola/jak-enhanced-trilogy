@@ -47,6 +47,11 @@ constexpr float kNoFloor = -1e7f;
 constexpr std::array<int, 3> kBlades = {1536, 640, 160};
 constexpr std::array<int, 3> kSegs = {6, 4, 2};
 constexpr std::array<float, 3> kReach = {26.f, 60.f, 170.f};
+// (Jak 1's lawns: short blades need fewer segments, and as they have their floor's own color they can
+// end sooner: far up a hillside the few wide ones left lay on it as flakes, and what is smooth ground
+// again the composite shades coarsely (VRS), blades it can't)
+constexpr std::array<int, 3> kLawnSegs = {4, 3, 2};
+constexpr float kLawnReach = 45.f;
 // A tile is drawn with only as many of its blades as can show at its distance. v2: each blade has
 // its own reach by its place in the tile's sequence (shrub_grass.vert reach_of), the later ones
 // reach less: a tile 22 m away shows 68% of a level's 1536, one at 55 m a third of its 640, one at
@@ -1418,10 +1423,16 @@ bool copy_scene(SharedRenderState* render_state) {
   if ((GLuint)bound != render_state->render_fb) {
     return false;
   }
-  const int w = render_state->render_fb_w, h = render_state->render_fb_h;
-  if (w <= 0 || h <= 0) {
+  const int full_w = render_state->render_fb_w, full_h = render_state->render_fb_h;
+  if (full_w <= 0 || full_h <= 0) {
     return false;
   }
+  // (Jak 1's lawns take the floor's color blurred over 16 pixels: a quarter of the size does, the
+  // whole copy cost as much as their blades. Not with MSAA: a resolve can't scale too)
+  GLint samples = 0;
+  glGetIntegerv(GL_SAMPLES, &samples);
+  const int div = render_state->version == GameVersion::Jak1 && samples <= 1 ? 4 : 1;
+  const int w = std::max(1, full_w / div), h = std::max(1, full_h / div);
   if (!s.fbo || w != s.w || h != s.h) {
     if (!s.fbo) {
       glGenFramebuffers(1, &s.fbo);
@@ -1481,11 +1492,11 @@ bool copy_scene(SharedRenderState* render_state) {
   glBindFramebuffer(GL_READ_FRAMEBUFFER, render_state->render_fb);
   glReadBuffer(GL_COLOR_ATTACHMENT0);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s.fbo);
-  glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-  glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+  glBlitFramebuffer(0, 0, full_w, full_h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, div > 1 ? GL_LINEAR : GL_NEAREST);
+  glBlitFramebuffer(0, 0, full_w, full_h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
   glReadBuffer(GL_COLOR_ATTACHMENT1);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s.nfbo);
-  glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  glBlitFramebuffer(0, 0, full_w, full_h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
   glReadBuffer(GL_COLOR_ATTACHMENT0);
   glBindFramebuffer(GL_FRAMEBUFFER, render_state->render_fb);
   glActiveTexture(GL_TEXTURE0 + kSceneColorUnit);
@@ -1518,7 +1529,15 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
                 float density_mul = 1.f) {
   const auto& f = *fp;
   const auto& cam = settings.camera.trans;
-  if (f.n == 0 || std::hypot(cam.x() - f.cx, cam.z() - f.cz) > f.radius + kReach[2] * kMeter) {
+  const bool is_lawn = render_state->version == GameVersion::Jak1 && f.ground_class;
+  static const EnhancedTune k_lawn_reach("grass.lawn_reach_m", kLawnReach);
+  std::array<float, 3> reach = kReach;
+  if (is_lawn) {
+    reach[2] = std::max((float)k_lawn_reach, 30.f);
+    reach[1] = std::min(reach[1], 0.8f * reach[2]);
+    reach[0] = std::min(reach[0], 0.8f * reach[1]);
+  }
+  if (f.n == 0 || std::hypot(cam.x() - f.cx, cam.z() - f.cz) > f.radius + reach[2] * kMeter) {
     return;
   }
   using clock = std::chrono::steady_clock;
@@ -1560,8 +1579,8 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
   static const EnhancedTune k_v2("shaders.tune_grass_v2", 1.f);
   static const EnhancedTune k_lod_near("shaders.tune_grass_lod_near", 18.f);
   const bool by_reach = k_by_reach > 0.5f && k_v2 > 0.5f;
-  const float reach_log[4] = {std::log(kReach[2] * kMeter), std::log(kReach[1] * kMeter),
-                              std::log(kReach[0] * kMeter),
+  const float reach_log[4] = {std::log(reach[2] * kMeter), std::log(reach[1] * kMeter),
+                              std::log(reach[0] * kMeter),
                               std::log(std::max((float)k_lod_near, 0.1f) * kMeter)};
   const float k2 = (float)kBlades[2] / kBlades[0], k1 = (float)kBlades[1] / kBlades[0];
   // (a brush zone's field is its circle: a later zone leaves an earlier one's circle alone
@@ -1595,7 +1614,7 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
       float dz = std::max({z0 - cam.z(), 0.f, cam.z() - (z0 + tile)});
       float dy = std::max(std::abs(cam.y() - y) - 1.f * kMeter, 0.f);
       float d = std::sqrt(dx * dx + dz * dz + dy * dy);
-      int lod = d < kReach[0] * kMeter ? 0 : d < kReach[1] * kMeter ? 1 : d < kReach[2] * kMeter ? 2 : 3;
+      int lod = d < reach[0] * kMeter ? 0 : d < reach[1] * kMeter ? 1 : d < reach[2] * kMeter ? 2 : 3;
       if (lod > 2) {
         continue;
       }
@@ -1657,8 +1676,14 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
   glUniform1f(glGetUniformLocation(id, "enh_screen"), screen ? (float)k_screen : 0.f);
   {
     // (the blades the floor's material for the post: its tag, read under each foot)
+    // (Jak 1's lawns: plain, as their floor, also where it isn't in view)
     static const EnhancedTune k_tag("grass.ground_tag", 1.f);
-    glUniform1f(glGetUniformLocation(id, "enh_tag_len"), screen && k_tag > 0.f ? 0.97f : 0.f);
+    glUniform1f(glGetUniformLocation(id, "enh_tag_len"),
+                screen && k_tag > 0.f ? (is_lawn ? 1.f : 0.97f) : 0.f);
+    // (and lit nearly as it: with their own faces' normals the near blades were in the shade against
+    // the sun)
+    static const EnhancedTune k_normal("grass.lawn_normal", 1.f);
+    glUniform1f(glGetUniformLocation(id, "enh_own_normal"), is_lawn && screen ? (float)k_normal : 0.f);
   }
   {
     // (without the frame's copy: a plain texture on its units, not what the post left there. A
@@ -1679,8 +1704,8 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
               f.density * g_enhanced_grass);
   glUniform3f(glGetUniformLocation(id, "enh_counts"), (float)kBlades[0], (float)kBlades[1],
               (float)kBlades[2]);
-  glUniform3f(glGetUniformLocation(id, "enh_reach"), kReach[0] * kMeter, kReach[1] * kMeter,
-              kReach[2] * kMeter);
+  glUniform3f(glGetUniformLocation(id, "enh_reach"), reach[0] * kMeter, reach[1] * kMeter,
+              reach[2] * kMeter);
   glUniform1i(glGetUniformLocation(id, "enh_tod"), tod);
   glUniform3f(glGetUniformLocation(id, "enh_base_rgb"), base_rgb[0], base_rgb[1], base_rgb[2]);
   {
@@ -1774,11 +1799,11 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
   glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   glColorMaski(2, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);  // (the ground's albedo kept)
   float lawn[4] = {0.f, 0.f, 0.f, 0.f};
-  if (render_state->version == GameVersion::Jak1 && f.ground_class) {
+  if (is_lawn) {
     // (Jak 1's lawns: how bright over the floor, the same for blades whose floor isn't in view,
     // saturation, ceiling; by day the post shades the blades more than the flat floor, by night it
     // doesn't. The day as the game's palettes have it, 6-7 to 18-19)
-    static const EnhancedTune k_day("grass.lawn", {1.2f, 1.f, 1.f, 1.05f});
+    static const EnhancedTune k_day("grass.lawn", {1.1f, 1.f, 1.f, 1.05f});
     static const EnhancedTune k_night("grass.lawn_night", {1.1f, 0.8f, 1.f, 1.05f});
     float hour;
     {
@@ -1809,8 +1834,9 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
   size_t offset = 0;
   const GLint blades_loc = glGetUniformLocation(id, "enh_blades");
   const GLint segs_loc = glGetUniformLocation(id, "enh_segs");
+  const auto& segs = is_lawn ? kLawnSegs : kSegs;
   for (int lod = 0; lod < 3; lod++) {
-    glUniform1i(segs_loc, kSegs[lod]);
+    glUniform1i(segs_loc, segs[lod]);
     for (int step = 0; step < kCountSteps; step++) {
       const size_t count = g_gl.tiles[lod][step].size();
       if (!count) {
@@ -1825,9 +1851,9 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
                             (void*)(offset * sizeof(math::Vector4f)));
       glVertexAttribDivisor(0, blades);
       glUniform1i(blades_loc, blades);
-      glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 2 * kSegs[lod] + 1, count * blades);
+      glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 2 * segs[lod] + 1, count * blades);
       prof.add_draw_call();
-      prof.add_tri(count * blades * (2 * kSegs[lod] - 1));
+      prof.add_tri(count * blades * (2 * segs[lod] - 1));
       span.count(count * blades);
       offset += count;
     }
