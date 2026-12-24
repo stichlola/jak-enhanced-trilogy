@@ -1727,7 +1727,8 @@
   )
 
 (defbehavior rd-claim-fallen! enemy ()
-  "For die and die-falling: no knock-back, only a push the way the blow went if it has just landed"
+  "For die and die-falling: no knock-back, only a push the way the blow went if it has just landed.
+   In the middle of a jump it goes on with the jump's speed, or it would stop dead in the air."
   (let ((push (new 'stack-no-clear 'vector))
         (fresh? (not (time-elapsed? (-> self incoming attack-time) (seconds 0.1))))
         )
@@ -1736,6 +1737,9 @@
       (enemy-method-50 self push)
       (vector-float*! push push (meters 5))
       (set! (-> push y) (meters 3))
+      (if (focus-test? self in-air)
+          (vector+! push push (-> self root transv))
+          )
       )
     (rd-claim! push fresh?)
     )

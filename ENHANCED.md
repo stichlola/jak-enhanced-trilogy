@@ -474,7 +474,8 @@ global memory (about 280 KB with the setups; nothing on the process heaps).
 - Only for the killed: city and level guards, grunt, pipe-grunt, metalmonk, fodder, grenadier, hopper, amphibian, juicer, centurion,
   predator, rapid-gunner, shield-gunner, monster-frog, and the city's metalhead-grunt and metalhead-predator (`rd-type?`). The
   rest, a 13th body at once, an enemy not drawn, or the switch off: the game's own death, unchanged.
-- The setup comes from the skeleton's bind pose and joint names, once per type. The speed is the game's own knock-back.
+- The setup comes from the skeleton's bind pose and joint names, once per type. The speed is the game's own knock-back, or the
+  jump's for one struck down in mid jump. The switch counts at the moment of death: a body on its way finishes.
 - Hooks in `enemy.gc` (`knocked`, `die`, `die-falling`: enter, code, post) and `crimson-guard-level.gc`. When the body lies
   still it fades with the game's death effect, which brings the drop, the count and the scripts ('death-start), then
   'death-end and `cleanup-for-death` as ever.
