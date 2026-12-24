@@ -14,6 +14,9 @@ uniform float rays;  // 1: draw the god rays (the sun in front), 0: only the haz
 uniform float haze;  // 1: the haze's shadow
 uniform float sun_side;  // 1: sun_uv is the sun, -1: it's the point opposite (the sun behind)
 uniform vec4 proj;   // a, b, fx, fy (see enh_ssao.frag)
+// Jak 1: the sun's color (as bright as white) and our sky's share over the game's. The rays are made of
+// the game's sky, there a bright lilac under our blue or gold one: a purple veil over Sandover at 18h
+uniform vec4 own_sky;
 
 in vec2 tex_coord;
 out vec4 color;
@@ -66,5 +69,8 @@ void main() {
   }
   // weaker far from the sun
   float falloff = 1.0 - clamp(length((tex_coord - sun_uv) * vec2(1.6, 1.0)) / 1.4, 0.0, 1.0);
-  color = vec4(sum / float(STEPS) * 4.0 * fade * falloff, lit);
+  vec3 light = sum / float(STEPS) * 4.0 * fade * falloff;
+  // (and half as strong: that sky is far brighter than the other games')
+  light = mix(light, own_sky.rgb * (0.5 * dot(light, vec3(0.2126, 0.7152, 0.0722))), own_sky.w);
+  color = vec4(light, lit);
 }
