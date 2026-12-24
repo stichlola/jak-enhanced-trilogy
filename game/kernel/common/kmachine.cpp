@@ -1429,13 +1429,8 @@ static int enhanced_fire_kind(const std::string& name) {
       return -1;
     }
   }
-  if (g_game_version == GameVersion::Jak1) {
-    if (name == "group-village1-pot") {
-      return EnhancedFires::HEARTH;  // the fire under the kettle in Sandover's huts
-    }
-    if (has("-warpgate")) {
-      return EnhancedFires::GATE;
-    }
+  if (g_game_version == GameVersion::Jak1 && name == "group-village1-pot") {
+    return EnhancedFires::HEARTH;  // the fire under the kettle in Sandover's huts
   }
   const bool lamp = has("lamp") || has("lantern");
   if (has("blue") && (lamp || has("fire"))) {

@@ -1296,6 +1296,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       bool instant = false;  // lit at once, not smoothed (an explosion's flash, a fire's flicker)
       bool burst = false;    // an explosion's flash or a gun's charge: short, at full strength at once
       bool mem = false;      // a lamp's light from memory (its glow not drawn this frame)
+      bool lantern = false;  // one of Jak 1's lanterns
     };
     std::vector<Candidate> candidates;
     struct Fire {
@@ -1768,14 +1769,11 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         break;
       }
       const int kind = (int)fs[3];
-      if (kind >= EnhancedFires::HEARTH) {
-        // (Jak 1, from dusk to dawn: the hearth's trembles, the warp gate's is still. tuning
-        // lights.hearth, lights.gate: meters above the spawner, reach, strength, color, kind. The
-        // hearth a lamp shut in a room (0.1), not a fire under a roof (0.25): that one's floor, lit 3
-        // times as far, is a temple's, out through a hut's walls)
-        static const EnhancedTune t_hearth("lights.hearth", {1.6f, 11.f, 2.f, 1.f, 0.5f, 0.18f, 0.1f});
-        static const EnhancedTune t_gate("lights.gate", {2.5f, 9.f, 0.6f, 0.3f, 0.6f, 1.f, 1.25f});
-        const EnhancedTune& t = kind == EnhancedFires::HEARTH ? t_hearth : t_gate;
+      if (kind == EnhancedFires::HEARTH) {
+        // (Jak 1, from dusk to dawn, trembling. tuning lights.hearth: meters above the spawner,
+        // reach, strength, color, kind: a lamp shut in a room (0.1), not a fire under a roof (0.25):
+        // that one's floor, lit 3 times as far, is a temple's, out through a hut's walls)
+        static const EnhancedTune t("lights.hearth", {1.6f, 11.f, 2.f, 1.f, 0.5f, 0.18f, 0.1f});
         const float wp[3] = {fs[0], fs[1] + t[0] * kMeter, fs[2]};
         Candidate c;
         c.instant = true;
@@ -1791,12 +1789,10 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           continue;
         }
         float k = m_village_lit * t[2] * m_settings.light_strength * m_grade.lamps;
-        if (kind == EnhancedFires::HEARTH) {
-          const float seed = std::fmod(std::abs(fs[0] * 0.013f + fs[2] * 0.007f), 6.2832f);
-          const float ft = (float)m_time;
-          k *= 0.85f + 0.15f * (0.5f * std::sin(ft * 11.f + seed) + 0.3f * std::sin(ft * 23.f + 1.7f * seed) +
-                                0.2f * std::sin(ft * 37.f + 2.3f * seed));
-        }
+        const float seed = std::fmod(std::abs(fs[0] * 0.013f + fs[2] * 0.007f), 6.2832f);
+        const float ft = (float)m_time;
+        k *= 0.85f + 0.15f * (0.5f * std::sin(ft * 11.f + seed) + 0.3f * std::sin(ft * 23.f + 1.7f * seed) +
+                              0.2f * std::sin(ft * 37.f + 2.3f * seed));
         for (int i = 0; i < 3; i++) {
           c.color[i] = t[3 + i] * k;
         }
@@ -2056,9 +2052,10 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       static const EnhancedTune t_glow_reach("glow.reach", 1.f);
       static const EnhancedTune t_glow_day("glow.day", 0.6f);
       static const EnhancedTune t_glow_range("glow.range_m", 70.f);
-      // (Jak 1's lanterns: strength, reach in meters, color; lit further off than the glows, a village
+      // (Jak 1's lanterns: strength, reach in meters, color, kind; lit further off than the glows, a village
       // seen from its hill)
-      static const EnhancedTune t_lantern("glow.lantern", {1.1f, 10.f, 1.f, 0.66f, 0.32f});
+      static const EnhancedTune t_lantern("glow.lantern", {1.1f, 10.f, 1.f, 0.66f, 0.32f, 0.f});
+      static const EnhancedTune t_lantern_points("glow.lantern_points", 1.f);
       static const EnhancedTune t_lantern_range("glow.lantern_range_m", 160.f);
       const bool glow_on = on && m_settings.glow_lights && (float)t_glow_on > 0.5f;
       auto levels = render_state->loader->get_in_use_levels();
@@ -2104,7 +2101,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           for (int col = 0; col < 3; col++) {
             c.pos[col] = dx * cam.rot[0][col] + dy * cam.rot[1][col] + dz * cam.rot[2][col];
           }
-          if (lantern && m_village_lit > 0.f && c.pos[2] > 0.f && dist > 40.f * kMeter &&
+          if (lantern && m_village_lit > 0.f && t_lantern_points > 0.f && c.pos[2] > 0.f && dist > 40.f * kMeter &&
               dist < 800.f * kMeter) {
             // (a point of light in the distance, as the torches')
             Beacon b;
@@ -2148,7 +2145,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
             for (int i = 0; i < 3; i++) {
               c.color[i] *= t_lantern[0] * t_lantern[2 + i];
             }
-            c.color[3] = 0.f;
+            c.color[3] = t_lantern[5];
+            c.lantern = true;
             c.score = (t_lantern[2] + t_lantern[3] + t_lantern[4]) * t_lantern[0] * c.pos[3] /
                       (dist + c.pos[3]);
           }
@@ -2325,6 +2323,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       bool instant = false, flash = false, lamp = false, in_view = false, shown = false;
       bool caster = false, leaving = false, target = false;
       bool mem = false;  // its light from the lamp's memory last
+      bool lantern = false;  // one of Jak 1's lanterns
       bool moving = false;
       float cimp = -1.f;     // caster importance: eased, seen from ahead of the camera (-1: unset)
       float lpeak = -1.f;    // r + g + b held at its peak (lights.caster_peak_s; -1: unset)
@@ -2596,6 +2595,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         t.instant = c.instant;
         t.flash = c.burst;
         t.lamp = c.color[3] < 0.5f;
+        t.lantern = c.lantern;
         t.score = c.score;
         if (c.instant || cut || dt <= 0.f) {
           std::memcpy(t.color, c.color, sizeof(t.color));
@@ -3020,15 +3020,21 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         std::stable_sort(mo.begin(), mo.end(),
                          [&](int a, int b) { return main_score(a) > main_score(b); });
         std::vector<char> want(tracks.size(), 0), want_halo(tracks.size(), 0);
-        int lamp_rank = 0, glow_rank = 0;
+        // (Jak 1's lanterns are counted apart, only the best few: the glow in the air of every one
+        // around was most of what they cost. Its torches and fires as the other lamps)
+        static const EnhancedTune t_lantern_main("lights.lantern_main", 4.f);
+        const int main_lanterns = std::clamp((int)(float)t_lantern_main, 0, kMain);
+        int lamp_rank = 0, glow_rank = 0, lantern_rank = 0;
         for (size_t r = 0; r < mo.size(); r++) {
           const auto& t = tracks[mo[r]];
           const bool glow = std::abs(t.color[3] - 1.25f) < 0.1f;
-          const int rank = glow ? glow_rank++ : lamp_rank++;
-          want[mo[r]] = max_lights <= 32 || rank < (glow ? kMainGlow : kMain) ||
+          const int rank = glow ? glow_rank++ : t.lantern ? lantern_rank++ : lamp_rank++;
+          const int best = glow ? kMainGlow : t.lantern ? main_lanterns : kMain;
+          const int halos = std::min(best, kHalo);
+          want[mo[r]] = max_lights <= 32 || rank < best ||
                         (t.mainw > 0.f && m_time - t.main_since < (float)t_dwell);
           // (one that has it keeps it three places further down)
-          want_halo[mo[r]] = !glow && rank < (t.halow > 0.5f ? kHalo + 3 : kHalo);
+          want_halo[mo[r]] = !glow && rank < (t.halow > 0.5f ? halos + 3 : halos);
         }
         for (size_t j = 0; j < tracks.size(); j++) {
           auto& t = tracks[j];

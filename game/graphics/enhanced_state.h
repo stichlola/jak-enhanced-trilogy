@@ -499,8 +499,8 @@ extern EnhancedLevelReady g_enhanced_level_ready;
 // lights of their own.
 struct EnhancedFires {
   static constexpr int kMax = 96;
-  // (HEARTH: Jak 1's cooking fires in the huts, lit from dusk to dawn only; GATE: its warp gates, too)
-  enum Kind { FIRE = 0, LAMP = 1, BLUE = 2, CANDLE = 3, HEARTH = 4, GATE = 5 };
+  // (HEARTH: Jak 1's cooking fires in the huts, lit from dusk to dawn only)
+  enum Kind { FIRE = 0, LAMP = 1, BLUE = 2, CANDLE = 3, HEARTH = 4 };
   float pending[kMax][3];
   int kind[kMax];
   int count = 0;
