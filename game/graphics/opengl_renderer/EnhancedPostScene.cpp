@@ -1542,7 +1542,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     const float lite_step = 2.f * (float)std::clamp(m_time - lite_t, 0.0, 0.1);
     lite_t = m_time;
     lite_k = m_enclosed ? 0.f
-                        : std::clamp(std::clamp((1.f - glow_day) / 0.15f, 0.f, 1.f),
+                        : std::clamp(std::clamp(std::max(1.f - glow_day, m_village_lit) / 0.15f, 0.f, 1.f),
                                      lite_k - lite_step, lite_k + lite_step);
     const bool lite = !have_scene && m_settings.lights && cam.valid &&
                       std::abs(cam.depth_b) > 1e-12f && lite_k > 0.f && (float)t_lite > 0.5f &&
