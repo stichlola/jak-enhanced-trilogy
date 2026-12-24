@@ -157,6 +157,37 @@ struct KeepTexture2D {
   }
 
 namespace enh_post {
+// Lamps standing together glow in the air as one: each light's share of its halo, by how near and how
+// bright the others within 6 m of it are (pos: xyz + 1 float, color: rgb + 1 float, w: how far each is
+// faded in). The windows and eyes of a Metal Head egg, eight glows of up to 10 m within a few meters,
+// summed up to a burnt cream ball over it. The light they cast on things isn't touched.
+// Tuning lights.halo_crowd: how much of it (0: every halo in full, as before)
+inline void halo_crowd(const float* pos, const float* color, const float* w, int n, float* out) {
+  static const EnhancedTune t_crowd("lights.halo_crowd", 1.f);
+  const float amount = std::clamp((float)t_crowd, 0.f, 1.f);
+  auto peak = [&](int i) {
+    return std::max({color[i * 4], color[i * 4 + 1], color[i * 4 + 2], 1e-3f});
+  };
+  for (int i = 0; i < n; i++) {
+    float sum = 0.f;
+    const int others = amount > 0.f && w[i] > 0.f ? n : 0;
+    for (int j = 0; j < others; j++) {
+      if (j == i || w[j] <= 0.f) {
+        continue;
+      }
+      const float dx = pos[j * 4] - pos[i * 4], dy = pos[j * 4 + 1] - pos[i * 4 + 1],
+                  dz = pos[j * 4 + 2] - pos[i * 4 + 2];
+      const float d2 = (dx * dx + dy * dy + dz * dz) / (4096.f * 4096.f);  // m2
+      if (d2 >= 36.f) {
+        continue;
+      }
+      const float k = std::min((6.f - std::sqrt(d2)) / 3.5f, 1.f);
+      sum += k * k * (3.f - 2.f * k) * w[j] * std::min(1.f, peak(j) / peak(i));
+    }
+    out[i] = 1.f / (1.f + amount * sum);
+  }
+}
+
 // The world's look and weather for the three games: game/assets/enhanced/world.json, reloaded while
 // the game runs whenever it's saved (see the file for what each value does)
 struct ZoneLook {
