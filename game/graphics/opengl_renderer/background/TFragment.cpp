@@ -78,7 +78,8 @@ TFragment::~TFragment() {
 void TFragment::render(DmaFollower& dma,
                        SharedRenderState* render_state,
                        ScopedProfilerNode& prof) {
-  // Enhanced: the ground-class grass fields held back, drawn after the level's blended tfrag
+  // Enhanced: the ground-class grass fields held back, drawn after the level's blended tfrag (Jak 1:
+  // after both levels', OpenGLRenderer: its blended buckets don't run every frame)
   struct LateGrass {
     bool on;
     SharedRenderState* rs;
@@ -88,8 +89,9 @@ void TFragment::render(DmaFollower& dma,
         enhanced_flush_ground_grass(rs, p);
       }
     }
-  } late_grass{std::find(m_tree_kinds.begin(), m_tree_kinds.end(), tfrag3::TFragmentTreeKind::TRANS) !=
-                   m_tree_kinds.end(),
+  } late_grass{render_state->version != GameVersion::Jak1 &&
+                   std::find(m_tree_kinds.begin(), m_tree_kinds.end(), tfrag3::TFragmentTreeKind::TRANS) !=
+                       m_tree_kinds.end(),
                render_state, prof};
   if (!m_enabled) {
     while (dma.current_tag_offset() != render_state->next_bucket) {

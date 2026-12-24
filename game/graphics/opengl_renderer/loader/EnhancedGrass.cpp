@@ -16,6 +16,7 @@
 
 #include "common/log/log.h"
 #include "common/util/FileUtil.h"
+#include "common/util/Timer.h"
 #include "common/util/json_util.h"
 #include "common/versions/versions.h"
 
@@ -27,6 +28,7 @@
 #include "game/graphics/opengl_renderer/loader/EnhancedScenery.h"
 #include <map>
 #include "game/graphics/opengl_renderer/loader/EnhancedTerrain.h"
+#include "game/graphics/opengl_renderer/loader/EnhancedVegetation.h"
 #include "game/graphics/pipelines/opengl.h"
 #include "game/runtime.h"
 
@@ -1131,6 +1133,7 @@ void enhanced_grass_ground_fields(tfrag3::Level& level,
   if (level.shrub_trees.empty()) {
     return;
   }
+  Timer timer;
   // 1: the grassy floor on a 2 m grid (the highest floor's texture)
   constexpr float kCell = 2.f;    // m
   constexpr float kSquare = 64.f;  // m, a field's side
@@ -1200,6 +1203,7 @@ void enhanced_grass_ground_fields(tfrag3::Level& level,
       constexpr int kMargin = 4;
       const int ne = field->n + 2 * kMargin;
       std::vector<float> raw_e(ne * ne, 0.f);
+      std::vector<u8> others(field->n * field->n, 0);  // (grass, but another field's)
       std::vector<std::array<float, 3>> floor_rgb(field->n * field->n, {-1.f, 0.f, 0.f});
       double rgb_sum[3] = {0, 0, 0};
       int rgb_count = 0;
@@ -1210,10 +1214,11 @@ void enhanced_grass_ground_fields(tfrag3::Level& level,
           float y, rgb[3];
           float g = 0.f;
           if (ground(field->x0 + i * kStep * kMeter, field->z0 + k * kStep * kMeter, &y, &g, rgb)) {
-            raw_e[ke * ne + ie] = g;
+            raw_e[ke * ne + ie] = std::abs(g);
             if (!inside) {
               continue;
             }
+            others[k * field->n + i] = g < 0.f;
             field->heights[k * field->n + i] = y;
             if (g > 0.f) {
               for (int c = 0; c < 3; c++) {
@@ -1267,7 +1272,7 @@ void enhanced_grass_ground_fields(tfrag3::Level& level,
       field->lush.resize(raw.size());
       for (size_t q = 0; q < raw.size(); q++) {
         float t = std::clamp((raw[q] - 0.35f) / 0.6f, 0.f, 1.f);
-        field->lush[q] = t * t * (3.f - 2.f * t);
+        field->lush[q] = others[q] ? 0.f : t * t * (3.f - 2.f * t);
       }
       field->nt = (int)std::ceil(kSquare / kTile);
       field->tile_lush.assign(field->nt * field->nt, 0.f);
@@ -1315,7 +1320,17 @@ void enhanced_grass_ground_fields(tfrag3::Level& level,
         for (size_t v = 0; v < verts.size(); v++) {
           if (std::hypot(verts[v].x - cx, verts[v].z - cz) < reach) {
             const auto* c = verts[v].rgba_base;
-            order.emplace_back(0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2], v);
+            float lum = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+            if (g_game_version == GameVersion::Jak1 && tree.time_of_day_colors.color_count) {
+              // (its shrubs' light is all in the hours' colors: by the base alone the pick was one
+              // black at every hour, and so the blades whose floor isn't in view)
+              float s = 0;
+              for (int p = 0; p < 8; p++) {
+                s += tree.time_of_day_colors.read(verts[v].color_index, p, 1);
+              }
+              lum *= s;
+            }
+            order.emplace_back(lum, v);
           }
         }
         if (order.empty()) {
@@ -1372,8 +1387,8 @@ void enhanced_grass_ground_fields(tfrag3::Level& level,
       cells_total += cells;
     }
   }
-  lg::info("[enhanced] grass: {} grassy floor {:.0f} m2 in {} fields of {:.0f} m (ground class)", name,
-           cells_total * kCell * kCell, made, kSquare);
+  lg::info("[enhanced] grass: {} grassy floor {:.0f} m2 in {} fields of {:.0f} m (ground class), {:.0f} ms",
+           name, cells_total * kCell * kCell, made, kSquare, timer.getMs());
 }
 
 namespace {
@@ -1758,6 +1773,24 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
   glDepthMask(GL_TRUE);
   glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   glColorMaski(2, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);  // (the ground's albedo kept)
+  float lawn[4] = {0.f, 0.f, 0.f, 0.f};
+  if (render_state->version == GameVersion::Jak1 && f.ground_class) {
+    // (Jak 1's lawns: how bright over the floor, the same for blades whose floor isn't in view,
+    // saturation, ceiling; by day the post shades the blades more than the flat floor, by night it
+    // doesn't. The day as the game's palettes have it, 6-7 to 18-19)
+    static const EnhancedTune k_day("grass.lawn", {1.2f, 1.f, 1.f, 1.05f});
+    static const EnhancedTune k_night("grass.lawn_night", {1.1f, 0.8f, 1.f, 1.05f});
+    float hour;
+    {
+      std::lock_guard<std::mutex> lock(g_enhanced_scene.mutex);
+      hour = g_enhanced_scene.hour;
+    }
+    const float day = std::clamp(std::min(hour - 6.f, 19.f - hour), 0.f, 1.f);
+    for (int c = 0; c < 4; c++) {
+      lawn[c] = k_night[c] + (k_day[c] - k_night[c]) * day;
+    }
+  }
+  glUniform4fv(glGetUniformLocation(id, "enh_lawn"), 1, lawn);
 
   glBindVertexArray(g_gl.vao);
   glBindBuffer(GL_ARRAY_BUFFER, g_gl.vbo);
@@ -1829,14 +1862,18 @@ void enhanced_draw_grass(const tfrag3::ShrubTree& tree,
     // (late: after the level's blended tfrag, whose layers over the floor (the forest's pale
     // olive) the blades' color copy has to see; drawn now they'd also hide those layers' patches)
     static const EnhancedTune k_late("grass.ground_late", 1.f);
-    if (k_ground > 0.f) {
+    // (Jak 1's lawns are extra plants like its tufts: the menu's Vegetation, none on Classic and
+    // Performance, half of them on Moderate)
+    const float ground = render_state->version != GameVersion::Jak1 ? (float)k_ground
+                                                                    : k_ground * 0.5f * g_enhanced_vegetation;
+    if (ground > 0.f) {
       for (const auto& g : f->ground) {
         if (k_late > 0.f) {
           if (g_late_frame != render_state->frame_idx) {
             g_late.clear();
             g_late_frame = render_state->frame_idx;
           }
-          LateField l{g, g->tod, {g->base_rgb[0], g->base_rgb[1], g->base_rgb[2]}, &tree, settings, k_ground, 0};
+          LateField l{g, g->tod, {g->base_rgb[0], g->base_rgb[1], g->base_rgb[2]}, &tree, settings, ground, 0};
           // (the tree's time of day texture, bound now: the flush binds it again)
           GLint tod_tex = 0;
           glActiveTexture(GL_TEXTURE10);
@@ -1845,7 +1882,7 @@ void enhanced_draw_grass(const tfrag3::ShrubTree& tree,
           l.tod_tex = (GLuint)tod_tex;
           g_late.push_back(std::move(l));
         } else {
-          draw_field(g, g->tod, g->base_rgb, tree, settings, render_state, prof, k_ground);
+          draw_field(g, g->tod, g->base_rgb, tree, settings, render_state, prof, ground);
         }
       }
     }
@@ -1916,6 +1953,12 @@ void enhanced_flush_ground_grass(SharedRenderState* render_state, ScopedProfiler
   }
   // (a fresh copy of the frame: this level's blended layers are in it now)
   g_scene.frame = ~0ull;
+  // (Jak 1's lawns: the blades write their normals too, or the floor's relief showed through them)
+  const bool jak1 = render_state->version == GameVersion::Jak1;
+  std::unique_ptr<EnhancedNormalTarget> normals;
+  if (jak1) {
+    normals = std::make_unique<EnhancedNormalTarget>();
+  }
   for (const auto& l : g_late) {
     glActiveTexture(GL_TEXTURE10);
     glBindTexture(GL_TEXTURE_1D, l.tod_tex);
@@ -1923,5 +1966,10 @@ void enhanced_flush_ground_grass(SharedRenderState* render_state, ScopedProfiler
     draw_field(l.field, l.tod, l.base_rgb, *l.tree, l.settings, render_state, prof, l.density_mul);
   }
   g_late.clear();
+  if (jak1) {
+    // (the albedo's mask, off for the blades: what's drawn next may not set it)
+    normals.reset();
+    glColorMaski(2, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  }
   glBindVertexArray(0);
 }

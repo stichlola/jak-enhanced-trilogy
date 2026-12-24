@@ -1171,7 +1171,7 @@ void add_to_tree(tfrag3::ShrubTree& tree,
 }
 
 // Dense grass by ground class: which of the level's floor textures are grass (by name, or green on
-// average and not named as something else), then EnhancedGrass's fields on them
+// average and not named as something else; Jak 1's by a list), then EnhancedGrass's fields on them
 void add_ground_class_grass(tfrag3::Level& level,
                             const std::string& name,
                             Ground& ground,
@@ -1232,12 +1232,42 @@ void add_ground_class_grass(tfrag3::Level& level,
                                 "brick", "road", "tile", "mud", "root", "bark", "water", "cliff"});
     const bool green = s[1] > s[0] * 1.06 && s[1] > s[2] * 1.2 && s[1] > 30.0;
     grassy[tex] = named || (green && !other);
+    if (g_game_version == GameVersion::Jak1) {
+      // (its lawns, by their exact names: there the edges' fringes, what hangs down the cliffs, the
+      // canopies and the far hills are green or called grass too, and the swamp's leaf litter)
+      grassy[tex] = false;
+      for (const char* lawn : {"vil1-jng-leafyground", "vil1-jng-leafyground-hitweak", "bch-leafyground",
+                               "jng-leafyground", "rol-grass-ground-hirez", "v2-grass-ground-hirez",
+                               "ogr-vil2grass", "tra-grass"}) {
+        grassy[tex] = grassy[tex] || nm == lawn;
+      }
+    }
     for (int c = 0; c < 3; c++) {
       rgb[tex][c] = (float)(s[c] / 255.0);
     }
     lg::debug("[enhanced] grass class {}: {} {:.0f} m2 rgb {:.0f} {:.0f} {:.0f}{}{}", name,
              textures[tex].debug_name, area[tex], s[0], s[1], s[2], green ? " green" : "",
              grassy[tex] ? " GRASS" : "");
+  }
+  if (g_game_version == GameVersion::Jak1) {
+    // (the squares laid over the lawns only: with its far islands village1 is over the most squares)
+    float lawns[4] = {1e30f, 1e30f, -1e30f, -1e30f};
+    for (u32 id = 0; id < ground.size(); id++) {
+      if (ground.tex(id) >= grassy.size() || !grassy[ground.tex(id)]) {
+        continue;
+      }
+      const Vec3* t = ground.tri(id);
+      for (int c = 0; c < 3; c++) {
+        lawns[0] = std::min(lawns[0], t[c].x());
+        lawns[1] = std::min(lawns[1], t[c].z());
+        lawns[2] = std::max(lawns[2], t[c].x());
+        lawns[3] = std::max(lawns[3], t[c].z());
+      }
+    }
+    if (lawns[0] > lawns[2]) {
+      return;
+    }
+    std::memcpy(b, lawns, sizeof(b));
   }
   // the level's blended layers lying on that floor (TRANS tfrag a few cm over it): where a dirt or
   // litter layer shows (its vertex alpha), the grass thins out and leaves it bare, or the blades
@@ -1253,7 +1283,8 @@ void add_ground_class_grass(tfrag3::Level& level,
                           "litter", "path", "dirt", "mud", "puddle", "root"});
   }
   int wet_spots = 0, decal_spots = 0;
-  enhanced_grass_ground_fields(level, name, b, [&](float x, float z, float* y, float* g, float* col) {
+  int layer = 0;
+  const GrassGround spot = [&](float x, float z, float* y, float* g, float* col) {
     u32 tex = kNoTex;
     *g = 0.f;
     // the highest floor of the level's own tfrag (not the height field; not a tree's canopy or a
@@ -1262,6 +1293,32 @@ void add_ground_class_grass(tfrag3::Level& level,
     ground.hfrag = nullptr;
     float vc[3] = {128.f, 128.f, 128.f};
     bool found = ground.height(x, z, 1e9f, 2e9f, 0.f, y, &tex, true, vc);
+    bool other_layer = false;
+    if (found && g_game_version == GameVersion::Jak1) {
+      // (Jak 1's cliffs hang far out over its lawns, with lawns of their own on top. From the highest
+      // floor down, the first lawn with 3 m of air over it, then, for a second round of fields, the
+      // next one with 5 m: the meshes also go on under one another, a little below)
+      auto free_air = [&](float h, float meters) {
+        const float half = (meters - 0.15f) * 0.5f * kMeter;
+        float over;
+        return !ground.height(x, z, h + 0.15f * kMeter + half, half, half, &over);
+      };
+      float at = 1e7f, h, lawn_vc[3];
+      u32 t = kNoTex;
+      int lawns = 0;
+      for (int n = 0; n < 24 && lawns <= layer &&
+                      ground.height(x, z, at, 2e7f, 0.f, &h, &t, true, lawn_vc);
+           n++) {
+        if (t < grassy.size() && grassy[t] && free_air(h, lawns ? 5.f : 3.f)) {
+          *y = h;
+          tex = t;
+          std::memcpy(vc, lawn_vc, sizeof(vc));
+          lawns++;
+        }
+        at = h - 0.2f * kMeter;
+      }
+      other_layer = lawns <= layer;
+    }
     if (found && tex < grassy.size() && grassy[tex]) {
       // (none where anything stands on it lower than 3 m over it: a rock, roots, a ledge; none under
       // the level's water within 20 m over it: a grassy bed under a pond)
@@ -1292,9 +1349,17 @@ void add_ground_class_grass(tfrag3::Level& level,
         }
       }
     }
+    if (other_layer) {
+      *g = -*g;
+    }
     ground.hfrag = hfrag;
     return found;
-  });
+  };
+  enhanced_grass_ground_fields(level, name, b, spot);
+  if (g_game_version == GameVersion::Jak1) {
+    layer = 1;
+    enhanced_grass_ground_fields(level, name, b, spot);
+  }
   if (wet_spots > 0 || decal_spots > 0) {
     lg::info("[enhanced] grass: {} grassy floor: {} spots under water skipped, {} mostly under a decal",
              name, wet_spots, decal_spots);
@@ -1426,7 +1491,7 @@ void enhanced_add_vegetation(tfrag3::Level& level, const std::string& name) {
   if (level.shrub_trees.empty()) {
     return;
   }
-  if (g_game_version == GameVersion::Jak3 && ground.size() > 0) {
+  if ((g_game_version == GameVersion::Jak3 || g_game_version == GameVersion::Jak1) && ground.size() > 0) {
     // (the level's water surfaces: no ground-class grass under them)
     // (and its blended layers, by texture: decals keep their spots bare)
     Ground water, trans;
