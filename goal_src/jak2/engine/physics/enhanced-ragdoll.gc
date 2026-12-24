@@ -1662,17 +1662,18 @@
 (defun rd-owed! ((b rd-body) (proc enemy))
   "In the city's canals the water takes the dead away at once (in-ditch), before the drop and the traffic's count.
    A body goes over the railings more often than the game's own dead: with a body both are given all the same, the
-   drop where the enemy was struck"
+   drop where the enemy was struck. One that slides in as it fades has given the drop already, not the count"
   (when (and (<= (-> proc hit-points) 0)
-             (not (logtest? (enemy-flag death-start) (-> proc enemy-flags)))
              (-> proc next-state)
              (= (-> proc next-state name) 'in-ditch)
              )
-    (let ((at (new 'stack-no-clear 'vector)))
-      (vector-copy! at (-> proc root trans))
-      (vector-copy! (-> proc root trans) (-> b from))
-      (send-event proc 'death-start #f)
-      (vector-copy! (-> proc root trans) at)
+    (when (not (logtest? (enemy-flag death-start) (-> proc enemy-flags)))
+      (let ((at (new 'stack-no-clear 'vector)))
+        (vector-copy! at (-> proc root trans))
+        (vector-copy! (-> proc root trans) (-> b from))
+        (send-event proc 'death-start #f)
+        (vector-copy! (-> proc root trans) at)
+        )
       )
     (send-event (ppointer->process (-> proc parent)) 'child-killed)
     )
