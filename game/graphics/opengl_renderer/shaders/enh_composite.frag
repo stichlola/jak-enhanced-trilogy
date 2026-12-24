@@ -431,7 +431,7 @@ uniform float chr_occ_on;   // its height span (m); 0: none this frame
 uniform float tune_chr_occ = 0.7;     // characters' ground occlusion: darkening right under them (0: off)
 uniform float tune_chr_occ_r = 0.45;   // ...its soft reach around their silhouette (m)
 uniform float tune_chr_occ_h = 1.2;    // ...and the height gap over which it fades (m)
-uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 77 the reflection's fallback as without the mipped picture (Jak 1, 2, the night), 75 that with the fog's color for what stands (as before), 79 the deep water's bank color from any ground near it, a wall's face too (test), 80 the other body (the game's own sea where ours is, ours where the game's is: Jak 1), 81 a sky pixel the game left black mirrors black (as before), 82 the sky's share of the mirror in full where the game's sea is the body, 83 the black plane past the edge of Jak 1's sea stays black (as before), 53 the puddles' dips take a character's feet for a curb (ground_hollow, as before)
+uniform float tune_water_dbg = 0.0;  // test: 1 no lamp columns, 2 no beacons, 3 no reflection, 4 water mask, 5 traced hits/distance/fresnel (r/g/b), 6 hits red / far-mirror share green, 7 depth sources (r far-sea copy = scene, g Hi-Z sea/sky, b near ocean in front), 8 height-8m/shade/slope, 9 deep/near_fade/fresnel, 10 env sample (r fog fallback, g ray ahead, b its screen y), 11 reflection only, 12 no fog fallback for env rays that land on the sea, 13 pond rule/height about 9 m/deep (r/g/b), 14 fresnel (grey), 15 slope (grey), 16 no sun shade on the water or its reflections, 17 the effects' day gain over water too, 18 the shade on the water / on the reflected scene (r/g), 30 no ground color on a creek's edge, 31 no fade at the very edge, 32 no shore foam, 33 no wet shore band, 34 nothing of the game's picture showing through, 35-39 splash sprites (see there), 40 shore foam in fixed white (unlit, as before), 71 lamp/headlight/beacon columns without the cost cull (every light on every pixel, as before), 72 a reflection out of the picture reads its edge's pixels (as before), 73 where the world's tone stands in (r) / the sky over the top row's sample (g) / traced hits (b), 74 no dimmer body in the low sun's shade, 76 the sun's shade on the water from four fixed taps (hard edge, as before), 77 the reflection's fallback as without the mipped picture (Jak 1, 2, the night), 75 that with the fog's color for what stands (as before), 79 the deep water's bank color from any ground near it, a wall's face too (test), 80 the other body (the game's own sea where ours is, ours where the game's is: Jak 1), 81 a sky pixel the game left black mirrors black (as before), 82 the sky's share of the mirror in full where the game's sea is the body, 83 the black plane past the edge of Jak 1's sea stays black (as before), 53 the puddles' dips take a character's feet for a curb (ground_hollow, as before), 54 one raised neighbor makes a gutter (ground_hollow, as before)
 uniform float tune_raw_view = 0.0;  // test: 1 the game's own picture (vanilla's colors, effects included, no post), 2 on the right half
 uniform float tune_night_keep_raw = 1.0;  // the night spares what's bright in the game's own picture (0: after AO/shadows)
 uniform float tune_night_raw_lo = 0.6;    // ...from this luma of it (0.4: as the composite's own)
@@ -3117,6 +3117,7 @@ float ground_hollow(vec3 pv, float on_sand_px) {
   // (the six directions: pairs k, k+3 on each ring, the outer ring turned 30 degrees)
   float bend_min = 1.0;
   float foot = 0.0;
+  float foot_n = 0.0;
   float pairs = 0.0;
   float bn_min = 1e3, bn_max = -1e3;
   for (int p = 0; p < 6; p++) {
@@ -3134,6 +3135,7 @@ float ground_hollow(vec3 pv, float on_sand_px) {
     if (max(da, db) > 0.05 && min(da, db) > -0.02) {
       foot = max(foot, bend);
     }
+    foot_n += smoothstep(0.03, 0.07, max(da, db)) * smoothstep(-0.03, -0.01, min(da, db));
     pairs += 1.0;
   }
   // (not on the desert's sand (the area's sand grade, and the pixel marked sand or rock): its ground
@@ -3152,6 +3154,13 @@ float ground_hollow(vec3 pv, float on_sand_px) {
     // 0.6 m every way and held a hard-edged block of puddle on the open sand. A hollow in sand that
     // holds 1 cm of water rises about 0.4 cm over 0.6 m, never 2)
     bend_min *= 1.0 - desert * smoothstep(0.012, 0.024, bn_max * 0.36);
+  }
+  // (a gutter runs along its curb: most of the six pairs cross it. One pair was enough, and every
+  // slab's rim, stone or root 5 cm high on level paving came back once per neighbor, a set of
+  // shifted hard-edged copies: the dark shards on Spargus' slabs for minutes after the rain.
+  // tune_water_dbg 54: one pair is enough, as before)
+  if (abs(tune_water_dbg - 54.0) > 0.5) {
+    foot *= smoothstep(0.35, 0.75, foot_n / max(pairs, 1.0));
   }
   foot *= 1.0 - desert;
   return pairs > 2.5 ? max(bend_min, foot) : 0.0;
