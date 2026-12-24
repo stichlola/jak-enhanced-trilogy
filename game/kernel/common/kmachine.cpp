@@ -1220,6 +1220,14 @@ static void enhanced_test_switches(const std::string& level) {
                                         // (12-16: the green places, for the grass and the trees)
                                         "desert-bbush-dese", "foresta-start",       "volcanoa-start",
                                         "stadium-start",  "rubblea2-start"};
+  // (Jak II's: 0-9 the city, 10-19 out of it and its other levels under the sky, 20-27 its rooms)
+  static const char* const kTravel2[] = {
+      "ctysluma-alley", "ctyport-start",  "ctypal-tomb",    "ctymarkb-tanker",  "ctyfarma-start",
+      "ctygenb-start",  "stadium-start",  "ctyslumc-slums", "ctyinda-start",    "ctyport-hiphog",
+      "forest-start",   "ruins-start",    "mountain-start", "strip-start",      "atoll-start",
+      "palroof-boss",   "consite-airlock", "mincan-start",  "stadiumb-start",   "skatea-start",
+      "hiphog-start",   "hideout-start",  "gungame-start",  "onintent-start",   "oracle-start",
+      "vinroom-start",  "kiosk-start",    "sewer-start"};
   // (the requests below wait until a level has been up for 6 s: a debug.tp left in the tuning file
   // from the last run crashed gk (0xC0000005) while Spargus was loading. They are kept, not dropped,
   // and fire once the level is ready)
@@ -1236,9 +1244,11 @@ static void enhanced_test_switches(const std::string& level) {
   static float asked_travel = -1.f;
   if ((float)t_travel >= 0.f && (float)t_travel != asked_travel) {
     asked_travel = (float)t_travel;
-    const int i = std::min((int)asked_travel, (int)(sizeof(kTravel) / sizeof(kTravel[0])) - 1);
-    lg::info("[enhanced] debug.travel {} in {}", kTravel[i], level.empty() ? "none" : level);
-    g_enhanced_menu.ask(2, kTravel[i]);
+    const bool jak2 = g_game_version == GameVersion::Jak2;
+    const int i = std::min((int)asked_travel, (int)(jak2 ? std::size(kTravel2) : std::size(kTravel)) - 1);
+    const char* const place = jak2 ? kTravel2[i] : kTravel[i];
+    lg::info("[enhanced] debug.travel {} in {}", place, level.empty() ? "none" : level);
+    g_enhanced_menu.ask(2, place);
     return;
   }
   static const EnhancedTune t_tp("debug.tp", {0.f, 0.f, 0.f, 0.f});
