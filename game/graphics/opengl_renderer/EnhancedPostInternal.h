@@ -221,7 +221,7 @@ struct ZoneWeather {
   }
   float morning_mist = 0.f;
   bool game_dust = false;
-  // the light fog (Enhanced's, Jak 3): how much of it, fixed, or its own spells (period > 0: none,
+  // the light fog (Enhanced's, Jak 3 and II): how much of it, fixed, or its own spells (period > 0: none,
   // a little of it, all of it); the heavy fog is a weather spell
   float fog = 0.f;
   float fog_period = 0.f, fog_clear = 0.f, fog_light = 0.f, fog_light_amount = 0.5f;
@@ -265,11 +265,12 @@ inline World g_world;
 
 // Enhanced's own fog (the haze with the distance, the low fog on the ground, the drifting mist of
 // the volume pass, the morning's fog). It gave trouble in all three games and was switched off
-// (2026-11-06); it is back in Jak 3 in two strengths: a very light one, common, and a heavy one, a
-// rare weather spell. Jak 1 and 2: still off, the weather never brings it and the menu doesn't
-// offer it. The game's own fog is untouched everywhere.
+// (2026-11-06); it is back in Jak 3 and Jak II in two strengths: a very light one, common, and a
+// heavy one, a rare weather spell. Jak 1: still off, the weather never brings it and the menu
+// doesn't offer it. The game's own fog is untouched everywhere (Jak II: ours only adds what a level's
+// own strong fog leaves, fog_now's m_game_fog).
 inline bool enhanced_fog_game() {
-  return g_game_version == GameVersion::Jak3;
+  return g_game_version == GameVersion::Jak3 || g_game_version == GameVersion::Jak2;
 }
 // the menu's Fog (Settings::fog_mode)
 enum FogMode { kFogWeather, kFogNone, kFogAlwaysLight, kFogAlwaysHeavy, kFogModes };
@@ -337,7 +338,7 @@ static_assert(kWeatherPresets[kWeatherCustom].name[0] == 'C' &&
                   kWeatherPresets[kWeatherCustom].name[1] == 'u',
               "kWeatherCustom must be the Custom preset");
 // the Weather combo's order (ids): classic first, the two fogs after them where the fog is on (Jak
-// 3, the menu's Fog not off); 5, 6, 12, 15, 16 and 20 are left out but stay valid (a saved or
+// 3 and II, the menu's Fog not off); 5, 6, 12, 15, 16 and 20 are left out but stay valid (a saved or
 // scripted one still shows its name)
 constexpr int kWeatherMenuOrder[] = {1, 0, 7, 9, 22, 10, 2, 11, 4, 3, 19, 17, 8, 18, 21};
 constexpr int kWeatherMenuFog[] = {13, 14};

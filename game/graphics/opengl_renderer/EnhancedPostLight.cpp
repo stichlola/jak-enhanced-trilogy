@@ -77,11 +77,20 @@ EnhancedPost::FogNow EnhancedPost::fog_now() const {
   if (l <= 0.f) {
     return f;
   }
+  // (Jak II: where the level's own fog is strong already ours only adds what it leaves, down to
+  // nothing: the two never stack. fog.game_room: the game's share 150 m off from which ours thins,
+  // and at which it is gone)
+  static const EnhancedTune t_room("fog.game_room", {0.25f, 0.6f});
+  float room = 1.f;
+  if (g_game_version == GameVersion::Jak2 && t_room.size() >= 2) {
+    const float x = std::clamp((m_game_fog - t_room[0]) / std::max(t_room[1] - t_room[0], 0.01f), 0.f, 1.f);
+    room = 1.f - x * x * (3.f - 2.f * x);
+  }
   f.density = mix(1.f / std::max((float)t_l_range, 1.f), 1.f / std::max((float)t_h_range, 1.f), h);
   f.height = std::max(mix(t_l_height, t_h_height, h), 1.f);
-  f.amount = std::clamp(l * mix(t_l_amount, t_h_amount, h), 0.f, 1.f);
-  f.mist = std::max(h * (float)t_h_mist, 0.f);
-  f.vol_density = std::max(h * m_settings.mist_density * (float)t_h_volume, 0.f);
+  f.amount = std::clamp(l * mix(t_l_amount, t_h_amount, h), 0.f, 1.f) * room;
+  f.mist = std::max(h * (float)t_h_mist, 0.f) * room;
+  f.vol_density = std::max(h * m_settings.mist_density * (float)t_h_volume, 0.f) * room;
   return f;
 }
 
@@ -285,7 +294,7 @@ void EnhancedPost::update_scene() {
   float rain = 0.f, dust = 0.f, storm = 0.f, mist = 0.f, clear = 0.f, wet = -1.f, sunny = 0.f;
   float snow = 0.f;
   float fog = 0.f;
-  // (Enhanced's fog: only in Jak 3, and not with the menu's Fog off. Test: tuning fog.mode holds the
+  // (Enhanced's fog: in Jak 3 and Jak II, and not with the menu's Fog off. Test: tuning fog.mode holds the
   // menu's Fog, 0 with the weather, 1 off, 2 always light, 3 always heavy; -1: the menu's own)
   static const EnhancedTune t_fog_mode("fog.mode", -1.f);
   const int fog_mode = (float)t_fog_mode >= 0.f
@@ -743,6 +752,9 @@ void EnhancedPost::update_scene() {
     for (const auto& prefix : g_world.no_fog[game_index()]) {
       roofed = roofed || level.rfind(prefix, 0) == 0;
     }
+    if (g_game_version == GameVersion::Jak2 && m_town_lights) {
+      roofed = m_enclosed;  // (a room's level counts from the street before its door, as above)
+    }
     float want_fog = kFogLight * std::max(fog, std::min(1.f, 3.f * mist)) + (1.f - kFogLight) * mist;
     if (fog_mode == kFogAlwaysLight) {
       want_fog = kFogLight;
@@ -763,7 +775,14 @@ void EnhancedPost::update_scene() {
       want_fog = 0.f;
     }
     // (the morning's low fog too: none under a roof, none with the fog off)
-    if (!fog_on || roofed || (test && (float)t_test < 0.5f)) {
+    const bool no_dawn = !fog_on || roofed || (test && (float)t_test < 0.5f);
+    if (g_game_version == GameVersion::Jak2) {
+      // (eased through a door, fog.door_s: it left the street behind Jak in one frame. Jak 3: at once)
+      static const EnhancedTune t_door("fog.door_s", 1.5f);
+      static float dawn_open = 1.f;
+      ease(dawn_open, no_dawn ? 0.f : 1.f, 1.f - std::exp(-dt / std::max((float)t_door, 0.001f)));
+      m_dawn_fog *= dawn_open;
+    } else if (no_dawn) {
       m_dawn_fog = 0.f;
     }
     // fog comes and goes slowly (half a minute); in a few seconds through a door, and when the
@@ -856,8 +875,11 @@ void EnhancedPost::update_scene() {
   ease(m_puddle, wet, 1.f - std::exp(-dt / (wet > m_puddle ? 20.f : 220.f)));
   g_enhanced_merc.wet = std::max(m_rain, m_wet * 0.5f);
   g_enhanced_play_weather.sand = std::clamp(std::max(m_dust, game_dust), 0.f, 1.f);
-  // (the heavy fog only: the light one hides nothing of the play)
-  g_enhanced_play_weather.fog = fog_heavy();
+  // (the heavy fog only: the light one hides nothing of the play. Jak II: only what is drawn of it,
+  // nothing where the level's own fog leaves it no room or at the Performance preset, whose composite
+  // has no depth: the minimap went away in clear air)
+  g_enhanced_play_weather.fog =
+      g_game_version != GameVersion::Jak2 ? fog_heavy() : s.ssao ? std::min(m_mist, 1.f) : 0.f;
   g_enhanced_play_weather.own_rain = weather_mode != 0;
 
   // the ambient sound loops (game/sound/common/enhanced_ambience): rain, light and then heavy, the
@@ -3564,8 +3586,8 @@ void EnhancedPost::do_volume(SharedRenderState* render_state,
       seat = 0.f;
     } else if (pl.valid && pl.state == 4) {
       seat = 0.4f;
-    } else if (pl.valid && pl.state == 2 && (pl.flags & 8) == 0) {
-      seat = 1.f;
+    } else if (pl.valid && pl.state == 2 && (pl.flags & 8) == 0 && g_game_version != GameVersion::Jak2) {
+      seat = 1.f;  // (on wheels: Jak II's vehicles all hover, and its game code doesn't say so)
     }
     if (seat >= 0.f) {
       const float y = jak_y - seat;
