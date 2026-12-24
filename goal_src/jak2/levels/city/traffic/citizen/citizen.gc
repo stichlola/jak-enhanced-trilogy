@@ -267,7 +267,9 @@
      (go (method-of-object this knocked))
      )
     (('traffic-off)
-     (if (not (logtest? (-> this flags) (citizen-flag persistent)))
+     ;; Enhanced: nor the dead that have a ragdoll (enhanced-ragdoll.gc). Even when it's over (rd-dying?): the traffic
+     ;; runs before their :code, whose last step counts them ('child-killed)
+     (if (not (or (logtest? (-> this flags) (citizen-flag persistent)) (rd-body-of this)))
          (go-inactive this)
          )
      )

@@ -129,6 +129,7 @@
    (water-height   float)
    (launch         vector :inline)   ;; the blow: the speed it gives, units per second, world
    (hit-pos        vector :inline)
+   (from           vector :inline)   ;; where the enemy stood then
    (center         vector :inline)
    (center-vel     vector :inline)
    (spin           vector :inline)   ;; radians per second
@@ -513,11 +514,11 @@
   )
 
 (defun rd-type? ((proc process))
-  "Those whose skeleton and size suit it, each seen dying in the game. Not yet tried, so left with the game's
-   own death: pipe-grunt, centurion, predator, rapid-gunner, shield-gunner, monster-frog and the city's
-   metalhead-grunt and metalhead-predator."
+  "Those whose skeleton and size suit it, each seen dying in the game (the last two are the city's)"
   (case (-> proc type symbol)
-    (('crimson-guard 'crimson-guard-level 'grunt 'metalmonk 'fodder 'grenadier 'hopper 'amphibian 'juicer)
+    (('crimson-guard 'crimson-guard-level 'grunt 'pipe-grunt 'metalmonk 'fodder 'grenadier 'hopper 'amphibian
+      'juicer 'centurion 'predator 'rapid-gunner 'shield-gunner 'monster-frog 'metalhead-grunt
+      'metalhead-predator)
      #t
      )
     (else
@@ -1658,10 +1659,33 @@
   (none)
   )
 
+(defun rd-owed! ((b rd-body) (proc enemy))
+  "In the city's canals the water takes the dead away at once (in-ditch), before the drop and the traffic's count.
+   A body goes over the railings more often than the game's own dead: with a body both are given all the same, the
+   drop where the enemy was struck. One that slides in as it fades has given the drop already, not the count"
+  (when (and (<= (-> proc hit-points) 0)
+             (-> proc next-state)
+             (= (-> proc next-state name) 'in-ditch)
+             )
+    (when (not (logtest? (enemy-flag death-start) (-> proc enemy-flags)))
+      (let ((at (new 'stack-no-clear 'vector)))
+        (vector-copy! at (-> proc root trans))
+        (vector-copy! (-> proc root trans) (-> b from))
+        (send-event proc 'death-start #f)
+        (vector-copy! (-> proc root trans) at)
+        )
+      )
+    (send-event (ppointer->process (-> proc parent)) 'child-killed)
+    )
+  0
+  (none)
+  )
+
 (defun rd-free! ((proc process))
   "The enemy's joints back to the game: its state is over (the process may be used again)"
   (let ((b (rd-body-of proc)))
     (when b
+      (rd-owed! b (the-as enemy proc))
       (when (= (-> b stage) 1)
         (let ((mine (the-as (function cspace transformq none) rd-joint-callback)))
           (dotimes (i (-> b count))
@@ -1710,6 +1734,7 @@
             (vector-copy! (-> b launch) speed)
             (set! (-> b hit?) hit?)
             (vector-copy! (-> b hit-pos) (-> self incoming attacker-pos))
+            (vector-copy! (-> b from) (-> self root trans))
             (set! (-> b time) 0.0)
             (set! (-> b calm-time) 0.0)
             (set! (-> b ground-time) 0.0)
@@ -1727,7 +1752,8 @@
   )
 
 (defbehavior rd-claim-fallen! enemy ()
-  "For die and die-falling: no knock-back, only a push the way the blow went if it has just landed"
+  "For die and die-falling: no knock-back, only a push the way the blow went if it has just landed.
+   In the middle of a jump it goes on with the jump's speed, or it would stop dead in the air."
   (let ((push (new 'stack-no-clear 'vector))
         (fresh? (not (time-elapsed? (-> self incoming attack-time) (seconds 0.1))))
         )
@@ -1736,6 +1762,9 @@
       (enemy-method-50 self push)
       (vector-float*! push push (meters 5))
       (set! (-> push y) (meters 3))
+      (if (focus-test? self in-air)
+          (vector+! push push (-> self root transv))
+          )
       )
     (rd-claim! push fresh?)
     )
