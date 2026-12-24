@@ -1771,9 +1771,9 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       if (kind >= EnhancedFires::HEARTH) {
         // (Jak 1, from dusk to dawn: the hearth's trembles, the warp gate's is still. tuning
         // lights.hearth, lights.gate: meters above the spawner, reach, strength, color, kind. The
-        // hearth a lamp, not a fire under a roof (0.25): that one's floor, lit 3 times as far, is a
-        // temple's, out through a hut's walls)
-        static const EnhancedTune t_hearth("lights.hearth", {1.6f, 11.f, 2.f, 1.f, 0.5f, 0.18f, 0.f});
+        // hearth a lamp shut in a room (0.1), not a fire under a roof (0.25): that one's floor, lit 3
+        // times as far, is a temple's, out through a hut's walls)
+        static const EnhancedTune t_hearth("lights.hearth", {1.6f, 11.f, 2.f, 1.f, 0.5f, 0.18f, 0.1f});
         static const EnhancedTune t_gate("lights.gate", {2.5f, 9.f, 0.6f, 0.3f, 0.6f, 1.f, 1.25f});
         const EnhancedTune& t = kind == EnhancedFires::HEARTH ? t_hearth : t_gate;
         const float wp[3] = {fs[0], fs[1] + t[0] * kMeter, fs[2]};
@@ -4084,12 +4084,14 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // (light_fx_bits: which of the first 64 lights the loops over the whole view take, so a pixel
     // doesn't read the others' places to find out. xy: those with a glow in the air, the main lamps
     // (not the big area lights, those would fill the whole view; nor a glowing surface's light, no
-    // bulb in the air above the lava); zw: those with a halo)
+    // bulb in the air above the lava; nor a lamp shut in a small room, kind 0.1, a hut's hearth: its
+    // glow showed on the outside of the wall); zw: those with a halo)
     uint32_t fx_bits[4] = {};
     for (int i = 0; i < n; i++) {
       light_block[kBlockShare + i * 4] = light_mainw[i];
       light_block[kBlockShare + i * 4 + 1] = light_halow[i];
-      if (i < 64 && std::abs(color[i * 4 + 3] - 1.25f) >= 0.1f) {
+      const float kind = color[i * 4 + 3];
+      if (i < 64 && std::abs(kind - 1.25f) >= 0.1f && std::abs(kind - 0.1f) >= 0.05f) {
         if (light_mainw[i] > 0.f && pos[i * 4 + 3] <= 20.f * kMeter) {
           fx_bits[i / 32] |= 1u << (i % 32);
         }
