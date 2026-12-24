@@ -307,9 +307,9 @@ inline u8 enhanced_char_material(std::string name) {
       word({"horn", "spat", "lightbrownspat"})) {
     return kCharLeather;
   }
-  if (has({"cloth", "scarf", "pants", "skirt", "wrap", "shirt", "sleeve", "jacket", "tunic", "waistband", "legg",
-           "fabric", "towel", "bandana", "jeans", "vest", "coat", "underwear", "undergarment", "diaper", "corset",
-           "headband", "pantleg", "inseam"}) ||
+  if (has({"cloth", "cotton", "suede", "cloak", "scarf", "pants", "skirt", "wrap", "shirt", "sleeve",
+           "jacket", "tunic", "waistband", "legg", "fabric", "towel", "bandana", "jeans", "vest", "coat",
+           "underwear", "undergarment", "diaper", "corset", "headband", "pantleg", "inseam"}) ||
       word({"rag", "robe", "cape", "hood", "sash", "sock"})) {
     return kCharCloth;
   }
