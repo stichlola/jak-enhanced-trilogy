@@ -212,7 +212,8 @@ enum EnhancedCharMaterial : u8 {
   kCharEye = 7,
   kCharLens = 8,
   kCharLamp = 9,  // a prop's lamp or lit sign (enhanced_material's kLamp): merc2.frag writes it 0.2 long
-  kCharSleeve = 10  // skin with blue fabric painted beside it (Jak's arm): skin to merc2.frag, and enh_sleeve
+  kCharSleeve = 10,  // skin with blue fabric painted beside it (Jak's arm): skin to merc2.frag, and enh_sleeve
+  kCharLava = 11     // lava drawn as a model (Jak 1): kCharDefault to merc2.frag, and enh_lava (0.48 long)
 };
 
 inline u8 enhanced_char_material(std::string name) {
@@ -245,6 +246,15 @@ inline u8 enhanced_char_material(std::string name) {
   // a prop's lamps and lit signs (the Hip Hog's neons): as the levels' (the composite lights them at night)
   if (enhanced_material(name) == kLamp) {
     return kCharLamp;
+  }
+  // Jak 1's lava, drawn as models: the lakes of Volcanic Crater, the Mountain Pass and the Lava Tube, its
+  // falls and flows, a spout's drip, and the fire in Klaww's boulders. By name: by color they are Daxter's
+  // fur, the Precursor orbs, the zoomer and the TNT barrels too ("lava-" alone is the Lava Tube's prefix)
+  for (const char* lava : {"vil3-lava-floor", "ogr-coal", "lava-flow-01", "lava-flow-base", "lava-thicklava",
+                           "lava-floor", "ogre-boulderfire"}) {
+    if (name == lava) {
+      return kCharLava;
+    }
   }
   // bare skin and blue fabric in one picture: Jak's and Torn's sleeves, a wastelander's headscarf, a
   // marauder's glove. By name: Dark Jak's skin, the metal heads' and the blue creatures' are as blue

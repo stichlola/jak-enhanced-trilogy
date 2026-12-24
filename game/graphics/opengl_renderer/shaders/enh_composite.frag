@@ -1093,11 +1093,15 @@ bool rt_trace(vec3 o, vec3 d, float tmax, out vec3 color, out float dist) {
 // is only 0.3-0.4 in luma, so by brightness alone the night took it for scenery and nine tenths of its
 // light off it: Jak 1's lava lakes went to a dull brown. Only where there is lava around (the hot
 // air's amount, snow_heat.y): elsewhere a wall in warm lamplight has these colors too.
+// (Jak 3's volcano, water_unify: only the lava's own hue, 1 - b/r 0.86-0.97. The rock around is painted
+// in its light there, 0.61-0.84, and what of it was kept made bright patches on a black wall. Jak 1's
+// lava is paler than that through its steam)
 // (tune_water_dbg 85: off, test)
 float red_hot(vec3 game) {
   float r = max(game.r, 1e-3);
   return abs(tune_water_dbg - 85.0) < 0.5 ? 0.0
-      : snow_heat.y * smoothstep(0.32, 0.62, game.r) * smoothstep(0.5, 0.8, 1.0 - game.b / r) *
+      : snow_heat.y * smoothstep(0.32, 0.62, game.r) *
+            smoothstep(mix(0.5, 0.82, water_unify), mix(0.8, 0.9, water_unify), 1.0 - game.b / r) *
             (1.0 - smoothstep(0.7, 0.9, game.g / r));
 }
 
@@ -1688,27 +1692,21 @@ float water_side_fade(float x) {
   return smoothstep(0.0, w, e);
 }
 
-// Our sky's share over the game's where the sky shows: none under a roof, none at night
-float own_sky() {
-  return clouds.x <= 0.0 ? 0.0
-                         : clamp(clouds.x * (1.0 - clouds.w * (1.0 - sky_day)), 0.0, 1.0) *
-                               (1.0 - enclosed * tune_sky_enclosed);
-}
-
 // Water: our sky's share of what a reflection reads at a sky pixel of the game's picture: as much
-// of it as the sky itself shows there, for the game's own sky has other colors: Sandover's bay lay
-// lavender under our orange evening. In Jak II and 3 (water_unify 1) a pixel without depth may be
-// a dark backdrop or a void, and is mirrored as it is, but for Jak 3's evening: its own sky is dark
-// long before ours, and off Spargus at 19h a near-black sea lay under an orange sky. There ours by
-// the hour (dusk), where the game's picture is its sky with nothing over it (at: the pixel read;
-// told by the copy of the sky, which only Jak 3 has).
+// of it as the sky itself shows there (none under a roof, none at night), for the game's own sky has
+// other colors: Sandover's bay lay lavender under our orange evening. In Jak II and 3 (water_unify 1)
+// a pixel without depth may be a dark backdrop or a void, and is mirrored as it is, but for Jak 3's
+// evening: its own sky is dark long before ours, and off Spargus at 19h a near-black sea lay under an
+// orange sky. There ours by the hour (dusk), where the game's picture is its sky with nothing over it
+// (at: the pixel read; told by the copy of the sky, which only Jak 3 has).
 // tune_water_dbg 81: off, 88: Jak 3's evening off, tests
 vec3 sky_over(vec2 q);
 float water_own_sky(vec2 at) {
   if (clouds.x <= 0.0 || abs(tune_water_dbg - 81.0) < 0.5) {
     return 0.0;
   }
-  float own = own_sky();
+  float own = clamp(clouds.x * (1.0 - clouds.w * (1.0 - sky_day)), 0.0, 1.0) *
+              (1.0 - enclosed * tune_sky_enclosed);
   if (water_unify > 0.5) {
     if (dusk <= 0.0 || sky_copy < 0.5 || abs(tune_water_dbg - 88.0) < 0.5) {
       return 0.0;
@@ -3504,16 +3502,17 @@ float flare_ghost(vec2 at, float aspect, float rad) {
 
 // snow in the sun, by the game's own picture: a near white with no warmth. Jak 1's snow lost its look
 // by day to three rules made for other things: the flames', the lawns', the highlights' roll-off
-// (tune_water_dbg 86: off, test)
+// (Jak 1 only: the other games have no snow of their own, and pale walls in the sun are as white.
+// tune_water_dbg 86: off, test)
 float snow_white(vec3 game) {
-  return abs(tune_water_dbg - 86.0) < 0.5 ? 0.0
+  return water_unify > 0.5 || abs(tune_water_dbg - 86.0) < 0.5 ? 0.0
       : smoothstep(0.58, 0.74, min(game.r, min(game.g, game.b))) *
             smoothstep(0.86, 0.94, game.b / max(game.r, 1e-3));
 }
 // ...and as white as a flame's core, where what glows around it (the bloom) isn't warm
 float snow_glare(vec3 game) {
   float white = min(game.r, min(game.g, game.b));
-  if (white < 0.86 || abs(tune_water_dbg - 86.0) < 0.5) {
+  if (water_unify > 0.5 || white < 0.86 || abs(tune_water_dbg - 86.0) < 0.5) {
     return 0.0;
   }
   vec3 glow = textureLod(tex_T1, tex_coord, 0.0).rgb;
@@ -4520,9 +4519,10 @@ void composite_unused() {
         }
       }
     }
-    // (and those last rows' ray lands on the game's own horizon, a dark pixel: the sky's color)
+    // (and those last rows' ray lands on the game's own horizon, a dark pixel: the sky's color, as much
+    // as the sky shown is ours. Not a test of clouds.x in the if: it cost the water's program registers)
     if (water_unify > 0.5 && abs(tune_water_dbg - 88.0) > 0.5) {
-      refl = mix(refl, env_sky, (1.0 - smoothstep(0.002, 0.005, -dot(vdir, up_view))) * (1.0 - clouds.w));
+      refl = mix(refl, env_sky, (1.0 - smoothstep(0.002, 0.005, -dot(vdir, up_view))) * min(clouds.x, 1.0) * (1.0 - clouds.w));
     }
     vec3 ssr = refl;
     float ssr_hit = 0.0;
@@ -4703,8 +4703,10 @@ void composite_unused() {
     // turquoise is the look there, and a sea that mirrors the pale low sky in full goes milky a
     // few meters out. What the traced ray finds, rocks, the shore, an island, mirrors in full.
     // tune_water_dbg 82: the sky in full too, test)
+    // (w_dusk worked out again: a value kept from up there to here takes a register from every pixel of
+    // the water's program, and on NVIDIA one too many costs it a third of its speed)
     float rsky = abs(tune_water_dbg - 82.0) < 0.5 ? 1.0
-        : mix(mix(WATER_GAME_SKY, WATER_DUSK_SKY, w_dusk), 1.0, w_unify);
+        : mix(mix(WATER_GAME_SKY, WATER_DUSK_SKY, abs(tune_water_dbg - 89.0) < 0.5 ? 0.0 : dusk * (1.0 - clouds.w)), 1.0, w_unify);
     wc = rt_mode == 3 ? refl : mix(wc, refl, rw * rws * mix(rsky, 1.0, ssr_hit));
     if (abs(tune_water_dbg - 3.0) < 0.5) {
       wc = body;  // (test: no reflection)
@@ -5668,6 +5670,11 @@ void composite_unused() {
   }
   float exposure = 1.0;
   float hot = snow_heat.y > 0.0 ? red_hot(texture(tex_T0, tex_coord).rgb) : 0.0;  // (lava)
+  // (of the models only what merc2.frag tags as lava, 0.48 long: Daxter's fur, the tips of Jak's hair
+  // and the orbs have its colors too, and shone beside a dark Jak)
+  if (pix_tag > 0.3 && pix_tag < 0.55 && abs(pix_tag - 0.48) > 0.015) {
+    hot = 0.0;
+  }
   if (night_dark.x > 0.0) {
     float dk = night_dark.x;
     if (player_view.w > 0.0 && z > 0.0) {
@@ -7287,13 +7294,6 @@ void composite_unused() {
                    texture(tex_T4, tex_coord + vec2(-st.x, st.y)).rgb +
                    texture(tex_T4, tex_coord + vec2(st.x, -st.y)).rgb +
                    texture(tex_T4, tex_coord + vec2(-st.x, -st.y)).rgb) * 0.15;
-    // (they carry the game's own sky, in Jak 1 a bright lilac where ours is blue or gold: over
-    // Sandover at 18h a purple veil. There the sun's color, half as strong. tune_water_dbg 90: as
-    // they are, test)
-    if (water_unify < 0.5 && abs(tune_water_dbg - 90.0) > 0.5) {
-      vec3 sc = sun_color();
-      shafts = mix(shafts, sc * (0.5 * luma(shafts) / max(luma(sc), 1e-3)), own_sky());
-    }
     c += shafts * shafts_strength * 0.75;
   }
 

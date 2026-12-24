@@ -1432,6 +1432,20 @@ void EnhancedPost::do_shafts(GLuint scene_tex,
   glUniform1f(glGetUniformLocation(id, "sun_side"), side);
   glUniform4f(glGetUniformLocation(id, "proj"), m_last_proj[0], m_last_proj[1], m_last_proj[2],
               m_last_proj[3]);
+  {
+    // (Jak 1: the rays in the sun's color where the sky shown is ours: near white by day, gold as it
+    // goes down, a red sunset's orange. Tuning sky.ray_tint: how much of it, 0: the game's sky's color)
+    static const EnhancedTune t_tint("sky.ray_tint", 1.f);
+    const float day[3] = {1.04f, 1.f, 0.93f}, low[3] = {1.3f, 0.97f, 0.42f}, red[3] = {2.25f, 0.7f, 0.2f};
+    float sun[3];
+    for (int i = 0; i < 3; i++) {
+      sun[i] = day[i] + (low[i] - day[i]) * m_dusk;
+      sun[i] += (red[i] - sun[i]) * m_red_dusk;
+    }
+    const bool ours = render_state->version == GameVersion::Jak1 && m_settings.clouds && !m_enclosed;
+    glUniform4f(glGetUniformLocation(id, "own_sky"), sun[0], sun[1], sun[2],
+                ours ? std::clamp(m_settings.cloud_amount * (1.f - m_night) * (float)t_tint, 0.f, 1.f) : 0.f);
+  }
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   prof.add_draw_call();
   glBindVertexArray(0);

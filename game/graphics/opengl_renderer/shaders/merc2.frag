@@ -33,6 +33,7 @@ uniform int enh_cloth;      // Enhanced: see-through cloth, shown as the game dr
 uniform float enh_char;     // Enhanced: strength of the relief and materials (0 = off, as without them)
 uniform int enh_mat;        // Enhanced: the part's material (EnhancedMaterials.h; 0 = as without it)
 uniform int enh_sleeve;     // Enhanced: skin with blue fabric painted beside it (Jak's arm): wet as cloth there
+uniform int enh_lava;       // Enhanced: lava (Jak 1's lakes and falls are models): the composite keeps its light at night
 uniform float enh_eye_lid;  // Enhanced: an eye's eyelid reaches down to this v of its texture (0 = open)
 uniform int enh_relief;     // Enhanced: tex_relief is 0 none, 1 a normal map, 2 a height map,
                             // 3 a PBR map; +4: 1 or 2 lit as PBR, with the material's own roughness
@@ -231,8 +232,8 @@ void main() {
       n = normalize(n - bump_g * (dot(n, sn) < 0.0 ? -1.0 : 1.0));
     }
     // (0.52: see-through cloth, the composite puts the game's own color back over it; 0.36: a
-    // character kept dry, enh_wet < 0: hover vehicles, the composite's rain skips it)
-    enh_normal_out = flen > 0.0 ? vec4(n * (enh_mat == MAT_LAMP ? 0.2 : (enh_cloth != 0 ? 0.52 : (enh_wet < 0.0 ? 0.36 : 0.45))) * 0.5 + 0.5, 1.0) : vec4(0.0);
+    // character kept dry, enh_wet < 0: hover vehicles, the composite's rain skips it; 0.48: lava)
+    enh_normal_out = flen > 0.0 ? vec4(n * (enh_mat == MAT_LAMP ? 0.2 : (enh_cloth != 0 ? 0.52 : (enh_wet < 0.0 ? 0.36 : (enh_lava != 0 ? 0.48 : 0.45)))) * 0.5 + 0.5, 1.0) : vec4(0.0);
   }
 
   // Enhanced: the relief in the key light, where the surface isn't already turned away from it

@@ -138,6 +138,7 @@ class Merc2 {
     GLuint enh_cloth;
     GLuint enh_mat;
     GLuint enh_sleeve;
+    GLuint enh_lava;
     GLuint enh_eye_lid;
     GLuint enh_relief;
     GLuint enh_wet;  // (merc2 only; -1 in emerc)

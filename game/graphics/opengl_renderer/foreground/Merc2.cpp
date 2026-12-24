@@ -840,6 +840,7 @@ void Merc2::init_shader_common(Shader& shader, Uniforms* uniforms, bool include_
   uniforms->enh_cloth = glGetUniformLocation(id, "enh_cloth");
   uniforms->enh_mat = glGetUniformLocation(id, "enh_mat");
   uniforms->enh_sleeve = glGetUniformLocation(id, "enh_sleeve");
+  uniforms->enh_lava = glGetUniformLocation(id, "enh_lava");
   uniforms->enh_eye_lid = glGetUniformLocation(id, "enh_eye_lid");
   uniforms->enh_relief = glGetUniformLocation(id, "enh_relief");
   uniforms->enh_wet = glGetUniformLocation(id, "enh_wet");
@@ -1597,8 +1598,9 @@ void Merc2::do_draws(const Draw* draw_array,
       mat = kCharDefault;
     }
     if (mat != last_mat) {
-      glUniform1i(uniforms.enh_mat, mat == kCharSleeve ? kCharSkin : mat);
+      glUniform1i(uniforms.enh_mat, mat == kCharSleeve ? kCharSkin : mat == kCharLava ? kCharDefault : mat);
       glUniform1i(uniforms.enh_sleeve, mat == kCharSleeve ? 1 : 0);
+      glUniform1i(uniforms.enh_lava, mat == kCharLava ? 1 : 0);
       last_mat = mat;
     }
     // Enhanced: a dry draw (DRY: hover vehicles) gets enh_wet -1: no wet look in merc2.frag, and
