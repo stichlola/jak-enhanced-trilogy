@@ -3665,6 +3665,15 @@ void EnhancedPost::do_volume(SharedRenderState* render_state,
         std::memcpy(vcol + nv * 4, sl.color[i], sizeof(float) * 3);
         nv++;
       }
+      // (lamps close together: their halos as one)
+      const float in[kVol] = {1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f};
+      float crowd[kVol] = {};
+      halo_crowd(vpos, vcol, in, nv, crowd);
+      for (int i = 0; i < nv; i++) {
+        for (int k = 0; k < 3; k++) {
+          vcol[i * 4 + k] *= crowd[i];
+        }
+      }
     }
     glUniform1i(glGetUniformLocation(id, "vl_count"), nv);
     glUniform4fv(glGetUniformLocation(id, "vl_pos"), kVol, vpos);

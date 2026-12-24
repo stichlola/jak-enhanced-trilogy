@@ -4,6 +4,7 @@
 #include "common/util/simd_util.h"
 
 #include "game/graphics/opengl_renderer/AdgifHandler.h"
+#include "game/graphics/opengl_renderer/EnhancedTune.h"
 
 #ifdef __aarch64__
 #include <arm_neon.h>
@@ -194,13 +195,39 @@ SkyBlendStats SkyBlendCPU::do_sky_blends(DmaFollower& dma,
     }
      */
     if (tex->get_data_ptr()) {
-      if (m_texture_data[buffer_idx].size() == tex->data_size()) {
+      // Enhanced: the HD textures (scripts/enhanced/hd_textures.py) are 4x the game's, the skies and
+      // clouds too. Skipped for their size, they left all of Jak 1 under a black sky. The blend takes
+      // the size of the first one; another size (a level without HD textures beside one with them) is
+      // brought to it. (tuning sky.hd_blend 0: skipped, as before)
+      static const EnhancedTune t_hd("sky.hd_blend", 1.f);
+      const bool hd = t_hd > 0.5f;
+      auto& out = m_texture_data[buffer_idx];
+      int& side = m_side[buffer_idx];
+      const u8* in = tex->get_data_ptr();
+      if (is_first_draw) {
+        const bool fine = hd && tex->w == tex->h && tex->w >= 4 && tex->w % 4 == 0;
+        const int want = fine ? tex->w : m_sizes[buffer_idx];
+        if (side != want) {
+          side = want;
+          out.assign(4 * side * side, 0);
+        }
+      }
+      const bool fits = tex->w == side && tex->h == side;
+      if (!fits && hd) {
+        m_fitted.resize(out.size());
+        for (int y = 0; y < side; y++) {
+          for (int x = 0; x < side; x++) {
+            memcpy(&m_fitted[4 * (y * side + x)],
+                   in + 4 * ((y * tex->h / side) * tex->w + x * tex->w / side), 4);
+          }
+        }
+        in = m_fitted.data();
+      }
+      if (fits || hd) {
         if (is_first_draw) {
-          blend_sky_initial_fast(intensity, m_texture_data[buffer_idx].data(), tex->get_data_ptr(),
-                                 m_texture_data[buffer_idx].size());
+          blend_sky_initial_fast(intensity, out.data(), in, out.size());
         } else {
-          blend_sky_fast(intensity, m_texture_data[buffer_idx].data(), tex->get_data_ptr(),
-                         m_texture_data[buffer_idx].size());
+          blend_sky_fast(intensity, out.data(), in, out.size());
         }
       }
 
@@ -218,8 +245,8 @@ SkyBlendStats SkyBlendCPU::do_sky_blends(DmaFollower& dma,
         }
       }
       glBindTexture(GL_TEXTURE_2D, m_textures[buffer_idx].gl);
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, m_sizes[buffer_idx], m_sizes[buffer_idx], 0, GL_RGBA,
-                   GL_UNSIGNED_INT_8_8_8_8_REV, m_texture_data[buffer_idx].data());
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, side, side, 0, GL_RGBA, GL_UNSIGNED_INT_8_8_8_8_REV,
+                   out.data());
 
       render_state->texture_pool->move_existing_to_vram(m_textures[buffer_idx].tex,
                                                         m_textures[buffer_idx].tbp);

@@ -3391,6 +3391,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     if (n > 0) {
       n_main = std::max(n_main, 1);  // (the composite's test for any light at all)
     }
+    float light_crowd[kLights] = {};  // (lamps close together: their halos as one)
+    halo_crowd(pos, color, light_halow, n, light_crowd);
     {
       // the strongest few back in world space for the smoke particles, drawn next frame
       auto& sl = g_enhanced_smoke_lights;
@@ -4388,7 +4390,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     uint32_t fx_bits[4] = {};
     for (int i = 0; i < n; i++) {
       light_block[kBlockShare + i * 4] = light_mainw[i];
-      light_block[kBlockShare + i * 4 + 1] = light_halow[i];
+      light_block[kBlockShare + i * 4 + 1] = light_halow[i] * light_crowd[i];
       const float kind = color[i * 4 + 3];
       if (i < 64 && std::abs(kind - 1.25f) >= 0.1f && std::abs(kind - 0.1f) >= 0.05f) {
         if (light_mainw[i] > 0.f && pos[i * 4 + 3] <= 20.f * kMeter) {
