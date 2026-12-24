@@ -32,6 +32,7 @@ uniform float tune_cloth_wet_body = 1.0;  // the worn cloth wet as the simulated
 uniform int enh_cloth;      // Enhanced: see-through cloth, shown as the game draws it (no post)
 uniform float enh_char;     // Enhanced: strength of the relief and materials (0 = off, as without them)
 uniform int enh_mat;        // Enhanced: the part's material (EnhancedMaterials.h; 0 = as without it)
+uniform int enh_sleeve;     // Enhanced: skin with blue fabric painted beside it (Jak's arm): wet as cloth there
 uniform float enh_eye_lid;  // Enhanced: an eye's eyelid reaches down to this v of its texture (0 = open)
 uniform int enh_relief;     // Enhanced: tex_relief is 0 none, 1 a normal map, 2 a height map,
                             // 3 a PBR map; +4: 1 or 2 lit as PBR, with the material's own roughness
@@ -370,9 +371,9 @@ void main() {
     vec3 n = nb;
     vec3 v = normalize(vtx_view);
     vec3 l = normalize(vtx_key);
-    // cloth by its material, and painted on an arm or a head (Jak's sleeve: bluer than any skin)
+    // cloth by its material, or the blue of a painted sleeve (Dark Jak's skin beside it stays under 1.25)
     float cloth = enh_mat == MAT_CLOTH ? 1.0 :
-                  enh_mat == MAT_SKIN ? smoothstep(1.1, 1.3, (T0.b + 0.01) / (T0.r + 0.01)) : 0.0;
+                  enh_sleeve != 0 ? smoothstep(1.25, 1.4, (T0.b + 0.01) / (T0.r + 0.01)) : 0.0;
     cloth *= clamp(tune_cloth_wet_body, 0.0, 1.0);
     vec3 fabric = vec3(0.0);
     if (cloth > 0.0) {

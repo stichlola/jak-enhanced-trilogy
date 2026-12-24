@@ -211,7 +211,8 @@ enum EnhancedCharMaterial : u8 {
   kCharFur = 6,
   kCharEye = 7,
   kCharLens = 8,
-  kCharLamp = 9  // a prop's lamp or lit sign (enhanced_material's kLamp): merc2.frag writes it 0.2 long
+  kCharLamp = 9,  // a prop's lamp or lit sign (enhanced_material's kLamp): merc2.frag writes it 0.2 long
+  kCharSleeve = 10  // skin with blue fabric painted beside it (Jak's arm): skin to merc2.frag, and enh_sleeve
 };
 
 inline u8 enhanced_char_material(std::string name) {
@@ -244,6 +245,12 @@ inline u8 enhanced_char_material(std::string name) {
   // a prop's lamps and lit signs (the Hip Hog's neons): as the levels' (the composite lights them at night)
   if (enhanced_material(name) == kLamp) {
     return kCharLamp;
+  }
+  // bare skin and blue fabric in one picture: Jak's and Torn's sleeves, a wastelander's headscarf, a
+  // marauder's glove. By name: Dark Jak's skin, the metal heads' and the blue creatures' are as blue
+  if (name == "jakc-arm" || name == "torn-armlft" || name == "wstlander-02-head" ||
+      name == "marauder-hand-blue") {
+    return kCharSleeve;
   }
   // reflections and animation targets are no surface of their own
   if (has({"environment", "envmap", "reflection", "-dest", "shadow", "glow"})) {
