@@ -255,7 +255,7 @@ class EnhancedPost {
     float fx_detail = 1.f;         // richer smoke, fire, explosions, shots and scorch marks (0 = off)
     float hit_chroma = 1.f;        // colors split on a hit and as Dark Jak (0 = off)
     float dawn_fog = 1.f;          // the morning's low fog (0 = off)
-    // Enhanced's own fog (Jak 3; FogMode in EnhancedPostInternal.h): 0 with the weather (the light
+    // Enhanced's own fog (Jak 3, II; FogMode in EnhancedPostInternal.h): 0 with the weather (the light
     // one often, the heavy one a rare spell), 1 off, 2 always light, 3 always heavy
     int fog_mode = 0;
     float cloud_rays = 1.f;        // the low sun's rays through the gaps in the clouds (0 = off)
@@ -1003,6 +1003,7 @@ class EnhancedPost {
   std::string m_visit_zone;     // the zone (town) Jak was last in; m_visit_offset: where its weather cycle starts
   double m_visit_offset = 0.0;
   float m_fog = 0.f;    // Enhanced's fog, its level: 0 none, kFogLight the light one, 1 the heavy one
+  float m_game_fog = 0.f;  // Jak II: the game's own fog's share of the picture 150 m off (0..1), eased
   bool m_vol_mist = false;  // the volume pass holds mist (the heavy fog), not only the lamps' light
   bool m_fog_roofed = false;  // no fog here: under a roof (the last frame's)
   int m_fog_picked = -1;      // the menu's Fog and Weather, as last seen

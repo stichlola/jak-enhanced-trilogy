@@ -1153,6 +1153,27 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     static const EnhancedTune t_blast_punch("look.blast_punch", 1.f);
     const int bits = ((float)t_sky_extras > 0.5f ? 1 : 0) | ((float)t_blast_day > 0.5f ? 2 : 0) |
                      ((float)t_blast_punch > 0.5f ? 4 : 0);
+    // (Jak II: how much of the picture the game's own fog takes 150 m off, as tfrag3.vert works it
+    // out: fog_now leaves a level's strong fog alone. Test: tuning fog.game_log 1 logs it)
+    if (g_game_version == GameVersion::Jak2 && have_scene) {
+      const auto& cm = render_state->camera_matrix;
+      const float per_unit = std::sqrt(cm[0].w() * cm[0].w() + cm[1].w() * cm[1].w() + cm[2].w() * cm[2].w());
+      auto share = [&](float m) {
+        const float lo = render_state->camera_fog.y();
+        const float v = std::clamp(render_state->camera_hvdf_off.w() - per_unit * m * kMeter, lo,
+                                   std::max(lo, render_state->camera_fog.z()));
+        return std::clamp((255.f - v) / 255.f * render_state->fog_intensity, 0.f, 1.f);
+      };
+      m_game_fog += (share(150.f) - m_game_fog) * (1.f - std::exp(-std::min(m_frame_ms, 100.f) / 500.f));
+      static const EnhancedTune t_game_log("fog.game_log", 0.f);
+      static int frame = 0;
+      if ((float)t_game_log > 0.5f && ++frame % 60 == 0) {
+        lg::info("[enhanced] the game's fog: {:.2f} at 50 m, {:.2f} at 150 m, {:.2f} at 400 m, {:.2f} at 1 km, "
+                 "color {} {} {}",
+                 share(50.f), share(150.f), share(400.f), share(1000.f), (int)render_state->fog_color[0],
+                 (int)render_state->fog_color[1], (int)render_state->fog_color[2]);
+      }
+    }
     // (Enhanced's fog, fog_now: how thick the air's haze is at the camera, how fast it thins with
     // height, its share of the picture at most; 0 with no fog)
     const FogNow f = fog_now();

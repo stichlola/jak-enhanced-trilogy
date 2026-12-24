@@ -1220,14 +1220,16 @@ static void enhanced_test_switches(const std::string& level) {
                                         // (12-16: the green places, for the grass and the trees)
                                         "desert-bbush-dese", "foresta-start",       "volcanoa-start",
                                         "stadium-start",  "rubblea2-start"};
-  // (Jak II's: 0-9 the city, 10-19 out of it and its other levels under the sky, 20-27 its rooms)
+  // (Jak II's: 0-9 the city, 10-19 out of it and its other levels under the sky, 20-29 its rooms, the
+  // last two just inside a door that opens)
   static const char* const kTravel2[] = {
       "ctysluma-alley", "ctyport-start",  "ctypal-tomb",    "ctymarkb-tanker",  "ctyfarma-start",
       "ctygenb-start",  "stadium-start",  "ctyslumc-slums", "ctyinda-start",    "ctyport-hiphog",
       "forest-start",   "ruins-start",    "mountain-start", "strip-start",      "atoll-start",
       "palroof-boss",   "consite-airlock", "mincan-start",  "stadiumb-start",   "skatea-start",
       "hiphog-start",   "hideout-start",  "gungame-start",  "onintent-start",   "oracle-start",
-      "vinroom-start",  "kiosk-start",    "sewer-start"};
+      "vinroom-start",  "kiosk-start",    "sewer-start",
+      "garage-start-class3", "vinroom-face-door"};
   // (the requests below wait until a level has been up for 6 s: a debug.tp left in the tuning file
   // from the last run crashed gk (0xC0000005) while Spargus was loading. They are kept, not dropped,
   // and fire once the level is ready)

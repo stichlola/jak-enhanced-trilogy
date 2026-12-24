@@ -59,6 +59,8 @@
   // per game: rooms inside an outdoor zone (a bar, a shooting range, a garage): Enhanced's fog
   // stays out of them, as it does out of the indoor zones and the levels above
   "no_fog": {
+    "jak2": ["title", "vinroom", "hiphog", "gungame", "onintent", "oracle", "hideout", "palent", "palshaft",
+             "fordump", "forexit", "forres", "dig", "lhipout", "lwhack", "lguard"],
     "jak3": ["vinroom", "powergd", "hiphog", "gungame", "freehq", "onintent", "museum", "wasdoors"]
   },
 
@@ -103,16 +105,16 @@
   //     visit), picked by these odds (times the season's): fair (clouds passing), windy (a dry
   //     gale: palms and grass thrashing, clouds racing), overcast, shower (clouds build, rain, the
   //     sun out on the wet ground, drying), thunder (the same with a thunderstorm), fog (a fog
-  //     bank: Enhanced's heavy fog, Jak 3; an overcast spell where Enhanced's fog is off, Jak 1
-  //     and 2 or the menu's Fog), sandstorm, snow. Every spell blows
+  //     bank: Enhanced's heavy fog, Jak 3 and Jak II; an overcast spell where Enhanced's fog is
+  //     off, Jak 1 or the menu's Fog), sandstorm, snow. Every spell blows
   //     its own wind (the sway of grass, palms and trees, the wind's sound). Zones without
   //     "windy" never get it; tuning weather.time_scale speeds the spells up (tests)
   //   seasons: the zone's own season odds, times the world's: {"winter": {"snow": 3}, ...}
   //   showers: the older form of spells: {"period", "chance" of rain, "thunder" (of those)}
   //   morning_mist: the light fog on early mornings (5 to 9; 0.5 or more: all of it)
   //   game_dust: the game's own sandstorms blow the dust up too
-  //   fog: Enhanced's light fog (Jak 3 only: a thin haze that takes a little of the distance; it
-  //     is off in Jak 1 and 2). A number (fixed: 1 = all of it, 0 = none) or its own spells
+  //   fog: Enhanced's light fog (Jak 3 and Jak II: a thin haze that takes a little of the distance;
+  //     it is off in Jak 1). A number (fixed: 1 = all of it, 0 = none) or its own spells
   //     {"period": s, "clear": chance of none, "light": chance of a little of it, "light_amount":
   //     how much that is (0.5)}, the rest all of it. Default: 0. The heavy fog is the "fog" spell
   //     above; never under a roof ("outdoors": false, "enclosed", "no_fog")
