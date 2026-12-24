@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -124,6 +125,40 @@ EnhancedNormalTarget::~EnhancedNormalTarget() {
 
 bool g_enhanced_lights_private = false;
 
+// A graphics part inside the processor, by the name its driver gives: "AMD Radeon(TM) 880M Graphics",
+// "AMD Radeon 680M (radeonsi, rembrandt, ...)" (handhelds), "AMD Custom GPU 0405 (radeonsi, vangogh,
+// ...)" (Steam Deck), "Intel(R) Iris(R) Xe Graphics", "Mesa Intel(R) UHD Graphics 620 (KBL GT2)".
+// Not "Radeon RX 7600M XT", "NVIDIA ...", "Intel(R) Arc(TM) A770 Graphics".
+static bool is_integrated_gpu(const std::string& name) {
+  auto has = [&](const char* s) { return name.find(s) != std::string::npos; };
+  if (has("NVIDIA") || has("GeForce") || has("Radeon RX") || has("Radeon(TM) RX") ||
+      has("Radeon Pro") || has("Arc(TM) A") || has("Arc(TM) B")) {
+    return false;
+  }
+  if (has("Intel")) {
+    return true;
+  }
+  if (has("AMD Custom GPU") || has("Radeon(TM) Graphics") || has("Radeon Graphics") ||
+      has("Radeon(TM) Vega") || has("Radeon Vega")) {
+    return true;
+  }
+  // "Radeon 780M", "Radeon(TM) 8060S": three or four digits, then M or S
+  const auto at = name.find("Radeon");
+  if (at == std::string::npos) {
+    return false;
+  }
+  for (size_t i = at; i < name.size(); i++) {
+    size_t n = 0;
+    while (i + n < name.size() && std::isdigit((unsigned char)name[i + n])) {
+      n++;
+    }
+    if (n) {
+      return n >= 3 && i + n < name.size() && (name[i + n] == 'M' || name[i + n] == 'S');
+    }
+  }
+  return false;
+}
+
 EnhancedPost::EnhancedPost() {
   lg::info("[enhanced] Jak Enhanced Trilogy by stichlola - https://github.com/stichlola/jak-enhanced-trilogy");
   // the menu's choices from the last session first, the test switches below win over them
@@ -133,6 +168,12 @@ EnhancedPost::EnhancedPost() {
       m_saved_settings = file_util::read_text_file(path);
       apply_menu_settings(m_saved_settings);
       lg::info("[enhanced] settings loaded from {}", path.string());
+    } else if (const char* gpu = (const char*)glGetString(GL_RENDERER);
+               gpu && is_integrated_gpu(gpu)) {
+      // nothing chosen yet, on a small graphics part (handhelds, thin laptops): the light preset,
+      // not the full one at half the frame rate. The F1 menu's presets change it as ever
+      apply_preset(3);
+      lg::info("[enhanced] first start on {}: Performance preset", gpu);
     }
   } catch (std::exception& e) {
     lg::error("[enhanced] could not load the saved settings: {}", e.what());
