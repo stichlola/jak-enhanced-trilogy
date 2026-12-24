@@ -969,7 +969,7 @@ void GLDisplay::render() {
     MasterExit = RuntimeExitStatus::RESTART_IN_RETAIL;
   }
   // Trilogy test: JAK_TRILOGY_SWITCH_AT=<seconds> boots the next game that long after this one
-  // started (once per process)
+  // started ("25,40": and the one after that 40 s later, see switch_process in main.cpp)
   {
     static bool switched = false;
     static Timer since_boot;

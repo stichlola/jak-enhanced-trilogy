@@ -6,6 +6,10 @@
 #define STBI_WINDOWS_UTF8
 
 #include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <optional>
 #include <string>
 
 #include "runtime.h"
@@ -24,6 +28,18 @@
 #include "graphics/gfx_test.h"
 
 #include "third-party/CLI11.hpp"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 #ifdef _WIN32
 extern "C" {
@@ -91,9 +107,122 @@ std::string game_arg_documentation() {
 }
 
 /*!
+ * Trilogy: the next game starts in a process of its own. It used to boot in this one, with everything
+ * the old game had left in statics: names of its graphics context (Jak II -> Jak 3 crashed on them)
+ * and lists read once, for one game. Its command line is this one's: the environment names the game.
+ */
+constexpr const char* kSwitchGameEnv = "JAK_TRILOGY_GAME";        // the game to boot, over --game
+constexpr const char* kSwitchRestoreEnv = "JAK_TRILOGY_RESTORE";  // 1: from its newest save
+
+void set_env(const char* name, const char* value) {
+#ifdef _WIN32
+  _putenv_s(name, value);  // ("" removes it)
+#else
+  if (*value) {
+    setenv(name, value, 1);
+  } else {
+    unsetenv(name);
+  }
+#endif
+}
+
+#ifdef _WIN32
+// The first process stays, waiting: the launcher (and Steam) wait for it to end. A game it started
+// that is left for another one ends with one of these codes + the game, so there are never more
+// than two processes.
+constexpr const char* kSwitchChildEnv = "JAK_TRILOGY_CHILD";
+constexpr DWORD kSwitchExitCode = 0x4A414B00;
+
+// boots the game named in the environment and waits for it; false: it couldn't start
+bool run_child(DWORD& exit_code) {
+  wchar_t exe[MAX_PATH];
+  const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) {
+    return false;
+  }
+  std::wstring cmd = GetCommandLineW();
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+  si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &si,
+                      &pi)) {
+    return false;
+  }
+  // (closing this process closes the game too; its window may come to the front, as this one's did)
+  HANDLE job = CreateJobObjectW(nullptr, nullptr);
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
+  limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  if (job) {
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
+    AssignProcessToJobObject(job, pi.hProcess);
+  }
+  AllowSetForegroundWindow(pi.dwProcessId);
+  ResumeThread(pi.hThread);
+  CloseHandle(pi.hThread);
+  // (what the old game still holds here goes out of memory)
+  SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+  WaitForSingleObject(pi.hProcess, INFINITE);
+  GetExitCodeProcess(pi.hProcess, &exit_code);
+  CloseHandle(pi.hProcess);
+  if (job) {
+    CloseHandle(job);
+  }
+  return true;
+}
+#endif
+
+// Returns only if no new process could start (nothing: the game boots in this one, as before), or on
+// Windows with the exit code when the games started from here are done
+std::optional<int> switch_process(GameVersion game, bool restore, [[maybe_unused]] char** argv) {
+  // (the test switch: "25,40" = after 25 s, and the next game after 40 s)
+  if (const char* at = std::getenv("JAK_TRILOGY_SWITCH_AT")) {
+    const std::string all = at;
+    const auto comma = all.find(',');
+    set_env("JAK_TRILOGY_SWITCH_AT", comma == std::string::npos ? "" : all.substr(comma + 1).c_str());
+  }
+  set_env(kSwitchGameEnv, version_to_game_name(game).c_str());
+  set_env(kSwitchRestoreEnv, restore ? "1" : "");
+#ifdef _WIN32
+  if (std::getenv(kSwitchChildEnv)) {
+    lg::finish();
+    std::fflush(nullptr);
+    std::_Exit((int)(kSwitchExitCode + (DWORD)game + (restore ? 16 : 0)));
+  }
+  set_env(kSwitchChildEnv, "1");
+  while (true) {
+    DWORD code = 0;
+    if (!run_child(code)) {
+      lg::error("[enhanced] no process for the next game (error {}): it boots in this one", GetLastError());
+      break;
+    }
+    const DWORD next = code - kSwitchExitCode;
+    if ((next & ~16u) < 1 || (next & ~16u) > 3) {
+      return (int)code;
+    }
+    set_env(kSwitchGameEnv, version_to_game_name((GameVersion)(next & ~16u)).c_str());
+    set_env(kSwitchRestoreEnv, (next & 16) ? "1" : "");
+  }
+  set_env(kSwitchChildEnv, "");
+#else
+  // (the same process number: what started the game keeps following it)
+  std::fflush(nullptr);
+  execv(file_util::get_current_executable_path().c_str(), argv);
+  lg::error("[enhanced] no process for the next game (error {}): it boots in this one", errno);
+#endif
+  set_env(kSwitchGameEnv, "");
+  set_env(kSwitchRestoreEnv, "");
+  return {};
+}
+
+/*!
  * Entry point for the game.
  */
 int main(int argc, char** argv) {
+  char** const os_argv = argv;
   ArgumentGuard u8_guard(argc, argv);
 
   // CLI flags
@@ -144,6 +273,16 @@ int main(int argc, char** argv) {
   define_common_cli_arguments(app);
   app.allow_extras();
   CLI11_PARSE(app, argc, argv);
+
+  // Trilogy: started by a game switch (switch_process): straight into that game
+  if (const char* next = std::getenv(kSwitchGameEnv); next && *next) {
+    game_name = next;
+    const char* restore = std::getenv(kSwitchRestoreEnv);
+    g_enhanced_switch_restore = restore && *restore == '1';
+    g_enhanced_menu.start_menu_shown = true;
+    set_env(kSwitchGameEnv, "");
+    set_env(kSwitchRestoreEnv, "");
+  }
 
   // Log the version the game is compiled against so we don't have to guess
   lg::info("Compiled Version: {}", build_revision());
@@ -304,8 +443,11 @@ int main(int argc, char** argv) {
           force_retail_next_time = true;
           break;
         case RuntimeExitStatus::SWITCH_GAME:
-          // Trilogy: the same process boots the next game, with the same arguments
+          // Trilogy: the next game, with the same arguments, in a new process (or else in this one)
           lg::info("Switching to {}", version_to_game_name(g_switch_game_to));
+          if (const auto code = switch_process(g_switch_game_to, g_enhanced_switch_restore, os_argv)) {
+            return *code;
+          }
           game_options.game_version = g_switch_game_to;
           if (port_number == -1) {
             game_options.server_port = DECI2_PORT - 1 + (int)game_options.game_version;
