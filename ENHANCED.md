@@ -479,6 +479,10 @@ global memory (about 280 KB with the setups; nothing on the process heaps).
 - Hooks in `enemy.gc` (`knocked`, `die`, `die-falling`: enter, code, post) and `crimson-guard-level.gc`. When the body lies
   still it fades with the game's death effect, which brings the drop, the count and the scripts ('death-start), then
   'death-end and `cleanup-for-death` as ever.
+- In the city the traffic doesn't take a dead one away while its body is on its way (`'traffic-off` in citizen.gc): over the
+  canals it vanished in the air. In a canal the water ends the dead at once, without their drop and not counted, and a body
+  goes over the railings more often than the game's own dead (one place, weak blows: 7 of 11 against 3 of 12). So with a body
+  both are given, the drop where the enemy was struck (`rd-owed!`); the game's own death still loses them there.
 - The timeline runs in the post (`rd-timeline!`): a process keeps only 256 bytes of stack while suspended, so a `suspend`
   under one more function call from a state's `:code` overflows it on some enemies (metalmonk).
 
