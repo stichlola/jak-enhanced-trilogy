@@ -588,6 +588,7 @@ void vrs_shade_px() {
 #define fwidth(v) (abs(dFdx(v)) + abs(dFdy(v)))
 flat in float flare_vis;     // (enh_composite.vert: once a frame)
 flat in vec3 white_balance;
+flat in float night_exposure;
 out vec4 color;
 float pale_w = 0.0;  // the night's pale ground: how much it's pressed down at the end
 
@@ -2967,7 +2968,26 @@ float mote_grid(vec3 o, vec3 d, float near, float far, float cell, float px, flo
   return sum;
 }
 
+// whether the eye's ray passes inside headlight i's cone (its cosine) before `far`: where it doesn't,
+// the beam's steps and the dust's walk through the air all add nothing
+bool ray_in_beam(vec3 dir, float far, int i, float cosine) {
+  vec3 s = spot_pos[i].xyz;
+  float a = dot(dir, spot_dir[i].xyz), b = -dot(s, spot_dir[i].xyz);
+  float m = dot(dir, s), s2 = dot(s, s), k2 = cosine * cosine;
+  // (the point at t: a t + b along the beam, sqrt(t t - 2 t m + s2) from the lamp. Deepest in the
+  // cone at the ends or at the parabola's top between them)
+  float A = a * a - k2;
+  float top = A < 0.0 ? clamp(-(a * b + k2 * m) / A, 0.0, far) : 0.0;
+  vec3 t = vec3(0.0, top, far);
+  return any(greaterThan(a * t + b, cosine * sqrt(max(t * t - 2.0 * t * m + s2, 0.0))));
+}
+
 float beam_motes(vec3 ray_view, float scene_z, float px) {
+  // (a mote shows inside the first two lamps' cones alone, 0.4 m and more from them, a few cm off the ray)
+  float reach = 23.0 * 4096.0;
+  if (!ray_in_beam(ray_view, reach, 0, 0.8) && !(spot_count > 1 && ray_in_beam(ray_view, reach, 1, 0.8))) {
+    return 0.0;
+  }
   vec3 d = world_dir(ray_view);
   vec3 o = cam_pos / 4096.0;
   float far = scene_z > 0.0 ? scene_z / 4096.0 / max(ray_view.z, 1e-3) : 1e4;
@@ -5563,15 +5583,7 @@ void composite_unused() {
       float w = upf * (1.0 - pool) * smoothstep(0.1, 0.45, dk) * min(tune_night_pale, 1.0) * pale_ground;
       pale_w = w;
     }
-    float seen = 0.0;
-    for (int j = 0; j < 4; j++) {
-      for (int i = 0; i < 5; i++) {
-        float sl = luma(texture(tex_T0, vec2((float(i) + 0.5) / 5.0, (float(j) + 0.5) / 4.0)).rgb);
-        seen += mix(sl * (1.0 - 0.9 * night_dark.x), sl, smoothstep(0.4, 0.85, sl));
-      }
-    }
-    seen /= 20.0;
-    exposure = clamp(0.05 / max(seen, 1e-3), 1.0, 1.0 + 1.2 * night_dark.x);
+    exposure = night_exposure;  // (the same for every pixel: worked out once, in the vertex shader)
   }
 
   // (the eyes adapt to the dark, not to the lights below: on those they burned the ground white)
@@ -5615,6 +5627,9 @@ void composite_unused() {
       vec3 l = tl / max(d, 1.0);
       float facing = dot(-l, spot_dir[i].xyz);
       float dm = d / 4096.0;
+      if (facing <= 0.4 || dm >= 100.0) {
+        continue;  // (outside its cone, past its reach: nothing to add)
+      }
       float ndl = clamp(dot(nn, l) * 0.85 + 0.15, 0.0, 1.0);
       float cone = smoothstep(0.74, 0.95, facing) + 0.12 * smoothstep(0.4, 0.8, facing);
       // gentler in the first meters (the ground under the lamps would burn white)
@@ -6985,6 +7000,9 @@ void composite_unused() {
     float beam = 0.0;
     float jit = fract(52.9829189 * fract(dot(noise_px(), vec2(0.06711056, 0.00583715))));
     for (int i = 0; i < spot_count; i++) {
+      if (!ray_in_beam(ray, tmax, i, 0.855)) {
+        continue;
+      }
       for (int k = 0; k < 10; k++) {
         float t = tmax * (float(k) + jit) / 10.0;
         vec3 q = ray * t - spot_pos[i].xyz;

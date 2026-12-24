@@ -550,6 +550,13 @@ thunderstorm 15.9 -> 10.8, Haven's port 12.2 -> 8.2. `scripts/enhanced/shader_re
 the driver's shader cache: worth a look after a change to `enh_composite.frag`, a program can cross either
 limit by one variable.
 
+And work that added nothing, taken out of every pixel, the picture still the same. One vehicle with its
+headlights on had the whole screen walk up to 48 cells of air for the dust in its beams, and take 10 steps for
+the beams: now only where the eye's ray passes inside the cone (`ray_in_beam`), and the light on the surfaces
+only inside it. The dark nights' exposure (20 points of the frame, one value for all the pixels) is worked out
+once, in the vertex shader, as the white balance. The Hip Hog's door at 22h with one vehicle near, on battery:
+the land's program 13.7 -> 10.6 ms, as much as without the vehicle.
+
 VRS rebuilt by the TAA (2026-12-22, `post.vrs_recon` 1; the menu's VRS switch, saved as `vrs_taa`, is on by
 default again). A coarse fragment used to shade the middle of its 2 or 4 pixels and give all of them that color:
 2-pixel cells on flat fine ground (Haven's port paving, the Hip Hog's paving), which no rate mask removed

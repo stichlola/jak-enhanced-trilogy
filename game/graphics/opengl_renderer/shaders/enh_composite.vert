@@ -22,6 +22,8 @@ flat out vec3 vrs_at;
 // (the same for every pixel of the frame: read once here, not per pixel in the fragment shader)
 flat out float flare_vis;      // how much of the sun shows, for the lens flare
 flat out vec3 white_balance;   // the scene's average color brought to grey
+uniform vec2 night_dark;
+flat out float night_exposure;  // dark nights: the eyes adapted to the view (from a few points of it)
 
 float luma(vec3 c) {
   return dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -39,6 +41,7 @@ void main() {
 
   flare_vis = 0.0;
   white_balance = vec3(1.0);
+  night_exposure = 1.0;
   if (cloud_pass == 1) {
     return;
   }
@@ -57,6 +60,17 @@ void main() {
       }
       flare_vis /= 12.0;
     }
+  }
+  if (night_dark.x > 0.0) {
+    float seen = 0.0;
+    for (int j = 0; j < 4; j++) {
+      for (int i = 0; i < 5; i++) {
+        float sl = luma(textureLod(tex_T0, vec2((float(i) + 0.5) / 5.0, (float(j) + 0.5) / 4.0), 0.0).rgb);
+        seen += mix(sl * (1.0 - 0.9 * night_dark.x), sl, smoothstep(0.4, 0.85, sl));
+      }
+    }
+    seen /= 20.0;
+    night_exposure = clamp(0.05 / max(seen, 1e-3), 1.0, 1.0 + 1.2 * night_dark.x);
   }
   if (clouds.w < 0.99) {
     vec3 avg = vec3(0.0);
