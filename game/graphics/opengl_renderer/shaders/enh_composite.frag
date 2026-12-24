@@ -7351,7 +7351,9 @@ void composite_unused() {
   // sun's soft glow survive
   {
     float sky_part = z == 0.0 ? 1.0 : smoothstep(2800.0 * 4096.0, 4000.0 * 4096.0, z);
-    if (sky_part > 0.0 && WS_DRY) {
+    // (only with the scene's depth: without it, the Performance preset, every pixel read as sky, and the
+    // whole picture lost half its color by day, with the sun's disk in the middle of it)
+    if (sky_part > 0.0 && WS_DRY && textureSize(tex_T3, 0).x > 1) {
       vec3 under = c * min(1.0, 0.9 / max(max(c.r, max(c.g, c.b)), 1e-3));
       under = mix(under, vec3(luma(under)) * vec3(1.0, 0.99, 0.97), 0.5);
       // (look.sky_extras: brought under 0.9 like the rest, the sun's disk kept only its orange hue at
