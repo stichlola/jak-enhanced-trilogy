@@ -34,6 +34,8 @@ constexpr float kMeter = 4096.f;
 // (no game data). Its mips fade to grey, so far-off sprites stop being eroded by themselves
 GLuint noise_texture() {
   static GLuint tex = 0;
+  static const bool kept = enhanced_per_context(tex);
+  (void)kept;
   if (tex) {
     return tex;
   }
@@ -846,7 +848,9 @@ void enhanced_draw_shots(SharedRenderState* render_state,
 
   static std::unique_ptr<Shader> shader;
   static GLuint vao = 0, vbo = 0;
-  if (!shader) {
+  static const bool kept = enhanced_per_context(vao) && enhanced_per_context(vbo);
+  (void)kept;
+  if (!shader || !vao) {  // (no vao: a new context, the program is of the old one too)
     shader = std::make_unique<Shader>("enh_trail", render_state->version);
     glGenVertexArrays(1, &vao);
     glGenBuffers(1, &vbo);

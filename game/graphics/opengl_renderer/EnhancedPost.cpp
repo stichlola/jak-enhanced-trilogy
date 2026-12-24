@@ -396,7 +396,25 @@ EnhancedPost::EnhancedPost() {
   glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+namespace {
+std::vector<GLuint*>& per_context_names() {
+  static std::vector<GLuint*> all;
+  return all;
+}
+}  // namespace
+
+bool enhanced_per_context(GLuint& name) {
+  per_context_names().push_back(&name);
+  return true;
+}
+
 EnhancedPost::~EnhancedPost() {
+  // (the editor and the character's HUD read this list each frame, also before the next game's first
+  // post pass: the old game's levels are freed by then, and Jak II -> Jak 3 crashed in find_texture)
+  enhanced_editor_levels({});
+  for (auto* name : per_context_names()) {
+    *name = 0;
+  }
   free_levels();
   free_ssao();
   free_lamps_lite();

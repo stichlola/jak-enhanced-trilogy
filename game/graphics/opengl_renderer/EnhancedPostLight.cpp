@@ -3301,6 +3301,8 @@ bool EnhancedPost::do_motion(SharedRenderState* render_state,
   // (the block bindings and locations once per program: set each frame they cost the draws'
   // stage more than the draws)
   static GLuint bound_prog = 0;
+  static const bool kept = enhanced_per_context(bound_prog);
+  (void)kept;
   static GLint loc_proj = -1, loc_prev_f = -1, loc_tol = -1, loc_stamp = -1;
   if (bound_prog != id) {
     bound_prog = id;

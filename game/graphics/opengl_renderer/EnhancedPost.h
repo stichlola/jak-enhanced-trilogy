@@ -13,6 +13,11 @@
 
 struct EnhancedRtLevel;
 
+// GL names held by statics inside functions. A game switch boots the next game in this process, in a
+// graphics context of its own, where the old names mean nothing or something else: ~EnhancedPost
+// zeroes them all, and each is made again at its next use. (static const bool kept = per_context(x);)
+bool enhanced_per_context(GLuint& name);
+
 /*!
  * The game's projection, saved by the background renderers each frame (make_new_cam_mat), so post
  * effects can rebuild view-space positions from the depth buffer:

@@ -4541,6 +4541,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       // the composite from 12.3 to 13.2 ms at 2560x1600)
       {
         static GLuint light_ubo = 0;
+        static const bool kept = enhanced_per_context(light_ubo);
+        (void)kept;
         const bool fresh = !light_ubo;
         if (fresh) {
           glGenBuffers(1, &light_ubo);
@@ -5016,6 +5018,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       // 1024 constant registers)
       {
         static GLuint tiles_tex = 0;
+        static const bool kept = enhanced_per_context(tiles_tex);
+        (void)kept;
         glActiveTexture(GL_TEXTURE28);
         if (!tiles_tex) {
           glGenTextures(1, &tiles_tex);
@@ -5111,6 +5115,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // a map not made this frame left texture 0 there, and every draw logged GL's "undefined
     // behavior" warning (~40 a second in Spargus at dusk). A 1x1 depth texture, compared, lit
     static GLuint dummy_2d = 0, dummy_cube = 0;
+    static const bool kept = enhanced_per_context(dummy_2d) && enhanced_per_context(dummy_cube);
+    (void)kept;
     if (!dummy_2d) {
       enh_post::KeepTexture2D keep;
       const float one[6] = {1.f, 1.f, 1.f, 1.f, 1.f, 1.f};
