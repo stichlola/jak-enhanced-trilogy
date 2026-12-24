@@ -6314,10 +6314,12 @@ void composite_unused() {
   // the normal tilts along the brightness slope on the surface; near only, not across edges
   float rk = relief > 1.5 ? (tex_coord.x < 0.5 ? 1.0 : 0.0) : relief;
   // (true PBR: the normal here without the map's bumps, and how much more edge-on it is seen than the
-  // flat face it lies on. Past the relief's 40 m only where the Fresnel below would take more for it)
+  // flat face it lies on. Past the relief's 40 m only where the Fresnel below would take more for it.
+  // Nothing to do without the level's normals: the Performance preset)
   vec3 own_n = surf_n;
   float lean = 0.0;
-  if (pbr_rough >= 0.0 && sun_dir.w > 0.0 && z > 0.0 && z < PBR_FAR * 4096.0 && WS_DRY) {
+  if (pbr_rough >= 0.0 && pix_normal.a > 0.17 && sun_dir.w > 0.0 && z > 0.0 &&
+      z < PBR_FAR * 4096.0 && WS_DRY) {
     vec3 v = normalize(-p), face = depth_normal(tex_coord, p);
     face = dot(face, v) > 0.0 ? face : surf_n;  // (also a NaN's way out: sky on both sides of it)
     if (z < 40.0 * 4096.0 || dot(surf_n, v) < min(dot(face, v), 0.5)) {
