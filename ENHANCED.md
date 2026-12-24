@@ -599,12 +599,15 @@ tiles nearly all hold some water: nothing gained there.
 Weather that no longer shows (2026-12-24). Rain, dust and snow lose the same share of what is left every
 frame, so they never get to 0: for three and a half minutes after a shower its streaks, splashes and sparkles
 (and the dust's march, the snowflakes) ran on with weights down to 1e-38. Under 1e-5, half a minute after the
-rain, they are skipped (WEATHER_SEEN). The composite, frames of the two versions in turn: the Hip Hog drying at
-22h 10.3 -> 8.8 ms, Spargus drying at noon 12.7 -> 10.6 (about 0.3 of each is the water's program, above). In
-eleven captured frames a dozen pixels move by at most 0.016 of one of the screen's 255 steps, in the running
-games none. Left as it is, because it changes the picture: `full_day` (no torch shadows in full daylight) asks
-for a rain of exactly 0 too, so after a shower by day the torches' shadows stay for those three and a half
-minutes and then go in one frame.
+rain, they are skipped (WEATHER_SEEN). The composite of captured frames at 2560x1600, VRS on, mains: Spargus
+drying at noon 13.0 -> 11.2 ms, Haven's port drying at 22h 7.6 -> 6.5, the slums 7.7 -> 6.6. In eleven such
+frames three pixels move, by at most 0.016 of one of the screen's 255 steps, in the running games none.
+
+Left as they are after a shower, because they change the picture: `full_day` (no torch shadows in full
+daylight) asks for a rain of exactly 0 too, so by day the torches' shadows stay for those three and a half
+minutes and then go in one frame. And the wet ground's reflections, the largest part of a drying street (2.6
+ms in Spargus at noon, 1.4 at the Hip Hog): a walk of 12 tiles where they are faint (under 2 %), as the damp
+streets take, moved up to 30,000 pixels by more than a step.
 
 VRS rebuilt by the TAA (2026-12-22, `post.vrs_recon` 1; the menu's VRS switch, saved as `vrs_taa`, is on by
 default again). A coarse fragment used to shade the middle of its 2 or 4 pixels and give all of them that color:
