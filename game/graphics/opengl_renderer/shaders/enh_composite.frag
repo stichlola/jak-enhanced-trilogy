@@ -2645,17 +2645,20 @@ float cloud_density(vec3 p, float lo, int octaves) {
   return clamp((n * shape - lo) * (4.0 + 6.0 * gsd), 0.0, 1.0);
 }
 
+const float CLOUD_PLANET = 160000.0;  // m
 vec4 cloud_volume(vec3 dv, float jitter, vec3 sky) {
   vec3 wd = world_dir(dv);
-  if (wd.y < 0.015) {
+  if (wd.y < -0.02) {
     return vec4(0.0, 0.0, 0.0, 1.0);
   }
   float cam_y = cam_pos.y / 4096.0;
-  float t0 = max((1100.0 - cam_y) / wd.y, 0.0);
-  float t1 = min((2000.0 - cam_y) / wd.y, t0 + 7000.0);
-  if (t0 > 30000.0) {
-    return vec4(0.0, 0.0, 0.0, 1.0);
-  }
+  // (the slab bends down with the ground, as over a small planet: it meets the horizon ~18 km off.
+  // Flat, it never did: the march stopped at 30 km, 2 degrees up, and the clouds ended there in a
+  // straight line over a flat band of bare sky, Haven seen from Jak II's mountain at 19h)
+  float bend = (1.0 - wd.y * wd.y) / (2.0 * CLOUD_PLANET);
+  float dh0 = max(1100.0 - cam_y, 0.0), dh1 = max(2000.0 - cam_y, 1.0);
+  float t0 = dh0 > 0.0 ? 2.0 * dh0 / (wd.y + sqrt(wd.y * wd.y + 4.0 * bend * dh0)) : 0.0;
+  float t1 = min(2.0 * dh1 / (wd.y + sqrt(wd.y * wd.y + 4.0 * bend * dh1)), t0 + 7000.0);
   // (the late afternoon's heaps fewer over the desert: apart, with clear sky between)
   float lo = 0.6 - clouds.y * 0.42 + 0.03 * min(golden * 2.0, 1.0) * sun_haze + 0.13 * sky_day;
   vec3 sw = world_dir(sky_sun.xyz);
@@ -2703,7 +2706,9 @@ vec4 cloud_volume(vec3 dv, float jitter, vec3 sky) {
   vec3 sum = vec3(0.0);
   float trans = 1.0;
   for (int i = 0; i < N; i++) {
-    vec3 p = cam_pos / 4096.0 + wd * (t0 + (float(i) + jitter) * dt);
+    float ct = t0 + (float(i) + jitter) * dt;
+    vec3 p = cam_pos / 4096.0 + wd * ct;
+    p.y += bend * ct * ct;
     float d = cloud_density(p, lo, 3) * (1.0 - sun_gap);
     if (d > 0.002) {
       float dl = cloud_density(p + sw * 90.0, lo, 2) * 90.0 + cloud_density(p + sw * 300.0, lo, 2) * 210.0;
@@ -2724,17 +2729,14 @@ vec4 cloud_volume(vec3 dv, float jitter, vec3 sky) {
       }
     }
   }
-  // far clouds melt into the haze at the horizon, and are gone where the march stops (30 km): a last
-  // tenth of them ended there in a straight line, a flat band of bare sky under it (Haven seen from
-  // Jak II's mountain, 19h)
-  float haze = 1.0 - (1.0 - smoothstep(14000.0, 29000.0, t0)) * exp(-t0 / 14000.0);
+  // far clouds melt into the haze at the horizon
+  float haze = 1.0 - exp(-t0 / 14000.0);
   sum = mix(sum, (1.0 - trans) * sky, haze);
   // by night they keep close to the sky's color, a little lighter (moonlit), never blacker than it
   // (the dawn's and dusk's dim skies too: the game doesn't call those night)
   float dim = max(clouds.w, 1.0 - smoothstep(0.08, 0.3, luma(sky)));
-  float gone = smoothstep(16000.0, 29000.0, t0);
   sum = mix(sum, (1.0 - trans) * sky * 1.15, 0.7 * dim);
-  return vec4(sum * (1.0 - gone), mix(trans, 1.0, gone));
+  return vec4(sum, trans);
 }
 
 // the clouds at a quarter of the pixels (cloud_pass): a = -1 where no sky shows. Read back
@@ -2790,7 +2792,7 @@ vec4 cloud_march() {
     float zz = view_z(texelFetch(tex_T3, min(base + ivec2(k & 1, k >> 1), top), 0).r);
     sky = sky || zz == 0.0 || zz > 2800.0 * 4096.0;
   }
-  if (!sky || world_dir(ray).y < 0.015) {
+  if (!sky || world_dir(ray).y < -0.02) {
     return vec4(0.0, 0.0, 0.0, -1.0);
   }
   // the sky behind them as the composite makes it (by night the game's own, read from the scene)
@@ -5815,6 +5817,7 @@ void composite_unused() {
     }
     vec3 map_n = vec3(0.0, 0.0, 2.0);  // the flat normal for the lamps' maps (z 2: not read yet)
     vec3 flash_add = vec3(0.0);  // the explosions' and shots' flash, apart from the lamps
+    float glass = 0.0;     // ...and how much this is a lantern's own lit glass
     float warm_add = 0.0;  // the share of a village's lanterns and hearths (alpha 0.1)
     if (tune_lamp_jak_m > 0.0 && dot(jak_fx.xyz, jak_fx.xyz) > 4096.0 * 4096.0) {
       vec3 jd = (p - jak_fx.xyz) / 4096.0;
@@ -5939,6 +5942,7 @@ void composite_unused() {
         added += light_color[i].rgb * (k * k) * lit * 1.35;
         if (abs(light_color[i].a - 0.1) < 0.04) {
           warm_add += luma(light_color[i].rgb) * (k * k) * lit * 1.35;
+          glass = max(glass, 1.0 - smoothstep(0.9 * 4096.0, 1.4 * 4096.0, d));
         }
         if (flash) {
           flash_add += light_color[i].rgb * (k * k) * lit * 1.35;
@@ -5981,6 +5985,8 @@ void composite_unused() {
       added = mix(vec3(luma(added)) * vec3(0.86, 0.96, 1.12), added, lamp_warm);
       vec3 own = albedo * mix(vec3(1.0), vec3(1.3, 1.05, 0.72), night_dark.x * lamp_warm);
       c += (own + mix(0.12, 0.03, warm_add)) * added * ao;
+      // (the lanterns' panes are plain white in the game: a flame's yellow, as the light they give)
+      c *= mix(vec3(1.0), vec3(1.0, 0.76, 0.42), glass * smoothstep(0.3, 0.6, luma(albedo)));
     } else {
       c += (c + 0.12) * added * ao;
     }

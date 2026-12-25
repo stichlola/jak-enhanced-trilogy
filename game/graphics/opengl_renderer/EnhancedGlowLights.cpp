@@ -640,6 +640,10 @@ std::vector<EnhancedGlowSource> enhanced_glow_scan(const LevelData* lev, int gam
     s.kind = kGlowLamp;
     s.night_only = true;
     s.part = EnhancedGlowSource::kLantern;
+    if (dump) {
+      lg::info("[enhanced] glowdump lantern {:.1f} {:.1f} {:.1f} m", s.pos[0] / kM, s.pos[1] / kM,
+               s.pos[2] / kM);
+    }
     out.push_back(s);
   }
   if (!out.empty() || dump) {

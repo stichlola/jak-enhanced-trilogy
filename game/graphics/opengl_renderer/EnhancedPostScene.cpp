@@ -2282,7 +2282,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       static const EnhancedTune t_glow_range("glow.range_m", 70.f);
       // (Jak 1's lanterns: strength, reach in meters, color, kind; lit further off than the glows, a village
       // seen from its hill)
-      static const EnhancedTune t_lantern("glow.lantern", {1.1f, 10.f, 1.f, 0.66f, 0.32f, 0.1f});
+      static const EnhancedTune t_lantern("glow.lantern", {1.6f, 11.f, 1.f, 0.66f, 0.32f, 0.1f});
       static const EnhancedTune t_lantern_points("glow.lantern_points", 1.f);
       static const EnhancedTune t_lantern_range("glow.lantern_range_m", 160.f);
       const bool glow_on = lamps_on && m_settings.glow_lights && (float)t_glow_on > 0.5f;
@@ -3384,7 +3384,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     float light_halow[kLights] = {};
     // (how far the first lantern without a glow in the air is: from where they stand alone, not from
     // which are in view, so it moves only as the camera does)
-    static const EnhancedTune t_lantern_air("lights.lantern_air", 0.5f);
+    static const EnhancedTune t_lantern_air("lights.lantern_air", 0.15f);
     float lantern_out = 60.f * kMeter;
     if (lantern_dist.size() > 4) {
       std::nth_element(lantern_dist.begin(), lantern_dist.begin() + 4, lantern_dist.end());
