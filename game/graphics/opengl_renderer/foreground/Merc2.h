@@ -187,6 +187,7 @@ class Merc2 {
     MOD_VTX = 2,
     NO_TEXTURE = 4,
     DRY = 8,  // Enhanced: no rain on it (hover vehicles; Jak and Daxter while piloting one)
+    NO_SHADOW = 16,  // Enhanced: writes depth but casts no shadow (a dark eco pool)
   };
 
   struct Draw {
@@ -227,6 +228,7 @@ class Merc2 {
     bool disable_fog;
     bool no_texture;
     bool dry;
+    bool eco_pool = false;  // Enhanced: a see-through pool that writes depth
     u64 hash;
     u32 lights;
     u32 first_bone;

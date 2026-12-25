@@ -1502,6 +1502,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       bool lantern = false;  // one of Jak 1's lanterns
     };
     std::vector<Candidate> candidates;
+    std::vector<float> lantern_dist;  // how far each of Jak 1's lanterns is, in view or not
     struct Fire {
       float pos[4];  // view space, flame size
       float seed;
@@ -2281,7 +2282,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       static const EnhancedTune t_glow_range("glow.range_m", 70.f);
       // (Jak 1's lanterns: strength, reach in meters, color, kind; lit further off than the glows, a village
       // seen from its hill)
-      static const EnhancedTune t_lantern("glow.lantern", {1.1f, 10.f, 1.f, 0.66f, 0.32f, 0.f});
+      static const EnhancedTune t_lantern("glow.lantern", {1.1f, 10.f, 1.f, 0.66f, 0.32f, 0.1f});
       static const EnhancedTune t_lantern_points("glow.lantern_points", 1.f);
       static const EnhancedTune t_lantern_range("glow.lantern_range_m", 160.f);
       const bool glow_on = lamps_on && m_settings.glow_lights && (float)t_glow_on > 0.5f;
@@ -2324,6 +2325,9 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           const float r = s.radius * (float)t_glow_reach;
           const float reach = lantern ? r * t_lantern[1] : r;
           const float dist = std::sqrt(d2);
+          if (lantern) {
+            lantern_dist.push_back(dist);
+          }
           Candidate c;
           for (int col = 0; col < 3; col++) {
             c.pos[col] = dx * cam.rot[0][col] + dy * cam.rot[1][col] + dz * cam.rot[2][col];
@@ -2367,7 +2371,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           c.color[3] = 1.25f;
           c.score = (s.color[0] + s.color[1] + s.color[2]) * s.strength * r / (dist + r);
           if (lantern) {
-            // (a lamp as the other games' glows are: alpha 0)
+            // (a lamp as the other games' glows are: alpha under 0.5; 0.1: it keeps its warm hue at
+            // night, where the lamps' faint light goes to the moon's, enh_composite)
             c.pos[3] = r * t_lantern[1];
             for (int i = 0; i < 3; i++) {
               c.color[i] *= t_lantern[0] * t_lantern[2 + i];
@@ -3365,6 +3370,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           c.color[k] = t.color[k] * t.w;
         }
         c.color[3] = t.color[3];
+        c.lantern = t.lantern;
         out.push_back(c);
         up_track.push_back(j);
       }
@@ -3376,6 +3382,14 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     bool light_instant[kLights] = {};
     float light_mainw[kLights] = {};
     float light_halow[kLights] = {};
+    // (how far the first lantern without a glow in the air is: from where they stand alone, not from
+    // which are in view, so it moves only as the camera does)
+    static const EnhancedTune t_lantern_air("lights.lantern_air", 0.5f);
+    float lantern_out = 60.f * kMeter;
+    if (lantern_dist.size() > 4) {
+      std::nth_element(lantern_dist.begin(), lantern_dist.begin() + 4, lantern_dist.end());
+      lantern_out = std::clamp(lantern_dist[4], kMeter, lantern_out);
+    }
     int n_main = 0;  // the lights up to the last main one (at most 64: the first two words of the tiles)
     for (int i = 0; i < n; i++) {
       std::memcpy(pos + i * 4, candidates[i].pos, sizeof(float) * 4);
@@ -3384,6 +3398,16 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       const bool tracked = i < (int)up_track.size();
       light_mainw[i] = tracked ? std::clamp(tracks[up_track[i]].mainw, 0.f, 1.f) : 1.f;
       light_halow[i] = tracked ? std::clamp(tracks[up_track[i]].halow, 0.f, 1.f) : (i < 16 ? 1.f : 0.f);
+      if (candidates[i].lantern) {
+        // (Jak 1's lanterns: the glow in the air of the nearest few, by their distance against that
+        // of the first one left out: by rank alone it lit up and went out as Jak walked past them)
+        const float* q = pos + i * 4;
+        const float dist = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+        const float air = std::max((float)t_lantern_air, 0.f) *
+                          std::clamp((lantern_out - dist) / (0.4f * lantern_out), 0.f, 1.f);
+        light_mainw[i] *= std::min(air, 1.f);
+        light_halow[i] *= std::min(air, 1.f);
+      }
       if (light_mainw[i] > 0.f && i < 64) {
         n_main = i + 1;
       }

@@ -2724,14 +2724,17 @@ vec4 cloud_volume(vec3 dv, float jitter, vec3 sky) {
       }
     }
   }
-  // far clouds melt into the haze at the horizon
-  float haze = 1.0 - exp(-t0 / 14000.0);
+  // far clouds melt into the haze at the horizon, and are gone where the march stops (30 km): a last
+  // tenth of them ended there in a straight line, a flat band of bare sky under it (Haven seen from
+  // Jak II's mountain, 19h)
+  float haze = 1.0 - (1.0 - smoothstep(14000.0, 29000.0, t0)) * exp(-t0 / 14000.0);
   sum = mix(sum, (1.0 - trans) * sky, haze);
   // by night they keep close to the sky's color, a little lighter (moonlit), never blacker than it
   // (the dawn's and dusk's dim skies too: the game doesn't call those night)
   float dim = max(clouds.w, 1.0 - smoothstep(0.08, 0.3, luma(sky)));
+  float gone = smoothstep(16000.0, 29000.0, t0);
   sum = mix(sum, (1.0 - trans) * sky * 1.15, 0.7 * dim);
-  return vec4(sum, trans);
+  return vec4(sum * (1.0 - gone), mix(trans, 1.0, gone));
 }
 
 // the clouds at a quarter of the pixels (cloud_pass): a = -1 where no sky shows. Read back
@@ -4523,6 +4526,11 @@ void composite_unused() {
     // as the sky shown is ours. Not a test of clouds.x in the if: it cost the water's program registers)
     if (water_unify > 0.5 && abs(tune_water_dbg - 88.0) > 0.5) {
       refl = mix(refl, env_sky, (1.0 - smoothstep(0.002, 0.005, -dot(vdir, up_view))) * min(clouds.x, 1.0) * (1.0 - clouds.w));
+      // (Jak II as the sun goes down: no copy of the game's sky to tell it by (water_own_sky), so the
+      // far sea mirrored the game's own, already blue, a saturated strip under our dusk sky. Far off
+      // only: nearer the picture may be Haven's walls. tune_water_dbg 88: as before)
+      refl = mix(refl, env_sky, smoothstep(500.0 * 4096.0, 1500.0 * 4096.0, z) * dusk * step(sky_copy, 0.5) *
+                                    min(clouds.x, 1.0) * (1.0 - clouds.w));
     }
     vec3 ssr = refl;
     float ssr_hit = 0.0;
@@ -5807,6 +5815,7 @@ void composite_unused() {
     }
     vec3 map_n = vec3(0.0, 0.0, 2.0);  // the flat normal for the lamps' maps (z 2: not read yet)
     vec3 flash_add = vec3(0.0);  // the explosions' and shots' flash, apart from the lamps
+    float warm_add = 0.0;  // the share of a village's lanterns and hearths (alpha 0.1)
     if (tune_lamp_jak_m > 0.0 && dot(jak_fx.xyz, jak_fx.xyz) > 4096.0 * 4096.0) {
       vec3 jd = (p - jak_fx.xyz) / 4096.0;
       float jup = dot(jd, up_view);
@@ -5928,6 +5937,9 @@ void composite_unused() {
           lit *= 1.0 - light_shadow * lsh.x * max(mix(march, msh, mapw), min(tune_lamp_contact * contact, 1.0));
         }
         added += light_color[i].rgb * (k * k) * lit * 1.35;
+        if (abs(light_color[i].a - 0.1) < 0.04) {
+          warm_add += luma(light_color[i].rgb) * (k * k) * lit * 1.35;
+        }
         if (flash) {
           flash_add += light_color[i].rgb * (k * k) * lit * 1.35;
         }
@@ -5951,6 +5963,7 @@ void composite_unused() {
       }
       c += dry * ao * tune_dry_glints * (1.0 - min(wet, 1.0));
     }
+    warm_add = clamp(warm_add / max(luma(added), 1e-4), 0.0, 1.0);
     // many lamps together (a factory's red floods) saturate softly instead of adding up without end
     added /= 1.0 + mix(0.35, 0.8, night_dark.x) * max(added.r, max(added.g, added.b));
     if (night_dark.x > 0.0) {
@@ -5961,9 +5974,13 @@ void composite_unused() {
       // moonlit ground in front of the camera, where the game has blue; tune_night_lamp_cool 0: off)
       float lamp_warm = mix(1.0, smoothstep(tune_night_lamp_lo, tune_night_lamp_hi, luma(added)),
                             tune_night_lamp_cool * night_dark.x);
+      // (not Jak 1's lanterns: their pools are faint all over, so the whole of them went to that
+      // grey-blue, and with the flat 0.12 below the walls and the grass around bleached instead of
+      // being lit)
+      lamp_warm = mix(lamp_warm, 1.0, warm_add);
       added = mix(vec3(luma(added)) * vec3(0.86, 0.96, 1.12), added, lamp_warm);
       vec3 own = albedo * mix(vec3(1.0), vec3(1.3, 1.05, 0.72), night_dark.x * lamp_warm);
-      c += (own + 0.12) * added * ao;
+      c += (own + mix(0.12, 0.03, warm_add)) * added * ao;
     } else {
       c += (c + 0.12) * added * ao;
     }

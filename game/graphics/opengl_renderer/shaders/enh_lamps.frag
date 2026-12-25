@@ -83,6 +83,7 @@ void main() {
   vec2 uv = (vec2(px) + 0.5) / vec2(size);
   float d = texelFetch(tex_T40, px, 0).r;
   vec3 added = vec3(0.0), own = vec3(1.0);
+  float warm_add = 0.0, flat_add = 0.12;  // (a village's lanterns: enh_composite)
 
   if (d > 1e-7) {  // (0: the sky)
     vec3 p = view_pos(uv, d);
@@ -149,6 +150,9 @@ void main() {
                       : (lc.a > 1.1 ? clamp(ndl * 0.6 + 0.4, 0.0, 1.0) * glow_keep
                                     : clamp(ndl * 0.3 + 0.7, 0.0, 1.0));
           added += lc.rgb * (k * k * lit * 1.35);
+          if (abs(lc.a - 0.1) < 0.04) {
+            warm_add += dot(lc.rgb, vec3(0.2126, 0.7152, 0.0722)) * (k * k * lit * 1.35);
+          }
         }
       }
       // headlights: the cone and its dim spill (enh_composite, without their shadows)
@@ -169,17 +173,20 @@ void main() {
       }
       // (many lamps together saturate softly. At night the faint outer part of a pool loses its hue
       // toward the moon's, near the lamp the surface shows its own color, warmer: enh_composite)
+      warm_add = clamp(warm_add / max(dot(added, vec3(0.2126, 0.7152, 0.0722)), 1e-4), 0.0, 1.0);
+      flat_add = mix(0.12, 0.03, night * warm_add);
       added /= 1.0 + mix(0.35, 0.8, night) * max(added.r, max(added.g, added.b));
       float l = dot(added, vec3(0.2126, 0.7152, 0.0722));
       float warm = mix(1.0, smoothstep(tune_night_lamp_lo, tune_night_lamp_hi, l),
                        tune_night_lamp_cool * night);
+      warm = mix(warm, 1.0, warm_add);  // (a village's lanterns keep their hue: enh_composite)
       added = mix(l * vec3(0.86, 0.96, 1.12), added, warm);
       own = mix(own, vec3(1.3, 1.05, 0.72), night * warm);
     }
   }
 
   vec3 c = texelFetch(tex_T0, px, 0).rgb;
-  vec3 light = added * (c * own + 0.12);
+  vec3 light = added * (c * own + flat_add);
 
   // Jak's lantern bulb and its glow (enh_composite, without its dark casing), behind what's in front
   if (lantern.w > 0.0 && lantern.z > 0.5 * 4096.0) {

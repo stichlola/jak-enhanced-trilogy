@@ -677,6 +677,13 @@ void Merc2::handle_pc_model(const DmaTransfer& setup,
   args.jak1_water_mode = uses_water;
   args.disable_fog = model_disables_fog;
   args.hash = hash;
+  // Enhanced: the dark eco under Jak II's mountain temple is see-through and writes no depth, and has
+  // no bed: only the game's far sea behind it, so the post took the pool for that sea and laid our
+  // water over it, a flat teal. With its depth written it is a surface of its own.
+  // (tuning.json "water": {"eco_depth": 0}: as before)
+  static const EnhancedTune t_eco_depth("water.eco_depth", 1.f);
+  args.eco_pool = render_state->version == GameVersion::Jak2 && t_eco_depth > 0.5f &&
+                  model->name.rfind("water-anim-mountain-dark-eco", 0) == 0;
   args.lights = lights;
   args.first_bone = first_bone;
   args.no_texture = render_state->version == GameVersion::Jak3 && model_no_texture;
@@ -1208,6 +1215,11 @@ Merc2::Draw* Merc2::alloc_normal_draw(const tfrag3::MercDraw& mdraw, const DrawA
     draw->mode.disable_depth_write();
   }
 
+  if (args.eco_pool) {
+    draw->mode.enable_depth_write();
+    draw->flags |= NO_SHADOW;
+  }
+
   if (args.disable_fog) {
     draw->mode.set_fog(false);
     // but don't toggle it the other way?
@@ -1386,7 +1398,7 @@ void Merc2::enhanced_keep_casters(const LevelDrawBucket& bucket, bool copy_bones
     const auto blend = draw.mode.get_alpha_blend();
     const bool blended =
         draw.mode.get_ab_enable() && blend != DrawMode::AlphaBlend::DISABLED;
-    if (!draw.mode.get_depth_write_enable() ||
+    if (!draw.mode.get_depth_write_enable() || (draw.flags & NO_SHADOW) ||
         (blended && blend != DrawMode::AlphaBlend::SRC_DST_SRC_DST)) {
       continue;  // see-through, glows, additive effects (board trails, flashes): no shadow
     }
