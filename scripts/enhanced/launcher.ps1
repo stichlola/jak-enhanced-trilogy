@@ -8,7 +8,7 @@
 #   @@idle           it ended
 #   @@error <text>   it failed: a window says so, with the log's last lines and where the log is
 #   @@info <text>    nothing to start (no disc yet): a window says so
-#   @@ask-update <latest> <mine> <MB>   a new version: asked in this window (Update now / Later, and
+#   @@ask-update <latest> <mine> <MB>   a new version: asked in this window (what's new, Update now / Later, and
 #                    the optional support links), no countdown; the answer goes to data\lognswer.txt
 #                    (10 update now, 11 later), which the .bat waits for
 #   @@update <tag>   the player chose to update: update.ps1 -Gui runs, in its own progress window
@@ -43,6 +43,11 @@ if ($Detach) {
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
+# (its own button on the taskbar, not one of Windows PowerShell's)
+try {
+  Add-Type -Namespace JakEnhanced -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);'
+  [void][JakEnhanced.Shell]::SetCurrentProcessExplicitAppUserModelID('CodeCraft.JakEnhancedTrilogy')
+} catch { }
 
 # One launcher at a time: a second one (a double click, the laptop waking up) would run the same
 # steps over the same files (the HD textures stopped on a file in use). It only says so.
@@ -142,6 +147,13 @@ try {
     $latest = $a[0]; $mine = $a[1]; $mb = $a[2]
     $euro = [char]0x20AC
     $ui = @{ Answer = $null }
+    # what changed since the version here (whatsnew.ps1; empty offline: the question alone)
+    $news = ''
+    try {
+      . ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $Proj 'scripts\enhanced\whatsnew.ps1'))))
+      $news = Get-WhatsNew $mine $latest
+    } catch { }
+    $down = if ($news) { 236 } else { 0 }
     $stepLabel.Text = "A new version is out: $latest (you have $mine)"
     $bar.Visible = $false
     $detail.Font = New-Object Drawing.Font 'Segoe UI', 9.5
@@ -153,7 +165,7 @@ try {
       param($text, $x, $w, $primary)
       $b = New-Object Windows.Forms.Button
       $b.Text = $text
-      $b.SetBounds($x, 92, $w, 34)
+      $b.SetBounds($x, (92 + $down), $w, 34)
       $b.FlatStyle = 'Flat'
       $b.FlatAppearance.BorderSize = if ($primary) { 0 } else { 1 }
       $b.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(70, 73, 84)
@@ -168,7 +180,7 @@ try {
     $yes.Add_Click({ $ui.Answer = '10' })
     $no.Add_Click({ $ui.Answer = '11' })
     $support = New-Object Windows.Forms.LinkLabel
-    $support.SetBounds(20, 142, 480, 22)
+    $support.SetBounds(20, (142 + $down), 480, 22)
     $support.LinkColor = [Drawing.Color]::FromArgb(120, 150, 255)
     $support.ActiveLinkColor = [Drawing.Color]::White
     $support.ForeColor = [Drawing.Color]::FromArgb(126, 130, 144)
@@ -183,8 +195,27 @@ try {
       $text += $pt[0]
     }
     $support.Add_LinkClicked({ param($s, $e) Start-Process ([string]$e.Link.LinkData) })
-    $form.Controls.AddRange(@($yes, $no, $support))
-    $form.ClientSize = New-Object Drawing.Size 520, 176
+    $extra = @($yes, $no, $support)
+    if ($news) {
+      $what = New-Object Windows.Forms.Label
+      $what.Text = "What's new"
+      $what.SetBounds(20, 82, 480, 22)
+      $what.Font = New-Object Drawing.Font 'Segoe UI Semibold', 10
+      $list = New-Object Windows.Forms.TextBox
+      $list.Multiline = $true
+      $list.ReadOnly = $true
+      $list.ScrollBars = 'Vertical'
+      $list.BorderStyle = 'None'
+      $list.TabStop = $false
+      $list.BackColor = [Drawing.Color]::FromArgb(30, 32, 38)
+      $list.ForeColor = [Drawing.Color]::FromArgb(214, 217, 224)
+      $list.Font = New-Object Drawing.Font 'Segoe UI', 9.5
+      $list.SetBounds(20, 108, 480, 204)
+      $list.Text = $news
+      $extra += @($what, $list)
+    }
+    $form.Controls.AddRange($extra)
+    $form.ClientSize = New-Object Drawing.Size 520, (176 + $down)
     $form.AcceptButton = $yes
     $state.Closed = $false
     $form.TopMost = $true
@@ -196,7 +227,7 @@ try {
       [Threading.Thread]::Sleep(50)
     }
     # back to the status window
-    foreach ($c in @($yes, $no, $support)) { $form.Controls.Remove($c); $c.Dispose() }
+    foreach ($c in $extra) { $form.Controls.Remove($c); $c.Dispose() }
     $form.AcceptButton = $null
     $form.ClientSize = New-Object Drawing.Size 520, 132
     $bar.Visible = $true

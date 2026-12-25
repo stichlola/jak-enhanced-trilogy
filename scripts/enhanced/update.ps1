@@ -73,51 +73,104 @@ if ($CloseOnly) {
 }
 if (-not $Tag) { throw 'update.ps1: -Tag is needed' }
 
-# -Gui: a window with what it does, the progress line under it and a bar (the console's lines too, for the log)
+# -Gui: a window with what it does, the progress line under it and a bar (the console's lines too, for the log).
+# On a thread of its own: this one downloads, unpacks and copies, and a window that waits for it misses
+# the taskbar's minimize and restore (once minimized it never came back). They share $ui: what to show here,
+# drawn there ten times a second.
 $ui = $null
+$uiThread = $null
+$uiScript = {
+  param($ui)
+  try {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    [Windows.Forms.Application]::EnableVisualStyles()
+    $form = New-Object Windows.Forms.Form
+    $form.Text = 'Jak Enhanced Trilogy'
+    try { $form.Icon = New-Object Drawing.Icon $ui.Icon } catch { }
+    $form.FormBorderStyle = 'FixedDialog'
+    # (a minimize button, so it can go to the taskbar and come back from it: without a control box the
+    # taskbar can't restore it; closing it mid-update is refused, the update can't stop half done)
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $true
+    $form.Add_FormClosing({ param($s, $e) if (-not $ui.Done -and $e.CloseReason -ne 'WindowsShutDown') { $e.Cancel = $true } })
+    $form.StartPosition = 'CenterScreen'
+    $form.ClientSize = New-Object Drawing.Size 480, 118
+    $form.Font = [Drawing.SystemFonts]::MessageBoxFont
+    $status = New-Object Windows.Forms.Label
+    $status.SetBounds(14, 12, 452, 40)
+    $status.Text = $ui.Status
+    $bar = New-Object Windows.Forms.ProgressBar
+    $bar.SetBounds(14, 56, 452, 18)
+    $bar.Style = 'Marquee'
+    $bar.MarqueeAnimationSpeed = 30
+    $line = New-Object Windows.Forms.Label
+    $line.SetBounds(14, 82, 452, 30)
+    $line.ForeColor = [Drawing.SystemColors]::GrayText
+    $form.Controls.AddRange(@($status, $bar, $line))
+    $timer = New-Object Windows.Forms.Timer
+    $timer.Interval = 100
+    $timer.Add_Tick({
+      if ($ui.Done) { $timer.Stop(); $form.Close(); return }
+      if ($status.Text -ne $ui.Status) { $status.Text = $ui.Status }
+      if ($line.Text -ne $ui.Line) { $line.Text = $ui.Line }
+      $style = if ($ui.Percent -ge 0) { 'Continuous' } else { 'Marquee' }
+      if ([string]$bar.Style -ne $style) { $bar.Style = $style }
+      if ($ui.Percent -ge 0) { $bar.Value = [Math]::Min(100, $ui.Percent) }
+      if ($ui.Ask) {
+        $ask = $ui.Ask; $ui.Ask = $null
+        # (minimized: the question brings it back)
+        if ($form.WindowState -eq 'Minimized') { $form.WindowState = 'Normal' }
+        $form.Activate()
+        $ui.Answer = [string][Windows.Forms.MessageBox]::Show($form, $ask, 'Jak Enhanced Trilogy', 'OKCancel', 'Warning')
+      }
+    })
+    $form.Add_Shown({ $form.Activate(); $timer.Start() })
+    [Windows.Forms.Application]::Run($form)
+  } catch {
+    $ui.Error = $_.Exception.Message
+  } finally {
+    $ui.Closed = $true
+  }
+}
 if ($Gui) {
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-  [Windows.Forms.Application]::EnableVisualStyles()
-  $ui = New-Object Windows.Forms.Form
-  $ui.Text = 'Jak Enhanced Trilogy'
-  try { $ui.Icon = New-Object Drawing.Icon (Join-Path $Root 'data\game\assets\enhanced\art\jak-enhanced.ico') } catch { }
-  $ui.FormBorderStyle = 'FixedDialog'
-  # (a minimize button, so it can go to the taskbar and come back from it: without a control box the
-  # taskbar can't restore it; closing it mid-update is refused, the update can't stop half done)
-  $ui.MaximizeBox = $false
-  $ui.MinimizeBox = $true
-  $script:uiDone = $false
-  $ui.Add_FormClosing({ param($s, $e) if (-not $script:uiDone -and $e.CloseReason -eq 'UserClosing') { $e.Cancel = $true } })
-  $ui.StartPosition = 'CenterScreen'
-  $ui.ClientSize = New-Object Drawing.Size 480, 118
-  $ui.Font = [Drawing.SystemFonts]::MessageBoxFont
-  $uiStatus = New-Object Windows.Forms.Label
-  $uiStatus.SetBounds(14, 12, 452, 40)
-  $uiBar = New-Object Windows.Forms.ProgressBar
-  $uiBar.SetBounds(14, 56, 452, 18)
-  $uiBar.Style = 'Marquee'
-  $uiBar.MarqueeAnimationSpeed = 30
-  $uiLine = New-Object Windows.Forms.Label
-  $uiLine.SetBounds(14, 82, 452, 30)
-  $uiLine.ForeColor = [Drawing.SystemColors]::GrayText
-  $ui.Controls.AddRange(@($uiStatus, $uiBar, $uiLine))
+  # (its own button on the taskbar, not one of Windows PowerShell's)
+  try {
+    Add-Type -Namespace JakEnhanced -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string id);'
+    [void][JakEnhanced.Shell]::SetCurrentProcessExplicitAppUserModelID('CodeCraft.JakEnhancedTrilogy')
+  } catch { }
+  $ui = [hashtable]::Synchronized(@{ Status = "Updating Jak Enhanced Trilogy to $Tag..."; Line = ''; Percent = -1; Ask = $null
+    Answer = $null; Done = $false; Closed = $false; Error = $null
+    Icon = (Join-Path $Root 'data\game\assets\enhanced\art\jak-enhanced.ico') })
+  $uiSpace = [Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+  $uiSpace.ApartmentState = 'STA'
+  $uiSpace.ThreadOptions = 'ReuseThread'
+  $uiSpace.Open()
+  $uiThread = [PowerShell]::Create()
+  $uiThread.Runspace = $uiSpace
+  [void]$uiThread.AddScript($uiScript.ToString()).AddArgument($ui)
+  [void]$uiThread.BeginInvoke()
   try {
     [void][IO.Directory]::CreateDirectory((Join-Path $Root 'data\log'))
     Start-Transcript -Path (Join-Path $Root 'data\log\update.log') -Force | Out-Null
   } catch { }
 }
 
-function Update-Ui { if ($ui) { [Windows.Forms.Application]::DoEvents() } }
+# closes the window and waits for it to be gone
+function Close-Ui {
+  if (-not $ui) { return }
+  $ui.Done = $true
+  for ($i = 0; $i -lt 50 -and -not $ui.Closed; $i++) { [Threading.Thread]::Sleep(100) }
+  if ($ui.Error) { Write-Host "(the window: $($ui.Error))" }
+}
 
 # what it does now: a line in the console, the window's headline
 function Write-Step([string]$text) {
   Write-Host $text
   if ($ui) {
-    $uiStatus.Text = $text
-    $uiLine.Text = ''
-    $uiBar.Style = 'Marquee'
-    if (-not $ui.Visible) { $ui.Show(); $ui.Activate() }
-    Update-Ui
+    $ui.Line = ''
+    $ui.Percent = -1
+    $ui.Status = $text
   }
 }
 
@@ -125,12 +178,8 @@ function Write-Step([string]$text) {
 function Write-Line([string]$text, [int]$percent = -1) {
   Write-Host ("`r" + $text.PadRight(70)) -NoNewline
   if ($ui) {
-    $uiLine.Text = $text.Trim()
-    if ($percent -ge 0) {
-      $uiBar.Style = 'Continuous'
-      $uiBar.Value = [Math]::Max(0, [Math]::Min(100, $percent))
-    }
-    Update-Ui
+    $ui.Line = $text.Trim()
+    if ($percent -ge 0) { $ui.Percent = $percent }
   }
 }
 
@@ -294,11 +343,15 @@ try {
     Write-Host ''
     Write-Host "Still open: $($names -join ', ')."
     Write-Host 'They have to close before the update. Save your game first: what is not saved is lost.'
-    if ($ui) {
-      $answer = [Windows.Forms.MessageBox]::Show($ui, ("Still open: $($names -join ', ').`r`n`r`nThey have to close " +
-        "before the update. Save your game first: what is not saved is lost.`r`n`r`nClose them and update?"),
-        'Jak Enhanced Trilogy', 'OKCancel', 'Warning')
+    if ($ui -and -not $ui.Closed) {
+      $ui.Answer = $null
+      $ui.Ask = "Still open: $($names -join ', ').`r`n`r`nThey have to close " +
+        "before the update. Save your game first: what is not saved is lost.`r`n`r`nClose them and update?"
+      while (-not $ui.Answer -and -not $ui.Closed) { [Threading.Thread]::Sleep(100) }
+      $answer = $ui.Answer
       $answer = if ($answer -eq 'OK') { '' } else { 'n' }
+    } elseif ($ui) {
+      $answer = 'n'  # (no window to ask in: the game stays open)
     } else {
       $answer = Read-Host 'Press Enter to close them and update, or type N and Enter to cancel'
     }
@@ -374,7 +427,7 @@ try {
   }
   Say 'download the new version by hand from https://github.com/stichlola/jak-enhanced-trilogy/releases/latest'
   if ($ui) {
-    $ui.Hide()
+    Close-Ui
     $text = ($said -join "`r`n") + "`r`n`r`nWhat it did is in " + (Join-Path $Root 'data\log\update.log')
     [void][Windows.Forms.MessageBox]::Show($text, 'Jak Enhanced Trilogy', 'OK', 'Error', 'Button1', 'DefaultDesktopOnly')
   } else {
@@ -386,8 +439,7 @@ try {
 }
 if ($ui) {
   try { Stop-Transcript | Out-Null } catch { }
-  $script:uiDone = $true
-  $ui.Close()
+  Close-Ui
 }
 # (the game the player chose to keep open isn't started a second time)
 if (-not $cancelled) {
