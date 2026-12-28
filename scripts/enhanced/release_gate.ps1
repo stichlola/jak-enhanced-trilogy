@@ -488,6 +488,9 @@ function Start-Row($r, [int]$slot) {
   }
   $script:nextInstance = if ($n + 1 -gt $LastInstance) { $FirstInstance } else { $n + 1 }
   $script:usedInstances[$n] = $true
+  # (a hand test's leftover tuning, e.g. a fixed hour, would change every photo)
+  $tf = Join-Path $Repo "local\tuning_i$n.json"
+  if (Test-Path $tf) { [IO.File]::WriteAllText($tf, '{}') }
   $cfg = Join-Path $OutDir "cfg-$($r.Name)"
   $dst = Join-Path $cfg "OpenGOAL\$($r.Game)"
   New-Item -ItemType Directory -Force $dst | Out-Null
