@@ -5,6 +5,7 @@
 #include "game/graphics/enhanced_state.h"
 #include "game/graphics/opengl_renderer/EnhancedGpuSpan.h"
 #include "game/graphics/opengl_renderer/EnhancedPost.h"
+#include "game/graphics/opengl_renderer/EnhancedTune.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedGrass.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedScenery.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedTerrain.h"
@@ -406,9 +407,12 @@ void Shrub::render_tree(int idx,
 
   Timer draw_timer;
 
+  // (live: grass.tufts 0..2 holds the added plants there, to compare looks in one run)
+  static const EnhancedTune k_tufts("grass.tufts", 2.f);
+  const int max_tier = std::min(g_enhanced_vegetation, (int)(float)k_tufts);
   for (size_t draw_idx = 0; draw_idx < tree.draws->size(); draw_idx++) {
     const auto& draw = tree.draws->operator[](draw_idx);
-    if (!tree.proto_vis_mask.at(draw.proto_idx) || draw.enh_tier > g_enhanced_vegetation) {
+    if (!tree.proto_vis_mask.at(draw.proto_idx) || draw.enh_tier > max_tier) {
       continue;
     }
     const auto& multidraw_indices = m_cache.multidraw_offset_per_stripdraw[draw_idx];

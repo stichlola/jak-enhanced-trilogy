@@ -1431,7 +1431,7 @@ bool copy_scene(SharedRenderState* render_state) {
   // whole copy cost as much as their blades. Not with MSAA: a resolve can't scale too)
   GLint samples = 0;
   glGetIntegerv(GL_SAMPLES, &samples);
-  const int div = render_state->version == GameVersion::Jak1 && samples <= 1 ? 4 : 1;
+  const int div = render_state->version != GameVersion::Jak3 && samples <= 1 ? 4 : 1;
   const int w = std::max(1, full_w / div), h = std::max(1, full_h / div);
   if (!s.fbo || w != s.w || h != s.h) {
     if (!s.fbo) {
@@ -1529,7 +1529,7 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
                 float density_mul = 1.f) {
   const auto& f = *fp;
   const auto& cam = settings.camera.trans;
-  const bool is_lawn = render_state->version == GameVersion::Jak1 && f.ground_class;
+  const bool is_lawn = render_state->version != GameVersion::Jak3 && f.ground_class;
   static const EnhancedTune k_lawn_reach("grass.lawn_reach_m", kLawnReach);
   std::array<float, 3> reach = kReach;
   if (is_lawn) {
@@ -1714,11 +1714,13 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
     if (f.ground_class) {
       // (the ground's own color, not the painted green, the tips a little paler; shorter than a
       // meadow's, so the floor's own texture shows between them)
-      static const EnhancedTune k_height("grass.ground_height", 0.4f);
+      static const EnhancedTune k_height("grass.ground_height", 0.6f);
       static const EnhancedTune k_dry("grass.ground_dry", 1.25f);
       // (each spot's color is the floor's there, shrub_grass.vert reads it: a tint over it)
       static const EnhancedTune k_tint("grass.ground_tint", {1.7f, 1.7f, 1.7f});
+      static const EnhancedTune k_width("grass.ground_width", 0.6f);
       s.height = k_height;
+      s.width = k_width;
       for (int c = 0; c < 3; c++) {
         s.color[c] = f.color[c] * k_tint[c];
         s.dry[c] = std::min(s.color[c] * k_dry + 0.04f, 1.f);
@@ -1890,7 +1892,7 @@ void enhanced_draw_grass(const tfrag3::ShrubTree& tree,
     static const EnhancedTune k_late("grass.ground_late", 1.f);
     // (Jak 1's lawns are extra plants like its tufts: the menu's Vegetation, none on Classic and
     // Performance, half of them on Moderate)
-    const float ground = render_state->version != GameVersion::Jak1 ? (float)k_ground
+    const float ground = render_state->version == GameVersion::Jak3 ? (float)k_ground
                                                                     : k_ground * 0.5f * g_enhanced_vegetation;
     if (ground > 0.f) {
       for (const auto& g : f->ground) {
@@ -1980,9 +1982,9 @@ void enhanced_flush_ground_grass(SharedRenderState* render_state, ScopedProfiler
   // (a fresh copy of the frame: this level's blended layers are in it now)
   g_scene.frame = ~0ull;
   // (Jak 1's lawns: the blades write their normals too, or the floor's relief showed through them)
-  const bool jak1 = render_state->version == GameVersion::Jak1;
+  const bool lawns = render_state->version != GameVersion::Jak3;
   std::unique_ptr<EnhancedNormalTarget> normals;
-  if (jak1) {
+  if (lawns) {
     normals = std::make_unique<EnhancedNormalTarget>();
   }
   for (const auto& l : g_late) {
@@ -1992,7 +1994,7 @@ void enhanced_flush_ground_grass(SharedRenderState* render_state, ScopedProfiler
     draw_field(l.field, l.tod, l.base_rgb, *l.tree, l.settings, render_state, prof, l.density_mul);
   }
   g_late.clear();
-  if (jak1) {
+  if (lawns) {
     // (the albedo's mask, off for the blades: what's drawn next may not set it)
     normals.reset();
     glColorMaski(2, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);

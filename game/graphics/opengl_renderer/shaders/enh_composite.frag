@@ -525,6 +525,7 @@ uniform float tune_bolt_scene = 1.0;    // lightning lights the scene: a short c
 uniform float tune_rain_chars = 1.0;    // characters wet in the rain: darker, a cold sheen on their edges (0: off)
 uniform float tune_rain_chr_movie = 0.0; // the wet scenery's look (runs, glinting drops, puddles, splashes) on characters in cutscenes (0: none, 1: as in play)
 uniform vec2 tune_rain_chr_near = vec2(1.5, 3.0); // and in play nearer than this (m): it fades out from the second to the first
+uniform float tune_wet_leaf = 0.15;     // how much of the wet walls' darkening and sheen grass and leaves get
 uniform float tune_wet_deep = 0.6;      // wet level ground deeper in color at the same luma (0: off)
 uniform float tune_damp = 1.0;          // the streets damp at night without rain (Haven, town_glow.w): 0 off, 1 as the night has them
 uniform float tune_damp_refl = 0.4;     // ...how much of the street's surroundings their sheen mirrors at grazing angles (ground soaked by rain: 0.2)
@@ -5332,11 +5333,15 @@ void composite_unused() {
       vec3 wq = (view_to_world * p + cam_pos) / 4096.0;
       // (streaks: noise stretched down the slope, where the rain runs off)
       float runs = smoothstep(0.45, 0.75, vnoise3(wq * vec3(1.6, 0.12, 1.6)));
-      c = mix(c, c * c * 1.7, 0.5 * wet_side);
-      c *= 1.0 - (0.22 + 0.18 * runs) * wet_side;
+      // (grass and leaves: soaked in shrub.frag already. Twice, and with a wall's sheen on every
+      // blade seen from its side, a tuft was a black bush with white edges)
+      bool blades = (pix_tag > 0.955 && pix_tag < 0.983) || tie_leaf;
+      float side = blades ? tune_wet_leaf : 1.0;
+      c = mix(c, c * c * 1.7, 0.5 * wet_side * side);
+      c *= 1.0 - (0.22 + 0.18 * runs) * wet_side * side;
       vec3 vd = normalize(p);
       float graze = pow(1.0 - clamp(abs(dot(-vd, wet_n)), 0.0, 1.0), 4.0);
-      c += (fog_color * 0.35 + 0.04) * graze * wet_side * wet_gloss;
+      c += (fog_color * 0.35 + 0.04) * graze * wet_side * wet_gloss * side;
       if (z < 25.0 * 4096.0) {
         vec3 wp = (view_to_world * p + cam_pos) / 4096.0;
         float drop = smoothstep(0.86, 0.97, vnoise3(wp * 38.0)) *

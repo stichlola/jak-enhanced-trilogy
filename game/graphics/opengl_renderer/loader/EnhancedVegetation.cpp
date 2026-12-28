@@ -472,6 +472,41 @@ struct Card {
   float cx, cz, base;  // its foot
 };
 
+// Does a card show blades (a cutout of grass, its top edge mostly see-through), or is it a solid
+// piece: a cattail's bare stalk, cut off flat at the top? By the texture under it.
+bool card_has_blades(const tfrag3::Texture& tex,
+                     const std::vector<tfrag3::ShrubGpuVertex>& verts,
+                     const std::vector<u32>& indices,
+                     const Strip& strip,
+                     float min_y,
+                     float height) {
+  if (tex.w == 0 || tex.h == 0 || tex.data.size() < (size_t)tex.w * tex.h) {
+    return true;
+  }
+  int n = 0, holes = 0, top = 0, top_solid = 0;
+  constexpr int kSteps = 24;
+  for (u32 k = strip.start; k + 2 < strip.end; k++) {
+    const auto &a = verts[indices[k]], &b = verts[indices[k + 1]], &c = verts[indices[k + 2]];
+    for (int i = 0; i < kSteps; i++) {
+      for (int j = 0; i + j < kSteps; j++) {
+        const float u = (i + 0.33f) / kSteps, v = (j + 0.33f) / kSteps, w = 1.f - u - v;
+        const float s = (a.s * w + b.s * u + c.s * v) / 4096.f;
+        const float t = (a.t * w + b.t * u + c.t * v) / 4096.f;
+        const int x = std::min((int)((s - std::floor(s)) * tex.w), (int)tex.w - 1);
+        const int y = std::min((int)((t - std::floor(t)) * tex.h), (int)tex.h - 1);
+        const bool solid = (tex.data[(size_t)y * tex.w + x] >> 24) >= 0x40;
+        n++;
+        holes += !solid;
+        if (a.y * w + b.y * u + c.y * v > min_y + 0.9f * height) {
+          top++;
+          top_solid += solid;
+        }
+      }
+    }
+  }
+  return n == 0 || (holes > 0.15f * n && top_solid <= 0.5f * top);
+}
+
 // copies of a group of vertices: turned by yaw around (cx, cz), scaled, the foot (base) set at
 // (x, y, z). Returns where they start.
 u32 place(std::vector<tfrag3::ShrubGpuVertex>& verts,
@@ -505,6 +540,7 @@ constexpr bool kVegDebug = false;
 
 struct Stats {
   int plants = 0, copies = 0, strewn = 0, tufts = 0, habitats = 0, vine_sources = 0, vines = 0;
+  int stalks = 0;
   int dbg1 = 0, dbg2 = 0;  // DEBUG
 };
 
@@ -980,6 +1016,7 @@ void add_to_tree(tfrag3::ShrubTree& tree,
   }
   std::unordered_map<u32, std::vector<Card>> brushes;
   std::unordered_map<u32, std::vector<Card>> plant_cards;  // plant -> its own cards
+  std::unordered_set<u32> stalks;  // plants with bare stalks: the floor's other grass grows there
   for (u32 d = 0; d < draw_strips.size(); d++) {
     if (!tree.static_draws[d].mode.get_at_enable()) {
       continue;
@@ -1019,6 +1056,12 @@ void add_to_tree(tfrag3::ShrubTree& tree,
           h < 0.5f * width || std::abs(unpack_normal(verts[tree.indices[s.start]].pad0).y()) > 0.5f) {
         continue;  // too small or big, lying down, wider than tall, or not on the floor
       }
+      const u32 tex = tree.static_draws[d].tree_tex_id;
+      if (tex < textures.size() &&
+          !card_has_blades(textures[tex], verts, tree.indices, s, min_y, h)) {
+        stalks.insert(plant_of[v0]);
+        continue;
+      }
       auto& list = brushes[p.floor_tex];
       if (list.size() < 48) {
         list.push_back({d, s, cx, cz, min_y});
@@ -1030,8 +1073,60 @@ void add_to_tree(tfrag3::ShrubTree& tree,
     }
   }
   stats->habitats += brushes.size();
+  stats->stalks += stalks.size();
   if (brushes.empty()) {
     return;
+  }
+
+  // (a cattail's other cards, its head's, are no grass either)
+  {
+    std::unordered_set<int> stalk_protos;
+    for (u32 g : stalks) {
+      stalk_protos.insert(plants[g].proto);
+    }
+    for (auto it = plant_cards.begin(); it != plant_cards.end();) {
+      if (stalk_protos.count(plants[it->first].proto)) {
+        stalks.insert(it->first);
+        it = plant_cards.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
+  // a bare stalk's neighbours: the nearest plant of the floor's most common grass (the first one at
+  // hand could be a lone dry plume, the light from the level's other end wrong)
+  std::map<std::pair<u32, int>, int> proto_count;  // (floor, proto) -> plants
+  for (const auto& [o, own] : plant_cards) {
+    proto_count[{plants[o].floor_tex, plants[o].proto}]++;
+  }
+  std::unordered_map<u32, int> main_grass;  // floor -> proto
+  for (const auto& [key, n] : proto_count) {
+    auto it = main_grass.find(key.first);
+    if (it == main_grass.end() || n > proto_count.at({key.first, it->second})) {
+      main_grass[key.first] = key.second;
+    }
+  }
+  std::unordered_map<u32, u32> stalk_kin;
+  std::unordered_map<u32, int> stalks_on;  // floor -> plants with bare stalks
+  for (u32 g : stalks) {
+    stalks_on[plants[g].floor_tex]++;
+  }
+  for (u32 g : stalks) {
+    // (a rare weed isn't what the floor grows: no tufts then, the level's own plants are enough)
+    const u32 floor = plants[g].floor_tex;
+    const auto grass = main_grass.find(floor);
+    if (grass == main_grass.end() || proto_count.at({floor, grass->second}) * 4 < stalks_on.at(floor)) {
+      continue;
+    }
+    float best = 60.f * kMeter;
+    for (const auto& [o, own] : plant_cards) {
+      const float d = std::hypot(plants[o].cx - plants[g].cx, plants[o].cz - plants[g].cz);
+      if (plants[o].floor_tex == floor && plants[o].proto == grass->second && d < best) {
+        best = d;
+        stalk_kin[g] = o;
+      }
+    }
   }
 
   // tufts only grow near plants already there (a patch gets fuller, a desert stays a desert)
@@ -1042,7 +1137,7 @@ void add_to_tree(tfrag3::ShrubTree& tree,
   };
   for (u32 g = 0; g < plants.size(); g++) {
     // only plants with grass cards of their own seed tufts (not a trail of pebbles)
-    if (plants[g].grounded && plant_cards.count(g) && brushes.count(plants[g].floor_tex)) {
+    if (plants[g].grounded && (plant_cards.count(g) || stalk_kin.count(g)) && brushes.count(plants[g].floor_tex)) {
       near_cells[near_key(plants[g].cx, plants[g].cz)].push_back(g);
     }
   }
@@ -1107,7 +1202,8 @@ void add_to_tree(tfrag3::ShrubTree& tree,
         if (rnd(tree_idx, id, k * 5 + 8) > thin) {
           continue;
         }
-        const auto& cards = plant_cards.at(nearest);
+        const auto kin = stalk_kin.find(nearest);
+        const auto& cards = plant_cards.at(kin != stalk_kin.end() ? kin->second : nearest);
         const auto& card =
             cards[(u32)(rnd(tree_idx, id, k * 5 + 3) * cards.size()) % cards.size()];
         int tier = rnd(tree_idx, id, k * 5 + 4) < 0.35f ? 1 : 2;
@@ -1232,6 +1328,17 @@ void add_ground_class_grass(tfrag3::Level& level,
                                 "brick", "road", "tile", "mud", "root", "bark", "water", "cliff"});
     const bool green = s[1] > s[0] * 1.06 && s[1] > s[2] * 1.2 && s[1] > 30.0;
     grassy[tex] = named || (green && !other);
+    if (g_game_version == GameVersion::Jak2) {
+      // (Jak II's lawns, by the start of their names: not the edges' fringes, the walls with low
+      // grass on them or the far low-res copies)
+      grassy[tex] = false;
+      for (const char* lawn : {"for-grass", "cpad-grass", "farm-grass-ground", "mtn-grass-ground",
+                               "stdm-grass", "t-citypal-grass", "strip-grass", "mincan-grass",
+                               "datoll-grass"}) {
+        grassy[tex] = grassy[tex] || nm.rfind(lawn, 0) == 0;
+      }
+      grassy[tex] = grassy[tex] && !has(nm, {"fringe", "lowres", "wall"});
+    }
     if (g_game_version == GameVersion::Jak1) {
       // (its lawns, by their exact names: there the edges' fringes, what hangs down the cliffs, the
       // canopies and the far hills are green or called grass too, and the swamp's leaf litter)
@@ -1249,7 +1356,7 @@ void add_ground_class_grass(tfrag3::Level& level,
              textures[tex].debug_name, area[tex], s[0], s[1], s[2], green ? " green" : "",
              grassy[tex] ? " GRASS" : "");
   }
-  if (g_game_version == GameVersion::Jak1) {
+  if (g_game_version != GameVersion::Jak3) {
     // (the squares laid over the lawns only: with its far islands village1 is over the most squares)
     float lawns[4] = {1e30f, 1e30f, -1e30f, -1e30f};
     for (u32 id = 0; id < ground.size(); id++) {
@@ -1294,7 +1401,7 @@ void add_ground_class_grass(tfrag3::Level& level,
     float vc[3] = {128.f, 128.f, 128.f};
     bool found = ground.height(x, z, 1e9f, 2e9f, 0.f, y, &tex, true, vc);
     bool other_layer = false;
-    if (found && g_game_version == GameVersion::Jak1) {
+    if (found && g_game_version != GameVersion::Jak3) {
       // (Jak 1's cliffs hang far out over its lawns, with lawns of their own on top. From the highest
       // floor down, the first lawn with 3 m of air over it, then, for a second round of fields, the
       // next one with 5 m: the meshes also go on under one another, a little below)
@@ -1356,7 +1463,7 @@ void add_ground_class_grass(tfrag3::Level& level,
     return found;
   };
   enhanced_grass_ground_fields(level, name, b, spot);
-  if (g_game_version == GameVersion::Jak1) {
+  if (g_game_version != GameVersion::Jak3) {
     layer = 1;
     enhanced_grass_ground_fields(level, name, b, spot);
   }
@@ -1493,9 +1600,8 @@ void enhanced_add_vegetation(tfrag3::Level& level, const std::string& name) {
   }
   // (Jak 1's lawns, grass.lawns: off by default for what they cost. Set before the level loads; off,
   // nothing is gathered or baked for them)
-  static const EnhancedTune k_lawns("grass.lawns", 0.f);
-  const bool ground_grass =
-      g_game_version == GameVersion::Jak3 || (g_game_version == GameVersion::Jak1 && k_lawns >= 0.5f);
+  static const EnhancedTune k_lawns("grass.lawns", 1.f);
+  const bool ground_grass = g_game_version == GameVersion::Jak3 || k_lawns >= 0.5f;
   if (ground_grass && ground.size() > 0) {
     // (the level's water surfaces: no ground-class grass under them)
     // (and its blended layers, by texture: decals keep their spots bare)
@@ -1537,9 +1643,9 @@ void enhanced_add_vegetation(tfrag3::Level& level, const std::string& name) {
     g_feet_version++;
   }
   lg::info("[enhanced] vegetation {}: {} floor triangles, {} plants with {} copies, {} strewn, {} tufts on {} "
-           "grassy floors, {} wall vines with {} copies{}",
+           "grassy floors, {} wall vines with {} copies{}, {} plants with bare stalks",
            name, ground.size(), stats.plants, stats.copies, stats.strewn, stats.tufts, stats.habitats,
-           stats.vine_sources, stats.vines, used_hfrag ? " (and the height field)" : "");
+           stats.vine_sources, stats.vines, used_hfrag ? " (and the height field)" : "", stats.stalks);
   if (kVegDebug) {
     lg::info("[vegdbg] {}: {} copies and {} strewn on the height field where the level has a floor of its own",
              name, stats.dbg1, stats.dbg2);  // DEBUG

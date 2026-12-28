@@ -117,7 +117,14 @@ void main() {
   // brown-green), stones and props darker (the post pass adds their wet sheen)
   if (enh_wet > 0.0) {
     float w = enh_wet * (enh_foliage > 0.5 ? 1.0 : 0.7);
-    color.xyz = mix(color.xyz, color.xyz * color.xyz * 1.8, 0.5 * w) * (1.0 - 0.22 * w);
+    if (enh_foliage > 0.5) {
+      // (deeper at nearly the same brightness: the squared color of an already dark blade is black)
+      float l = dot(color.xyz, vec3(0.3, 0.59, 0.11));
+      vec3 deep = color.xyz * color.xyz / max(l, 0.02);
+      color.xyz = mix(color.xyz, deep, 0.4 * w) * (1.0 - 0.18 * w);
+    } else {
+      color.xyz = mix(color.xyz, color.xyz * color.xyz * 1.8, 0.5 * w) * (1.0 - 0.22 * w);
+    }
   }
 
   color.xyz = mix(color.xyz, fog_color.rgb, clamp(fogginess * fog_color.a, 0, 1));
