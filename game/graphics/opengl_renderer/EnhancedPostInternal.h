@@ -1127,59 +1127,6 @@ inline void save_manual_lights() {
   file_util::write_text_file(manual_lights_path(), j.dump(2));
 }
 
-// beds.json: beds for the nap, per game ({"jak3": [[x, y, z], ...]}, meters: where Jak stood on it)
-inline std::vector<std::array<float, 3>> g_beds[3];
-
-inline fs::path beds_path() {
-  return file_util::get_jak_project_dir() / "game" / "assets" / "enhanced" / "beds.json";
-}
-
-inline void publish_beds() {
-  std::lock_guard<std::mutex> lock(g_enhanced_beds.mutex);
-  g_enhanced_beds.pos = g_beds[game_index()];
-}
-
-inline void load_beds() {
-  for (auto& b : g_beds) {
-    b.clear();
-  }
-  std::error_code ec;
-  if (fs::exists(beds_path(), ec)) {
-    try {
-      auto j = parse_commented_json(file_util::read_text_file(beds_path()), "beds.json");
-      const char* games[3] = {"jak1", "jak2", "jak3"};
-      for (int g = 0; g < 3; g++) {
-        if (j.contains(games[g])) {
-          for (const auto& e : j[games[g]]) {
-            g_beds[g].push_back({e[0].get<float>() * 4096.f, e[1].get<float>() * 4096.f,
-                                 e[2].get<float>() * 4096.f});
-          }
-        }
-      }
-    } catch (const std::exception& e) {
-      lg::error("[enhanced] beds.json not loaded: {}", e.what());
-    }
-  }
-  publish_beds();
-}
-
-inline void save_beds() {
-  nlohmann::json j = nlohmann::json::object();
-  const char* games[3] = {"jak1", "jak2", "jak3"};
-  for (int g = 0; g < 3; g++) {
-    auto arr = nlohmann::json::array();
-    for (const auto& b : g_beds[g]) {
-      auto r = [](float v) { return std::round(v / 4096.f * 100.f) / 100.f; };
-      arr.push_back({r(b[0]), r(b[1]), r(b[2])});
-    }
-    if (!arr.empty()) {
-      j[games[g]] = arr;
-    }
-  }
-  file_util::write_text_file(beds_path(), j.dump(2));
-  publish_beds();
-}
-
 // once a second: load world.json again if it was saved since
 inline void poll_world() {
   static int frames = 0;
@@ -1198,7 +1145,6 @@ inline void poll_world() {
     }
     load_world();
     load_manual_lights();
-    load_beds();
   }
 }
 

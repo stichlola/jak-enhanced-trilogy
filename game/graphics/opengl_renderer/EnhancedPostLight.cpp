@@ -736,9 +736,32 @@ void EnhancedPost::update_scene() {
     m_dawn_fog = smooth(hour - 5.f) * (1.f - smooth((hour - 7.5f) / 2.f)) * m_grade.day_sky *
                  std::max(0.f, 1.f - m_grade.golden * 2.f) * s.dawn_fog * (m_city ? 0.5f : 1.f);
   }
+  // no rain, snow, storm or blown sand in the levels under a roof of the outdoor zones (world.json's
+  // "enclosed": Damas' palace, the temples), nor in one of its rooms ("no_fog": the bar,
+  // the garage), in a cutscene or once Jak and the camera are both under its ceiling (Jak counts as
+  // in one from the street before its door). Gone within the second and back as fast; elsewhere
+  // what's over each drop tells (drop_open in the composite)
+  bool under_roof = m_enclosed;
+  if (movie || (m_cover_now >= 1.f && m_cam_cover >= 1.f)) {
+    for (const auto& prefix : g_world.no_fog[game_index()]) {
+      under_roof = under_roof || level.rfind(prefix, 0) == 0;
+    }
+  }
+  float k_fall = k_weather;
+  if (under_roof) {
+    rain = dust = storm = snow = 0.f;
+  }
+  if (under_roof != m_under_roof) {
+    m_under_roof = under_roof;
+    m_roof_hurry = 2.f;
+  }
+  m_roof_hurry = std::max(0.f, m_roof_hurry - dt);
+  if (under_roof || m_roof_hurry > 0.f) {
+    k_fall = std::max(k_weather, 1.f - std::exp(-dt / 0.25f));
+  }
   ease(m_grade.clouds, want.clouds, k_weather);
-  ease(m_rain, rain * s.rain_strength, k_weather);
-  ease(m_dust, dust * s.dust_strength, k_weather);
+  ease(m_rain, rain * s.rain_strength, k_fall);
+  ease(m_dust, dust * s.dust_strength, k_fall);
   {
     // (one line per tenth of change: what feeds the post's sandstorm, and the game's own storm)
     static int logged = -1;
@@ -749,7 +772,7 @@ void EnhancedPost::update_scene() {
       logged = now;
     }
   }
-  ease(m_storm, storm, k_weather);
+  ease(m_storm, storm, k_fall);
   {
     // Enhanced's fog, one level from what the weather wants: 0 none, kFogLight the light fog, 1 the
     // heavy one (the light one fades in first, the heavy one thickens out of it). The menu's Fog
@@ -819,7 +842,7 @@ void EnhancedPost::update_scene() {
   }
   ease(m_clear, clear, k_weather);
   ease(m_sunny, sunny, k_weather);
-  ease(m_snow, snow, k_weather);
+  ease(m_snow, snow, k_fall);
   ease(m_heat, heat, k_grade);
   // the ground soaks in a few seconds and takes a minute and a half to dry
   ease(m_wet, wet, 1.f - std::exp(-dt / (wet > m_wet ? 5.f : 40.f)));
@@ -880,7 +903,8 @@ void EnhancedPost::update_scene() {
   }
   // the puddles fill over a minute of rain and dry from their rims in, for minutes after
   ease(m_puddle, wet, 1.f - std::exp(-dt / (wet > m_puddle ? 20.f : 220.f)));
-  g_enhanced_merc.wet = std::max(m_rain, m_wet * 0.5f);
+  // (dry in a cutscene seen from under a roof)
+  g_enhanced_merc.wet = std::max(m_rain, m_wet * 0.5f) * (movie ? 1.f - m_cam_cover : 1.f);
   g_enhanced_play_weather.sand = std::clamp(std::max(m_dust, game_dust), 0.f, 1.f);
   // (the heavy fog only: the light one hides nothing of the play. Jak II: only what is drawn of it,
   // nothing where the level's own fog leaves it no room or at the Performance preset, whose composite

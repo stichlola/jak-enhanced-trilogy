@@ -1,5 +1,6 @@
 #include "Shader.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -368,8 +369,24 @@ Shader::Shader(const std::string& shader_name, GameVersion version, const std::s
 
   glGetProgramiv(m_program, GL_LINK_STATUS, &compile_ok);
   if (!compile_ok) {
-    glGetProgramInfoLog(m_program, len, nullptr, err);
-    lg::error("Failed to link shader {}:\n{}", shader_name.c_str(), err);
+    // (the whole log, its warnings left out: they filled the first kilobyte and hid the error)
+    GLint log_len = 0;
+    glGetProgramiv(m_program, GL_INFO_LOG_LENGTH, &log_len);
+    std::string all((size_t)std::max(log_len, 1), '\0');
+    glGetProgramInfoLog(m_program, (GLsizei)all.size(), nullptr, all.data());
+    std::string said;
+    for (size_t at = 0; at < all.size() && said.size() < 1000;) {
+      const size_t end = std::min(all.find('\n', at), all.size());
+      const std::string line = all.substr(at, end - at);
+      if (line.find(": warning ") == std::string::npos) {
+        said += line + "\n";
+      }
+      at = end + 1;
+    }
+    // (NVIDIA links no program of more than 65536 instructions, "too many instructions": its log
+    // holds the whole program then, about an instruction a line)
+    lg::error("Failed to link shader {} ({} lines of log):\n{}", shader_name.c_str(),
+              std::count(all.begin(), all.end(), '\n'), said.c_str());
     glDeleteShader(m_vert_shader);
     glDeleteShader(m_frag_shader);
     glDeleteProgram(m_program);

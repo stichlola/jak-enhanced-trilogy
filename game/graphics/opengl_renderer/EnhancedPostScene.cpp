@@ -3849,7 +3849,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
         float dx = pl.pos[0] - m_ride_last[0], dz = pl.pos[2] - m_ride_last[2];
         float dist = std::sqrt(dx * dx + dz * dz) / kMeter;
         float v = dist / (float)(m_time - m_ride_last_time);
-        if (v < 200.f) {  // not a teleport (the boosted board does ~100 m/s)
+        if (v < 200.f) {  // not a teleport (the Hellcat's turbo does ~100 m/s)
           m_ride_speed += (v - m_ride_speed) * 0.2f;
           if (dist > 0.02f) {
             m_ride_dir[0] = dx / (dist * kMeter);
@@ -3905,11 +3905,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           // wet ground (rain, puddles): the wheels throw spray, not dust
           add_puff(back, side, board ? 0.1f : 1.3f, std::min(0.4f + sp * 0.03f, 1.6f), 1, 0.8f);
         } else if (!on_water && (m_pond || test_puffs) && sp > 5.f && m_settings.prints > 0.f) {
-          // (the board under its L2 boost: a bigger plume, hanging longer, starting farther back: a
-          // cloud swelling around Jak himself veiled him, he looked see-through)
-          const float b = board ? g_enhanced_board_boost.load() : 0.f;
-          add_puff(back + 2.5f * b, side, board ? 0.1f : 1.4f,
-                   std::min(0.6f + sp * 0.05f, 2.4f) * (1.f + 0.3f * b), 0, 2.2f * (1.f + 0.5f * b));
+          add_puff(back, side, board ? 0.1f : 1.4f, std::min(0.6f + sp * 0.05f, 2.4f), 0, 2.2f);
         }
         m_puff_left = !m_puff_left;
         m_puff_time = m_time;
@@ -5232,8 +5228,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     glUniformMatrix3fv(glGetUniformLocation(id, "to_prev"), 1, GL_FALSE, &to_prev[0][0]);
     glUniform3f(glGetUniformLocation(id, "to_prev_offset"), offset[0], offset[1], offset[2]);
   }
-  // (the board's L2 boost: a stronger, longer blur)
-  const float boost = have_scene && g_enhanced_player.valid ? g_enhanced_board_boost.load() : 0.f;
+  // (the Hellcat's turbo: a stronger, longer blur)
+  const float boost = have_scene && g_enhanced_player.valid ? g_enhanced_turbo.load() : 0.f;
   glUniform4f(glGetUniformLocation(id, "motion"), m_prev_camera.fx, m_prev_fy,
               strength * (1.f + 1.5f * boost), 0.02f * (1.f + boost));
   // (sharp out past Jak: the blur takes the world as still, and Jak moves with the camera. Boosting,

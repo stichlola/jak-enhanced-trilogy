@@ -45,14 +45,14 @@ No installer? The release also has a ZIP: unzip it, put your .iso files in `ISO`
 Already playing with the [OpenGOAL launcher](https://opengoal.dev)? **Jak Enhanced Light** is the
 single-game version, installed as a mod for Jak 1, Jak II or Jak 3: the same graphics, HD pause maps,
 weather and night and the Enhanced menu (F1), with the game itself untouched (PlayStation buttons,
-no start menu, nap or game switch, weather that never changes the play). Each mod keeps its own
+no start menu or game switch, weather that never changes the play). Each mod keeps its own
 settings and saves, so it doesn't clash with other mods.
 
 1. In the launcher: **Settings > Mods**, add this source:
    `https://raw.githubusercontent.com/stichlola/jak-enhanced-trilogy/main/mods.json`
 2. Pick a game, **Features > Mods**, install **Jak Enhanced Light** and play.
 
-The full trilogy above has more (the three games in one program, the nap and beds, photo mode,
+The full trilogy above has more (the three games in one program, photo mode,
 weather that affects play, Xbox buttons, optional HD textures).
 
 ## Install (developers)
@@ -92,13 +92,12 @@ Technical notes in [ENHANCED.md](ENHANCED.md), rules for contributions in
 | | Keyboard | Pad |
 |---|---|---|
 | Enhanced menu | **F1** or **`\`** | **Select + R3** (Xbox: View + RS) |
-| Nap: the hours go by while the world around runs fast | **N** | **Select** (Xbox: View) |
 | Start menu (opens with the game played last, when more than one is set up): pick a game | **Left / Right**, **Enter**; **C** continues from its newest save | **D-pad**, **A**; **Y** continues |
 | Next game of the trilogy | **F9** (rebind it in the menu's Controls) | |
 | Something wrong? | A crash opens a report window by itself: one click sends logs, graphics card and settings. Any time: *Send feedback* in the Enhanced menu, or `Report a problem.bat` | |
 | Photo mode | **F3** (F2 takes the picture) | |
 
-The menu, photo mode, nap and next-game keys can be rebound in the Enhanced menu's **Controls**.
+The menu, photo mode and next-game keys can be rebound in the Enhanced menu's **Controls**.
 
 The button pictures and names in the games are an Xbox pad's (A B X Y, LB RB LT RT, Menu).
 
@@ -109,8 +108,7 @@ The button pictures and names in the games are an Xbox pad's (A B X Y, LB RB LT 
   per area; more grass and plants that bend; footprints and tire ruts.
 - **Weather**: fair, clouds, rain, storms, fog, snow, sandstorms, different on every visit; puddles
   that fill and dry; ambient sounds (rain, wind, crickets, birds, frogs, the sea, the city).
-- **Gameplay**: nap through the hours while the world runs fast, on a bed you mark in the menu
-  (with its own camera); F9 to the next game of the trilogy (each resumes its newest save); photo
+- **Gameplay**: F9 to the next game of the trilogy (each resumes its newest save); photo
   mode; city population from Low to Extreme; Jak II and 3 tweaks (ammo, guns, jetboard).
 - **Weather and night that change the play** (a menu switch): sandstorms slow vehicles on sand,
   thick fog and sandstorms hide the minimap, more marauders roam the desert at night; wheels throw

@@ -38,11 +38,11 @@ struct EnhancedPlayer {
 };
 extern EnhancedPlayer g_enhanced_player;
 
-// The jetboard's throttle: the controller's left trigger as pressed (0..1, read straight from the
-// pad: the game only gets L2 as a button), and the boost the game made of it (0..1, eased), set by
-// pc-enhanced-board-boost: the speed effects
+// The Hellcat's throttle: the controller's left trigger as pressed (0..1, read straight from the
+// pad: the game only gets L2 as a button), and the turbo the game made of it (0..1, eased, in the
+// player's second vector): the speed effects
 extern std::atomic<float> g_enhanced_l2_trigger;
-extern std::atomic<float> g_enhanced_board_boost;
+extern std::atomic<float> g_enhanced_turbo;
 // Jak 3: whether Jak aims his gun (0/1; the player's second vector, z): a light depth of field
 extern std::atomic<float> g_enhanced_aim;
 // The characters' relief, materials per part and live eyes (merc2.frag), from the settings' char_detail:
@@ -98,15 +98,6 @@ extern EnhancedPlayWeather g_enhanced_play_weather;
 // from each other and the dark and light powers made worth using in a fight (the game's code reads
 // it where each value is set: goal_src/jak3, ";; Enhanced balance")
 extern std::atomic<bool> g_enhanced_balance;
-
-// Beds for the nap (game/assets/enhanced/beds.json, marked from the Enhanced menu where Jak stands on
-// one): napping within 3 m of one, Jak lies down on it, seen by a camera of its own. The running
-// game's, world positions in game units (pc-enhanced-bed).
-struct EnhancedBeds {
-  std::mutex mutex;
-  std::vector<std::array<float, 3>> pos;
-};
-extern EnhancedBeds g_enhanced_beds;
 
 // Thunder after a lightning bolt, for the game to play (pc-enhanced-thunder): 0 none, else
 // kind * 1000 + the bolt's azimuth in degrees (0..359, world: atan2(x, z))
@@ -320,9 +311,6 @@ struct EnhancedMenu {
   std::atomic<bool> start_menu = false;
   bool start_menu_shown = false;
   bool any_open() const { return open || start_menu; }
-  // how many times the menu opened (pc-enhanced-menu-state: the game's Select opens the nap
-  // window on release, unless Select + R3 opened this menu meanwhile)
-  std::atomic<int> opens = 0;
   std::atomic<bool> minimap = true;  // the HUD's minimap (hud-map, pc-enhanced-minimap?)
   // Jak 3: the Hellcat parked in the desert (pc-enhanced-desert-hellcat?, enhanced-hellcat-update)
   std::atomic<bool> desert_hellcat = true;
@@ -359,11 +347,12 @@ struct EnhancedMenu {
   std::atomic<bool> editor_leave = false;
   std::atomic<double> photo_entered_at = 0.0;
   // the Enhanced shortcuts on the keyboard, SDL keycodes (the menu's Controls, saved in
-  // enhanced-settings.json): the menu (\ always works too), photo mode, the nap, the next game.
+  // enhanced-settings.json): the menu (\ always works too), photo mode, none (it was the nap's: kept so
+  // the saved keys stay in place), the next game.
   // listening: the shortcut the next key press sets (-1 none)
   static constexpr int kShortcuts = 4;
   static constexpr u32 kDefaultKeys[kShortcuts] = {0x4000003au /* F1 */, 0x4000003cu /* F3 */,
-                                                   'n', 0x40000042u /* F9 */};
+                                                   0, 0x40000042u /* F9 */};
   std::atomic<u32> keys[kShortcuts] = {kDefaultKeys[0], kDefaultKeys[1], kDefaultKeys[2],
                                        kDefaultKeys[3]};
   std::atomic<int> listening = -1;

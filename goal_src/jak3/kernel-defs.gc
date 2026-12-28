@@ -316,7 +316,6 @@
 (define-extern pc-enhanced-smooth-anim? (function symbol))
 (define-extern pc-enhanced-ragdoll? (function symbol))
 (define-extern pc-enhanced-balance? (function symbol))
-(define-extern pc-enhanced-menu-state (function int))
 (define-extern pc-enhanced-level-ready (function string int))
 (define-extern pc-enhanced-level-whole (function string none))
 (define-extern pc-enhanced-photo (function int int))
@@ -335,7 +334,6 @@
 (define-extern pc-enhanced-storm-drag (function int))
 (define-extern pc-enhanced-night? (function symbol))
 (define-extern pc-enhanced-own-rain? (function symbol))
-(define-extern pc-enhanced-bed (function pointer pointer symbol))
 (define-extern pc-enhanced-hint-once (function int symbol))
 
 (define-extern pc-encode-utf8-string (function string string none))

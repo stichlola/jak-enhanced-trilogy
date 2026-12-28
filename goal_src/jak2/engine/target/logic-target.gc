@@ -1525,9 +1525,6 @@
 ;; Enhanced: the in-game menu (\ key, EnhancedPost::draw_menu) asks for a time of day, a frozen
 ;; clock or a continue point; it's carried out here.
 (define *enhanced-menu-buf* (new 'global 'string 64 (the-as string #f)))
-(define-extern enhanced-nap-ui-open (function none))
-(define *enhanced-nap-wanted* 0)
-(define *enhanced-nap-wait* 0)
 
 ;; Enhanced: JAK_ENHANCED_POSE (test boots, for pictures): "board" on the jetboard, "v<n>" in a new
 ;; vehicle of type n, "g<n>" holding out the gun of pickup-type n, ready to fire
@@ -1628,13 +1625,6 @@
         )
       )
     )
-  ;; a nap asked for and not started (Jak wasn't standing still) is forgotten after two seconds
-  (when (> *enhanced-nap-wanted* 0)
-    (+! *enhanced-nap-wait* 1)
-    (when (> *enhanced-nap-wait* 120)
-      (set! *enhanced-nap-wanted* 0)
-      )
-    )
   ;; the hour asked for in the menu: the clock runs there, the short way round, in two and a half
   ;; seconds, so the day passes instead of cutting
   (when (> *enhanced-hour-steps* 0)
@@ -1658,15 +1648,6 @@
     (+! *enhanced-hour-steps* -1)
     )
   (case (pc-enhanced-poll-request *enhanced-menu-buf* 64)
-    ((12)
-     ;; the nap window (N, or the Enhanced menu's button)
-     (enhanced-nap-ui-open)
-     )
-    ((11)
-     ;; a nap (the nap window, N): how many hours; target-stance starts it
-     (set! *enhanced-nap-wanted* (string->int *enhanced-menu-buf*))
-     (set! *enhanced-nap-wait* 0)
-     )
     ((1)
      (set! *enhanced-hour-goal* (the float (string->int *enhanced-menu-buf*)))
      (set! *enhanced-hour-steps* 150)

@@ -955,6 +955,20 @@ void EnhancedPost::update_rt(SharedRenderState* render_state) {
       }
       m_cover_now = cover;
     }
+    // ...and over the camera: in turns with Jak's, and at once when a cutscene cuts elsewhere
+    // (trace_cover starts 1.8 m over what it's given: here 0.3, low ceilings count)
+    const auto& cam = g_enhanced_camera;
+    if (cam.valid) {
+      float d2 = 0.f;
+      for (int k = 0; k < 3; k++) {
+        d2 += (cam.trans[k] - m_cam_cover_pos[k]) * (cam.trans[k] - m_cam_cover_pos[k]);
+      }
+      if (frame % 6 == 3 || d2 > 9.f * kMeter * kMeter) {
+        const float at[3] = {cam.trans[0], cam.trans[1] - 1.5f * kMeter, cam.trans[2]};
+        m_cam_cover = trace_cover(at, nullptr);
+        std::copy(cam.trans, cam.trans + 3, m_cam_cover_pos);
+      }
+    }
   }
   if (!on_gpu || in_use.empty()) {
     m_rt_count = 0;
@@ -1524,7 +1538,18 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
   glUniform1f(glGetUniformLocation(id, "city_glow"), m_city ? m_night * on : 0.f);
   glUniform1f(glGetUniformLocation(id, "city_windows"), m_haven_windows ? m_night * on : 0.f);
   glUniform1f(glGetUniformLocation(id, "pale_ground"), m_pale_ground ? 1.f : 0.f);
-  glUniform4f(glGetUniformLocation(id, "weather"), m_rain * on, m_dust * on,
+  // (the rain and the snow in the air stop under what the sky map has over them, drop_open; where it
+  // doesn't reach the camera, just cut elsewhere or off, by the cover over the camera itself)
+  float fall = 1.f;
+  {
+    const float half = kSkyMapSize * kSkyMapCell * kMeter * 0.5f;
+    const auto& cam = g_enhanced_camera;
+    const bool mapped = m_sky_valid && sky_map_on() &&
+                        std::abs(cam.trans[0] - m_sky_origin[0] - half) < half * 0.75f &&
+                        std::abs(cam.trans[2] - m_sky_origin[1] - half) < half * 0.75f;
+    fall = mapped ? 1.f : 1.f - m_cam_cover;
+  }
+  glUniform4f(glGetUniformLocation(id, "weather"), m_rain * on * fall, m_dust * on,
               (float)std::fmod(m_time, 1000.0), m_wet * on);
   glUniform1f(glGetUniformLocation(id, "puddle_level"), m_puddle * on);
   glUniform4f(glGetUniformLocation(id, "weather2"), m_storm * on, m_mist * on, m_clear * on,
@@ -1543,7 +1568,7 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
   }
   glUniform1f(glGetUniformLocation(id, "sunny"), m_sunny * on);
   glUniform1f(glGetUniformLocation(id, "sheet"), m_sheet * on);
-  glUniform2f(glGetUniformLocation(id, "snow_heat"), m_snow * on, m_heat * on);
+  glUniform2f(glGetUniformLocation(id, "snow_heat"), m_snow * on * fall, m_heat * on);
   glUniform1f(glGetUniformLocation(id, "snow_cover"), m_snow_cover * m_settings.snow_cover * on);
   glUniform4f(glGetUniformLocation(id, "bolt"), m_bolt[0], m_bolt[1], m_bolt[2],
               m_bolt[3] * m_storm * on);
@@ -1665,7 +1690,7 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
     glUniformMatrix4fv(glGetUniformLocation(id, "chr_occ_mvp"), 1, GL_TRUE, m_chr_occ_mvp);
     glUniform1f(glGetUniformLocation(id, "chr_occ_on"), m_chr_occ_ready ? m_chr_occ_depth_m : 0.f);
   }
-  glUniform1f(glGetUniformLocation(id, "lens_drops"), m_movie > 0.5f ? 0.f : m_settings.lens_drops);
+  glUniform1f(glGetUniformLocation(id, "lens_drops"), m_movie > 0.5f ? 0.f : m_settings.lens_drops * (1.f - m_cam_cover));
   // (the most blur, px at 1080p: 9 made the background mush and a missed focus a blurred face)
   static const EnhancedTune t_cine_blur("post.cine_blur_px", 6.f);
   glUniform3f(glGetUniformLocation(id, "cine_dof"), m_focus, m_settings.cine_aperture,

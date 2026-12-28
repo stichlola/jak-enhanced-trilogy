@@ -415,42 +415,6 @@ void EnhancedPost::draw_menu() {
     menu_slider_float("Vignette##photo", &s.photo_vignette, 0.f, 1.f, "%.2f");
     ImGui::TextDisabled("Close this menu (F1), then F2 takes the picture (in your OpenGOAL screenshots folder).");
   }
-  // the game's nap window (and the beds, the report: not in Enhanced Light)
-  if (!enhanced_light() && ImGui::Button("Nap...  (N, Select)")) {
-    g_enhanced_menu.ask(12, "");
-    g_enhanced_menu.open = false;
-  }
-  // a bed for the nap: Jak standing on it (saved in game/assets/enhanced/beds.json)
-  if (!enhanced_light()) {
-    auto& beds = g_beds[game_index()];
-    const auto& pl = g_enhanced_player;
-    ImGui::SameLine();
-    if (ImGui::Button("Mark a bed here") && pl.valid) {
-      beds.push_back({pl.pos[0], pl.pos[1], pl.pos[2]});
-      save_beds();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Unmark the nearest bed") && pl.valid && !beds.empty()) {
-      size_t best = 0;
-      float best_d2 = 1e30f;
-      for (size_t i = 0; i < beds.size(); i++) {
-        float d2 = 0.f;
-        for (int k = 0; k < 3; k++) {
-          d2 += (beds[i][k] - pl.pos[k]) * (beds[i][k] - pl.pos[k]);
-        }
-        if (d2 < best_d2) {
-          best_d2 = d2;
-          best = i;
-        }
-      }
-      beds.erase(beds.begin() + best);
-      save_beds();
-    }
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Napping within 3 m of a marked bed, Jak sleeps on it (%d in this game)",
-                        (int)beds.size());
-    }
-  }
   // the report window (scripts\enhanced\report.ps1, also opened by the launcher after a crash),
   // read as text like update.ps1 so the execution policy doesn't matter (PowerShell: Windows only)
 #ifdef _WIN32
@@ -931,9 +895,12 @@ void EnhancedPost::draw_menu() {
   if (menu_section("Controls")) {
     // the Enhanced shortcuts on the keyboard (the game's own buttons are in its Options menu)
     static const char* names[EnhancedMenu::kShortcuts] = {"This menu (\\ too)", "Photo mode",
-                                                          "Nap", "Next game of the trilogy"};
+                                                          nullptr, "Next game of the trilogy"};
     const int listening = g_enhanced_menu.listening;
     for (int i = 0; i < (enhanced_light() ? 1 : EnhancedMenu::kShortcuts); i++) {
+      if (!names[i]) {
+        continue;
+      }
       ImGui::PushID(i);
       ImGui::TextUnformatted(names[i]);
       ImGui::SameLine(260);
@@ -949,7 +916,7 @@ void EnhancedPost::draw_menu() {
       }
       ImGui::PopID();
     }
-    ImGui::TextDisabled("Pad: Select opens the nap window, Select + R3 this menu.");
+    ImGui::TextDisabled("Pad: Select + R3 opens this menu.");
     ImGui::TextDisabled("The game's own buttons: its Options menu.");
   }
   if (menu_section("My Levels", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1258,7 +1225,7 @@ void EnhancedPost::apply_menu_settings(const std::string& text) {
   std::vector<u32> keys;
   get("shortcut_keys", keys);
   for (size_t i = 0; i < keys.size() && i < (size_t)EnhancedMenu::kShortcuts; i++) {
-    g_enhanced_menu.keys[i] = keys[i];
+    g_enhanced_menu.keys[i] = i == 2 ? 0 : keys[i];  // (2 was the nap)
   }
 }
 

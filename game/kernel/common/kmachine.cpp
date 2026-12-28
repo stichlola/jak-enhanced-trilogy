@@ -1113,11 +1113,11 @@ void pc_enhanced_set_player(u32 vec_ptr) {
   g_enhanced_player.lamp_toggles = ((int)v[3] >> 3) & 63;
   // (+ 512 x the flags: in water, Dark Jak, just hit)
   g_enhanced_player.flags = (int)v[3] >> 9;
-  // jak 3: the jetboard's throttle (a second vector after it): in v[4] the boost the game made of
+  // jak 3: the Hellcat's throttle (a second vector after it): in v[4] the boost the game made of
   // it (0..1), for the speed effects; out v[5] the pad's left trigger as pressed (0..1). Its own
   // kernel function would be simpler, but one more C function symbol crashes jak3 on boot
   if (g_game_version == GameVersion::Jak3) {
-    g_enhanced_board_boost = v[4];
+    g_enhanced_turbo = v[4];
     g_enhanced_aim = v[6];
     v[5] = g_enhanced_l2_trigger;
   } else if (g_game_version == GameVersion::Jak2) {
@@ -1144,19 +1144,6 @@ static void enhanced_test_switches(const std::string& level) {
         g_enhanced_menu.ask(std::atoi(menu), colon + 1);
         return;
       }
-    }
-  }
-  // JAK_ENHANCED_NAP=<hours> asks for a nap 8 s into the first level ("window": the nap window)
-  {
-    static const char* nap = std::getenv("JAK_ENHANCED_NAP");
-    static double first_level_t = -1;
-    if (nap && first_level_t < 0 && !level.empty() && level != "none") {
-      first_level_t = now;
-    }
-    if (nap && first_level_t >= 0 && now - first_level_t > 8.0) {
-      g_enhanced_menu.ask(std::strcmp(nap, "window") == 0 ? 12 : 11, nap);
-      nap = nullptr;
-      return;
     }
   }
   // JAK_ENHANCED_MENU_SCRIPT=<s>:<kind>:<value>,... queues menu requests that many seconds after the
@@ -1540,10 +1527,6 @@ u64 pc_enhanced_light() {
   return bool_to_symbol(enhanced_light());
 }
 
-u64 pc_enhanced_menu_state() {
-  return (u64)(g_enhanced_menu.opens.load() * 2 + (g_enhanced_menu.open ? 1 : 0));
-}
-
 // Enhanced: whether the menu's Enhanced balance is on (not in Enhanced Light: the game plays as it was)
 u64 pc_enhanced_balance() {
   return bool_to_symbol(g_enhanced_balance && !enhanced_light());
@@ -1592,35 +1575,6 @@ u64 pc_enhanced_ragdoll() {
     return bool_to_symbol(std::atoi(env) != 0);
   }
   return bool_to_symbol(g_enhanced_menu.ragdoll);
-}
-
-// Enhanced: a marked bed within 3 m of pos (a vector, game units; and 2 m up or down): its place
-// written to out, #f when there's none (g_enhanced_beds)
-u64 pc_enhanced_bed(u32 pos, u32 out) {
-  if (enhanced_light()) {
-    return bool_to_symbol(false);
-  }
-  const float* p = Ptr<float>(pos).c();
-  std::lock_guard<std::mutex> lock(g_enhanced_beds.mutex);
-  const float* best = nullptr;
-  float best_d2 = 3.f * 4096.f * 3.f * 4096.f;
-  for (const auto& b : g_enhanced_beds.pos) {
-    const float dx = b[0] - p[0], dz = b[2] - p[2];
-    const float d2 = dx * dx + dz * dz;
-    if (d2 < best_d2 && std::abs(b[1] - p[1]) < 2.f * 4096.f) {
-      best_d2 = d2;
-      best = b.data();
-    }
-  }
-  if (!best) {
-    return bool_to_symbol(false);
-  }
-  float* o = Ptr<float>(out).c();
-  o[0] = best[0];
-  o[1] = best[1];
-  o[2] = best[2];
-  o[3] = 1.f;
-  return bool_to_symbol(true);
 }
 
 // Enhanced: a hint shown once per install (bit: which; 0 the scattergun's charge): #t the first time,
@@ -2034,7 +1988,6 @@ void init_common_pc_port_functions(
   make_func_symbol_func("pc-enhanced-smooth-anim?", (void*)pc_enhanced_smooth_anim);
   make_func_symbol_func("pc-enhanced-ragdoll?", (void*)pc_enhanced_ragdoll);
   make_func_symbol_func("pc-enhanced-balance?", (void*)pc_enhanced_balance);
-  make_func_symbol_func("pc-enhanced-menu-state", (void*)pc_enhanced_menu_state);
   make_func_symbol_func("pc-enhanced-level-ready", (void*)pc_enhanced_level_ready);
   make_func_symbol_func("pc-enhanced-level-whole", (void*)pc_enhanced_level_whole);
   make_func_symbol_func("pc-enhanced-light?", (void*)pc_enhanced_light);
@@ -2046,7 +1999,6 @@ void init_common_pc_port_functions(
   make_func_symbol_func("pc-enhanced-storm-drag", (void*)pc_enhanced_storm_drag);
   make_func_symbol_func("pc-enhanced-night?", (void*)pc_enhanced_night);
   make_func_symbol_func("pc-enhanced-own-rain?", (void*)pc_enhanced_own_rain);
-  make_func_symbol_func("pc-enhanced-bed", (void*)pc_enhanced_bed);
   make_func_symbol_func("pc-enhanced-hint-once", (void*)pc_enhanced_hint_once);
   make_func_symbol_func("pc-enhanced-photo", (void*)pc_enhanced_photo);
   make_func_symbol_func("pc-enhanced-editor-cam", (void*)pc_enhanced_editor_cam);

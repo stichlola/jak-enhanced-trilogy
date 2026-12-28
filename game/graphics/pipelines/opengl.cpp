@@ -323,15 +323,11 @@ void enhanced_flip_menu() {
     return;
   }
   g_enhanced_menu.open = !g_enhanced_menu.open;
-  if (g_enhanced_menu.open) {
-    g_enhanced_menu.opens++;
-  }
 }
 
 // Enhanced: the keyboard shortcuts, read from the menu's Controls every press (so a change there
-// works at once): 0 the menu, 1 photo mode (F2 takes the picture: OpenGOAL's screenshot), 2 the nap
-// window (request 12; a pad's Select opens it in the game itself), 3 the next game of the trilogy
-// (Jak 1 -> 2 -> 3 -> 1, in the same process). While the menu waits for a new key, the press is it
+// works at once): 0 the menu, 1 photo mode (F2 takes the picture: OpenGOAL's screenshot), 2 none,
+// 3 the next game of the trilogy (Jak 1 -> 2 -> 3 -> 1, in the same process). While the menu waits for a new key, the press is it
 void enhanced_shortcuts(const SDL_Event& event) {
   if (event.type != SDL_EVENT_KEY_DOWN || event.key.repeat != 0) {
     return;
@@ -383,11 +379,6 @@ void enhanced_shortcuts(const SDL_Event& event) {
       }
       g_enhanced_menu.photo = !g_enhanced_menu.photo;
       g_enhanced_menu.open = false;
-      break;
-    case 2:
-      if (!g_enhanced_menu.open) {
-        g_enhanced_menu.ask(12, "");
-      }
       break;
     case 3:
       if (MasterExit == RuntimeExitStatus::RUNNING) {
@@ -456,7 +447,7 @@ GLDisplay::GLDisplay(SDL_Window* window, SDL_GLContext gl_context, bool is_main)
     m_input_manager->register_command(CommandBinding::Source::CONTROLLER,
                                       CommandBinding((u32)button, pad_enhanced_menu));
   }
-  // (photo mode, the nap and the next game: their keys are the menu's, see enhanced_shortcuts)
+  // (photo mode and the next game: their keys are the menu's, see enhanced_shortcuts)
 
   const auto& bind = Gfx::g_debug_settings.toggle_fullscreen_key;
 

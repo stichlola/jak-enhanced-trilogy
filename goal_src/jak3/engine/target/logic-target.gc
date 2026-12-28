@@ -1128,10 +1128,7 @@ moves about, so it's Spargus's that are looked for.)"
   (none)
   )
 
-(define-extern enhanced-nap-ui-open (function none))
 (define *enhanced-vehicle-in-air* 0)
-(define *enhanced-nap-wanted* 0)
-(define *enhanced-nap-wait* 0)
 
 ;; Enhanced: lightning that strikes the ground in a thunderstorm. The renderer picks the spot (around
 ;; Jak, mostly far: pc-enhanced-strike); the ground is found under it and a blast set off there that
@@ -1300,25 +1297,7 @@ moves about, so it's Spargus's that are looked for.)"
         (format 0 "[enhanced] hour reached ~,,2f~%" (-> *time-of-day-context* time))
         )
     )
-  ;; a nap asked for and not started (Jak wasn't standing still) is forgotten after two seconds
-  (when (> *enhanced-nap-wanted* 0)
-    (+! *enhanced-nap-wait* 1)
-    (when (> *enhanced-nap-wait* 120)
-      (format 0 "[enhanced] nap request dropped (Jak not standing still)~%")
-      (set! *enhanced-nap-wanted* 0)
-      )
-    )
   (case (pc-enhanced-poll-request *enhanced-menu-buf* 64)
-    ((12)
-     ;; the nap window (N, or the Enhanced menu's button)
-     (enhanced-nap-ui-open)
-     )
-    ((11)
-     ;; a nap (the nap window, N): how many hours; target-stance starts it
-     (set! *enhanced-nap-wanted* (string->int *enhanced-menu-buf*))
-     (set! *enhanced-nap-wait* 0)
-     (format 0 "[enhanced] nap request ~D h~%" *enhanced-nap-wanted*)
-     )
     ((1)
      (set! *enhanced-hour-goal* (the float (string->int *enhanced-menu-buf*)))
      (set! *enhanced-hour-steps* 150)
@@ -3554,7 +3533,7 @@ capture exactly."
     ;; (the trigger comes back from pc-enhanced-set-player, in the second vector: last frame's)
     (let ((v (-> *enhanced-player-vec* 1)))
       ;; (the Hellcat's turbo too: the same stronger blur)
-      (set! (-> v x) (fmax *enhanced-board-boost* *enhanced-hellcat-boost*))
+      (set! (-> v x) *enhanced-hellcat-boost*)
       ;; z: whether Jak aims his gun (out and firing), for a light depth of field
       (set! (-> v z) (if (and (focus-test? *target* gun) (not (focus-test? *target* pilot board))
                               (or (cpad-hold? 0 r1) (focus-test? *target* shooting))
@@ -3563,44 +3542,8 @@ capture exactly."
                          0.0
                          )
             )
-      (let ((throttle (if (< 0.02 (-> v y))
-                          (-> v y)
-                          (if (cpad-hold? 0 l2) 1.0 0.0)
-                          )
-                      )
-            )
-        (cond
-          ((not (focus-test? *target* board))
-           (set! *enhanced-board-boost* 0.0)
-           (set! *enhanced-board-boost-armed* #f)
-           )
-          (else
-            (cond
-              ((not (time-elapsed? (-> *target* control last-time-on-surface) (seconds 0.15)))
-               ;; (a kick in the pad as it takes)
-               (when (and (< 0.02 throttle) (not *enhanced-board-boost-armed*))
-                 (set! *enhanced-board-boost-armed* #t)
-                 (cpad-set-buzz! (-> *cpad-list* cpads 0) 1 180 (seconds 0.25))
-                 )
-               (if (>= 0.02 throttle)
-                   (set! *enhanced-board-boost-armed* #f)
-                   )
-               )
-              ((>= 0.02 throttle)
-               (set! *enhanced-board-boost-armed* #f)
-               )
-              )
-            (let ((f0-want (if *enhanced-board-boost-armed* throttle 0.0)))
-              (seek! *enhanced-board-boost*
-                     f0-want
-                     (* (if (< *enhanced-board-boost* f0-want) 1.4 0.8) (seconds-per-frame))
-                     )
-              )
-            )
-          )
-        )
       ;; (the view opening with it)
-      (set! *enhanced-fov-kick* (+ 1.0 (* 0.18 (fmax *enhanced-board-boost* *enhanced-hellcat-boost*))))
+      (set! *enhanced-fov-kick* (+ 1.0 (* 0.18 *enhanced-hellcat-boost*)))
       )
     )
   ;; Enhanced: grass bends away from Jak

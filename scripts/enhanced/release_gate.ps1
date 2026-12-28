@@ -113,13 +113,6 @@ function Start-Level([string]$start) {
 function E([string]$re, [string]$label = '', [int]$min = 1, $MinV = $null, $MaxV = $null, [string]$Agg = 'first') {
   @{ Re = $re; Label = $(if ($label) { $label } else { $re }); Min = $min; MinV = $MinV; MaxV = $MaxV; Agg = $Agg }
 }
-$napCheck = {
-  param($v)
-  if ($null -eq $v['nap start'] -or $null -eq $v['nap end']) { return '!nap hours: no start/end time' }
-  $h = (($v['nap end'] - $v['nap start']) + 24) % 24
-  if ([Math]::Abs($h - 6) -gt 1.0) { return ('!nap hours {0:0.00} (start {1:0.00}, end {2:0.00}), want 6' -f $h, $v['nap start'], $v['nap end']) }
-  ('nap hours {0:0.00} ({1:0.00} > {2:0.00})' -f $h, $v['nap start'], $v['nap end'])
-}
 # the run test (enhanced-player.gc "run"): run, jumps, square, circle, the body-jump metric per phase (the
 # drawn body's main joint against its root, most per frame; for Jak himself it is data only: his main joint
 # leaves his root by up to 3 m in the walk/run blends while he is drawn centred, so no limit)
@@ -157,12 +150,6 @@ $rows = @(
   New-Row @{ Name = 'hour-burst'; Headless = $true; Seconds = 30; Env = @{ JAK_ENHANCED_MENU_SCRIPT = '0.5:1:23,1:1:6,2:1:12,6:1:18' }
     Expect = @((E '\[enhanced\] menu script .* request 1 ' 'script picks' 4), (E '\[enhanced\] hour request 18 from (?<v>[\d.]+)' 'last pick taken (from)'),
       (E '\[enhanced\] hour reached (?<v>[\d.]+)' 'hour reached' -MinV 17 -MaxV 19)) }
-  # a nap: asked 8 s into the first level, Jak lies down, the hours go by (checked), he gets up
-  New-Row @{ Name = 'nap-6h'; Headless = $true; Seconds = 45; Env = @{ JAK_ENHANCED_NAP = '6' }; Check = $napCheck
-    Expect = @((E '\[enhanced\] nap request 6 h' 'nap request'), (E '\[enhanced\] nap start 6 h at (?<v>[\d.]+)' 'nap start'), (E '\[enhanced\] nap end at (?<v>[\d.]+)' 'nap end')) }
-  # (the open window freezes the game: no frames lines after it)
-  New-Row @{ Name = 'nap-window'; Headless = $true; Seconds = 25; Env = @{ JAK_ENHANCED_NAP = 'window' }; Lines = 0
-    Expect = @((E '\[enhanced\] nap window open' 'nap window open')) }
   # the parked Hellcat: in, climb, fire, land, take off, out in flight
   New-Row @{ Name = 'hellcat-fly'; Headless = $true; Seconds = 70; Env = @{ JAK_ENHANCED_HELLCAT_TEST = '1' }
     Expect = @((E '\[hellcat\] parked:' 'hellcat parked'), (E '\[hellcat-test\] by' 'by the hellcat'),
@@ -846,7 +833,7 @@ foreach ($it in $finished) {
   foreach ($f in $it.Fail) { $txt += "    FAIL $f" }
   foreach ($w in $it.Warn) { $txt += "    WARN $w" }
   foreach ($x in $it.Exp) { $txt += '    {0} {1}{2}{3}: {4}' -f $(if ($x.Ok) { 'ok  ' } else { 'FAIL' }), $x.Label, $(if ($x.Found -gt 1) { " x$($x.Found)" }), $(if ($null -ne $x.Value) { " = $($x.Value) $($x.Range)" }), $(if ($x.Text) { Short $x.Text } else { '-' }) }
-  foreach ($o in @($it.Ok | Where-Object { $_ -like 'levels *' -or $_ -like 'bright *' -or $_ -like 'saved *' -or $_ -like 'nap hours *' })) { $txt += "    ok   $o" }
+  foreach ($o in @($it.Ok | Where-Object { $_ -like 'levels *' -or $_ -like 'bright *' -or $_ -like 'saved *' })) { $txt += "    ok   $o" }
   $txt += '    ' + ($it.Info -join '; ')
   if ($it.Row.Note) { $txt += "    note: $($it.Row.Note)" }
   $txt += '    log=' + $(if ($it.Log) { $it.Log } else { '-' })
@@ -873,7 +860,7 @@ foreach ($it in $finished) {
   foreach ($x in $it.Exp | Where-Object Ok) {
     [void]$li.Append("<li>$(& $enc $x.Label)$(if ($x.Found -gt 1) { " x$($x.Found)" })$(if ($null -ne $x.Value) { " = <b>$(& $enc $x.Value)</b> $(& $enc $x.Range)" })<br><code>$(& $enc (Short $x.Text))</code></li>")
   }
-  foreach ($o in @($it.Ok | Where-Object { $_ -like 'levels *' -or $_ -like 'bright *' -or $_ -like 'saved *' -or $_ -like 'nap hours *' })) { [void]$li.Append("<li>$(& $enc $o)</li>") }
+  foreach ($o in @($it.Ok | Where-Object { $_ -like 'levels *' -or $_ -like 'bright *' -or $_ -like 'saved *' })) { [void]$li.Append("<li>$(& $enc $o)</li>") }
   $imgs = New-Object Text.StringBuilder
   foreach ($s in $it.Shots | Where-Object File) {
     $cap = "$($s.T) s"

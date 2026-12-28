@@ -107,15 +107,15 @@ never touched. Checks: gk alive at the end, no Application event 1000 for its PI
 (the row's `Levels`, else its start point's level), frames coming (windowed: `[enhanced] average N fps
 ... in <level>`, average >= 20; headless: the test boot's `[camera] ... in <level>` every 2 s),
 screenshots not black, and the row's `Expect` lines in order, each with its value (`(?<v>...)`) checked
-against a range where the row gives one (hour reached ~23, nap hours ~6 from `nap start/end at <hour>`,
+against a range where the row gives one (hour reached ~23,
 Ashelin's 37 shots with arm-along-shot >= 0.9, the reload and `reloaded 20`, Sig's gun-along-shot,
 the orbs counted, the bright floor in the arena 0.8 % against 1.18 % measured). A row ends early
 once all its checks are met for `-Settle` s (`-NoEarly`: full length). The test switches
-`JAK_ENHANCED_MENU=<kind>:<value>`, `JAK_ENHANCED_MENU_SCRIPT` and `JAK_ENHANCED_NAP` run on the game's
+`JAK_ENHANCED_MENU=<kind>:<value>`, `JAK_ENHANCED_MENU_SCRIPT` run on the game's
 thread (kmachine.cpp, `pc_enhanced_set_scene`), so they work headless too.
 
 The rows (`-List`; `-Only a,b` picks some, `-Games` keeps room for Jak 1/II): boot at desert-start and
-Spargus, the menu's hour picks at boot and in a burst, the nap and its window, the parked Hellcat
+Spargus, the menu's hour picks at boot and in a burst, the parked Hellcat
 flown, desert to Spargus on foot and in the Hellcat, Spargus to the desert, the air train's cutscene
 and the train itself, the arena's training orbs, the weather script in the desert and Spargus, the
 menu open (log line only: the baseline compare is the picture check), a save loaded by a second boot,
@@ -333,7 +333,7 @@ second), l1 the `warf-projectile` missile and its blast (8, one back every 20 s)
 comes down level (its own leveling torque in place of the mission's, which pitches it along its path) to rest
 hovering on the ground with Jak in it, flying as the empty one meanwhile (none of the mission's thrust, which
 never lets it go under 37.5 m/s); x or the stick back takes off again with the mission's start
-(`[hellcat] landed by circle at <y> ground <g>` in the log). L2 is its ultra turbo, as the jetboard's (it had nothing on L2): the trigger as pressed (L2 held: full), eased in and out, pushes it from 50 m/s up to 100 m/s (`*enhanced-hellcat-boost-max*` 1.0, apply-gravity! in desert-hellcat.gc, its drag made up for; the vehicle camera then goes over to its string point, cam-states.gc, so it keeps up), with the board's stronger motion blur and wider view, and long purple-violet flames out of both thrusters as big as it's pressed (up to 8 m by 2.5 m: a 3D-sprite core, violet glows, glitter, a short glowing trail; parts 5470-5473, logic-target.gc). Its thruster flames are fac-part.gc's 2761/2762
+(`[hellcat] landed by circle at <y> ground <g>` in the log). L2 is its ultra turbo, (it had nothing on L2): the trigger as pressed (L2 held: full), eased in and out, pushes it from 50 m/s up to 100 m/s (`*enhanced-hellcat-boost-max*` 1.0, apply-gravity! in desert-hellcat.gc, its drag made up for; the vehicle camera then goes over to its string point, cam-states.gc, so it keeps up), with the board's stronger motion blur and wider view, and long purple-violet flames out of both thrusters as big as it's pressed (up to 8 m by 2.5 m: a 3D-sprite core, violet glows, glitter, a short glowing trail; parts 5470-5473, logic-target.gc). Its thruster flames are fac-part.gc's 2761/2762
 and the missile's trail and muzzle flash warf-projectile.gc's, as GAME copies (parts 5450-5460, group 1690,
 logic-target.gc), and drawn so they show: the game launches them as 2D sprites, and those drew nothing here
 (day or night; 3D sprites and glows do), so the flame is a 3D sprite facing back along the exhaust
@@ -642,29 +642,26 @@ only (`GL_NV_shading_rate_image`). Tuning: `post.vrs` 2 turns it on whatever the
 `post.vrs_recon` 0 the old cells, `post.vrs_show` 2 / 3 full rate on the left half / every other block of
 8x8 tiles, `post.vrs_keep` and `post.vrs_clip` the history's weight and clipping.
 
-### The nap's animations
+### Rain and snow under a roof, and the composite's size
 
-Jak lies down on his back, sleeps with a big cartoon breath, gets up and stretches: four Mixamo
-clips (X Bot, FBX) retargeted onto Jak's skeleton by `scripts/enhanced/nap_anims.py` (Blender
-headless; each Jak joint takes its Mixamo joint's rotation from the T-pose, worked out in glTF space
-from the decompiler's `jakb-lod0.glb`). The glb holds only the skeleton (no `align`: build-actor
-adds it), a one-triangle mesh and the animations; `(build-actor "jak-nap" :master-art-group
-"jakb-ag")` makes `jak-nap-ag.go`, which goes in GAME.CGO after Jak's other sub-groups and fills free
-slots of `jakb-ag` as it loads. `target-enhanced-nap` finds them by name (`jakb-nap-lie`, `-sleep`,
-`-getup`, `-stretch`) and falls back on the trip and painful-land animations without them.
-Jak 1 (`eichar-lod0.glb`, ripped with `"rip_levels": true`, `"dgo_names": ["CGO/GAME.CGO"]`; the
-glb lands in `decompiler_out/jak1/levels/common` whatever the output folder) gets the same four as
-`eichar-nap-...`; Jak 1 links only level art groups into Jak's, so `relocate` keeps `jak-nap` in
-`*enhanced-nap-ag*` and target2.gc plays them from there. Its nap window is drawn with sprites and
-the pause text (main.gc): the screen is 512 x 224 there, `middle` centers on x, there is no font
-scale, and the large font has only capitals and the button pictures.
-Jak II (`jakb-lod0.glb` from its GAME.CGO, master `jakb-ag`) links only art groups that start with
-an animation, so it keeps `jak-nap` in `*enhanced-nap-ag*` the same way (joint.gc).
+Rain, snow, dust and storms stop in world.json's "enclosed" levels, in its "no_fog" rooms (in a cutscene,
+or with Jak and the camera both under a ceiling) and, drop by drop, wherever the sky map says there is a
+roof over the drop (`drop_open` in enh_composite.frag); lens drops go with the roof over the camera.
+NVIDIA's driver links no program of more than 65536 instructions ("too many instructions"): Enhanced
+graphics are then off, with only a line in the log ("shaders that did not build"), and check_shaders.py
+can't see it. The composite is close to that: every call of a big function is a copy of it, so call it
+once in a loop whose count isn't a constant (rain_drops, snow_flakes, beam_motes), and look for that log
+line after every change to the shader.
+
+### Actors made by build-actor, and partial rips
+
+The nap (Select/N, beds) and the jetboard's L2 boost were taken out on 2026-12-28 at the user's wish;
+Select pauses or opens the map as in the original games. From the nap's animations: every joint needs
+all three channels on every frame (build-actor fills missing ones with identity, not the rest pose);
+the mesh needs indices, a material and u8 JOINTS_0 or build-actor crashes.
 A GAME.CGO-only rip also rewrites `out/<game>/fr3/GAME.fr3` without the levels' animated textures
 (Jak II then dies on "no texture named security-env-dest"): rip into a copy, or run the full
 decompiler afterwards.
-Every joint needs all three channels on every frame (build-actor fills missing ones with identity,
-not the rest pose); the mesh needs indices, a material and u8 JOINTS_0 or build-actor crashes.
 
 ## Releases and updates
 

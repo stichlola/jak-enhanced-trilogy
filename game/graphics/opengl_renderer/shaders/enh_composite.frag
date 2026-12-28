@@ -2826,6 +2826,19 @@ vec4 cloud_march() {
   return cl;
 }
 
+// whether the open sky is over world point xz, y (m): the sky map's topmost surface there (1 off the
+// map). For what falls: a drop or a flake under a roof isn't drawn, seen from inside or outside
+float drop_open(vec2 xz, float y) {
+  if (sky_map.w < 1.0) {
+    return 1.0;
+  }
+  vec2 f = (xz * 4096.0 - sky_map.xy) / sky_map.z;
+  if (any(lessThan(f, vec2(0.0))) || any(greaterThanEqual(f, vec2(sky_map.w)))) {
+    return 1.0;
+  }
+  return texelFetch(tex_T30, ivec2(f), 0).x > y * 4096.0 ? 0.0 : 1.0;
+}
+
 // rain: real drops in the world. Each cell of a horizontal grid holds a column where drops fall
 // (one every few meters, each a short streak, as a camera sees it); the view ray walks the cells
 // it crosses (2D DDA) and meets each column where it passes closest. So the drops stay put in the
@@ -2875,7 +2888,10 @@ float rain_grid(vec3 o, vec3 d, float near, float far, float cell, float px, flo
           float streak = smoothstep(0.0, len * 0.3, v) * (1.0 - smoothstep(len * 0.6, len, v));
           // thin far drops are faint, not thick
           // (not right at the lens: a drop there would cross the whole screen)
-          sum += line * streak * min(1.0, 0.005 / width) * 3.0 * smoothstep(2.0, 3.5, tc);
+          if (streak > 0.0) {
+            sum += line * streak * min(1.0, 0.005 / width) * 3.0 * smoothstep(2.0, 3.5, tc) *
+                   drop_open(o.xz + dh * tc + slant * y, y);
+          }
         }
       }
     }
@@ -2899,9 +2915,15 @@ float rain_drops(vec3 ray_view, float scene_z, float px) {
   // along the ray to the scene (m); the sky is far
   float far = scene_z > 0.0 ? scene_z / 4096.0 / max(ray_view.z, 1e-3) : 1e4;
   // near drops on a fine grid, farther ones on a coarser one
-  return rain_grid(o, d, 2.0, min(far, 4.0), 0.25, px, 0.0) +
-         rain_grid(o, d, 4.0, min(far, 12.0), 0.7, px, 17.0) * 0.9 +
-         rain_grid(o, d, 12.0, min(far, 30.0), 1.6, px, 41.0) * 0.7;
+  // (a loop, its count not a constant: three calls were three copies of the grid in the program,
+  // which has to stay under NVIDIA's 65536 instructions)
+  float sum = 0.0;
+  int grids = weather.x > 0.0 ? 3 : 0;
+  for (int i = 0; i < grids; i++) {
+    vec4 g = i == 0 ? vec4(2.0, 4.0, 0.25, 1.0) : i == 1 ? vec4(4.0, 12.0, 0.7, 0.9) : vec4(12.0, 30.0, 1.6, 0.7);
+    sum += rain_grid(o, d, g.x, min(far, g.y), g.z, px, i == 0 ? 0.0 : i == 1 ? 17.0 : 41.0) * g.w;
+  }
+  return sum;
 }
 
 // snowflakes: like the rain (columns in world cells, walked along the view ray), but round flakes
@@ -2944,7 +2966,10 @@ float snow_grid(vec3 o, vec3 d, float near, float far, float cell, float px, flo
           float dist = length(vec2(miss, dy));
           float flake = 1.0 - smoothstep(r * 0.4, r, dist);
           // far flakes smaller than a pixel are faint; none right at the lens
-          sum += flake * min(1.0, (0.012 / r) * (0.012 / r) * 4.0) * smoothstep(1.0, 2.0, tc);
+          if (flake > 0.0) {
+            sum += flake * min(1.0, (0.012 / r) * (0.012 / r) * 4.0) * smoothstep(1.0, 2.0, tc) *
+                   drop_open(o.xz + dh * tc + slant * y, y);
+          }
         }
       }
     }
@@ -3057,17 +3082,28 @@ float beam_motes(vec3 ray_view, float scene_z, float px) {
   vec3 d = world_dir(ray_view);
   vec3 o = cam_pos / 4096.0;
   float far = scene_z > 0.0 ? scene_z / 4096.0 / max(ray_view.z, 1e-3) : 1e4;
-  return mote_grid(o, d, 0.8, min(far, 8.0), 0.35, px, 11.0) +
-         mote_grid(o, d, 8.0, min(far, 22.0), 0.8, px, 37.0);
+  // (one copy of the grid in the program: rain_drops)
+  float sum = 0.0;
+  int grids = weather.z >= 0.0 ? 2 : 0;
+  for (int i = 0; i < grids; i++) {
+    vec4 g = i == 0 ? vec4(0.8, 8.0, 0.35, 11.0) : vec4(8.0, 22.0, 0.8, 37.0);
+    sum += mote_grid(o, d, g.x, min(far, g.y), g.z, px, g.w);
+  }
+  return sum;
 }
 
 float snow_flakes(vec3 ray_view, float scene_z, float px) {
   vec3 d = world_dir(ray_view);
   vec3 o = cam_pos / 4096.0;
   float far = scene_z > 0.0 ? scene_z / 4096.0 / max(ray_view.z, 1e-3) : 1e4;
-  return snow_grid(o, d, 1.0, min(far, 6.0), 0.45, px, 5.0) +
-         snow_grid(o, d, 6.0, min(far, 18.0), 1.1, px, 29.0) * 0.8 +
-         snow_grid(o, d, 18.0, min(far, 45.0), 2.4, px, 53.0) * 0.6;
+  // (one copy of the grid in the program: rain_drops)
+  float sum = 0.0;
+  int grids = snow_heat.x > 0.0 ? 3 : 0;
+  for (int i = 0; i < grids; i++) {
+    vec4 g = i == 0 ? vec4(1.0, 6.0, 0.45, 1.0) : i == 1 ? vec4(6.0, 18.0, 1.1, 0.8) : vec4(18.0, 45.0, 2.4, 0.6);
+    sum += snow_grid(o, d, g.x, min(far, g.y), g.z, px, i == 0 ? 5.0 : i == 1 ? 29.0 : 53.0) * g.w;
+  }
+  return sum;
 }
 
 // how much lower a ground point is than the ground around it (m, > 0 in a dip): the depth buffer

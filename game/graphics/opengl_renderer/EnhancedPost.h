@@ -1058,7 +1058,11 @@ class EnhancedPost {
   int m_season = 0;              // 0 spring .. 3 winter
   float m_cover_room = 0.f;      // the same, by a room's geometry (Jak II: Jak is in it, not at its door)
   float m_cover_now = 0.f;       // the sky hidden above Jak, as last traced (0..1)
-  float m_cover = 0.f;           // the same, eased: the rain on the roof over him
+  bool m_under_roof = false;     // no weather falls: a level or a room under a roof
+  float m_roof_hurry = 0.f;      // seconds left of its quick fade, in and out
+  float m_cam_cover = 0.f;       // the sky hidden above the camera, as last traced (0..1)
+  float m_cam_cover_pos[3] = {};  // where it was traced
+  float m_cover = 0.f;           // m_cover_now, eased: the rain on the roof over him
   int m_spell = 0;               // the changing weather's current spell (SpellKind)
   int64_t m_spell_index = -1;    // which of the zone's spells (logged once per change)
   std::string m_spell_zone;      // the zone it was rolled in
