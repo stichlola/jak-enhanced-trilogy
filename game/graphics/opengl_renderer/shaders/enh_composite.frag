@@ -5944,7 +5944,7 @@ void composite_unused() {
           lit *= 1.0 - light_shadow * lsh.x * max(mix(march, msh, mapw), min(tune_lamp_contact * contact, 1.0));
         }
         added += light_color[i].rgb * (k * k) * lit * 1.35;
-        if (abs(light_color[i].a - 0.1) < 0.04) {
+        if (abs(light_color[i].a - 0.1) < 0.04 || abs(light_color[i].a - 1.3) < 0.02) {  // (1.3: a neon)
           warm_add += luma(light_color[i].rgb) * (k * k) * lit * 1.35;
           glass = max(glass, 1.0 - smoothstep(0.9 * 4096.0, 1.4 * 4096.0, d));
         }

@@ -150,7 +150,7 @@ void main() {
                       : (lc.a > 1.1 ? clamp(ndl * 0.6 + 0.4, 0.0, 1.0) * glow_keep
                                     : clamp(ndl * 0.3 + 0.7, 0.0, 1.0));
           added += lc.rgb * (k * k * lit * 1.35);
-          if (abs(lc.a - 0.1) < 0.04) {
+          if (abs(lc.a - 0.1) < 0.04 || abs(lc.a - 1.3) < 0.02) {  // (1.3: a neon)
             warm_add += dot(lc.rgb, vec3(0.2126, 0.7152, 0.0722)) * (k * k * lit * 1.35);
           }
         }

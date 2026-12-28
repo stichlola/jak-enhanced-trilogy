@@ -1524,6 +1524,43 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     // lit the sand around for tens of meters, with hard shadows of every slab (the beacons stay)
     // (under a roof the hour doesn't light the room: the temples' torches at noon ran at a quarter of
     // their night strength, no warm pool on the floor in front of them. lights.enclosed_fire 0: off)
+    // Lanterns and street lamps burn dim and amber, neons and colored tubes strong and pure, in all
+    // three games (tuning.json "lights": {"warm_lamp": [strength, how far toward the amber],
+    // "neon": [strength, reach, saturation]}; [1, 0] and [1, 1, 1]: as the game's colors)
+    static const EnhancedTune t_warm_lamp("lights.warm_lamp", {0.7f, 0.65f});
+    static const EnhancedTune t_neon("lights.neon", {1.35f, 1.f, 1.6f});
+    // (a lamp of a warm hue, yellow to orange or a warm white: not red, not a cold white)
+    auto warm_lamp = [&](float* rgb) {
+      const float r = rgb[0], g = rgb[1], b = rgb[2];
+      if (r <= 0.f || g > r || g < 0.35f * r || b > 0.85f * g) {
+        return false;
+      }
+      static const float kAmber[3] = {1.f, 0.58f, 0.22f};
+      const float to = std::clamp((float)t_warm_lamp[1], 0.f, 1.f);
+      for (int i = 0; i < 3; i++) {
+        rgb[i] = (rgb[i] + (r * kAmber[i] - rgb[i]) * to) * std::max((float)t_warm_lamp[0], 0.f);
+      }
+      return true;
+    };
+    // (alpha 1.3: a glowing surface whose light keeps its hue out to its rim at night, enh_composite)
+    auto neon_light = [&](Candidate& c) {
+      const float peak = std::max(c.color[0], std::max(c.color[1], c.color[2]));
+      const float lo = std::min(c.color[0], std::min(c.color[1], c.color[2]));
+      if (peak <= 0.f || lo > 0.75f * peak) {
+        return;  // (a white light)
+      }
+      const float gray = (c.color[0] + c.color[1] + c.color[2]) / 3.f;
+      float now = 0.f;
+      for (int i = 0; i < 3; i++) {
+        c.color[i] = std::max(gray + (c.color[i] - gray) * std::max((float)t_neon[2], 0.f), 0.f);
+        now = std::max(now, c.color[i]);
+      }
+      for (int i = 0; i < 3; i++) {
+        c.color[i] *= peak / std::max(now, 1e-6f) * std::max((float)t_neon[0], 0.f);
+      }
+      c.pos[3] *= std::max((float)t_neon[1], 0.1f);
+      c.color[3] = 1.3f;
+    };
     static const EnhancedTune t_enclosed("lights.enclosed_fire", 0.8f);
     const float enclosed = m_enclosed ? std::clamp((float)t_enclosed, 0.f, 1.f) : 0.f;
     const float glow_day = g_enhanced_sun.valid
@@ -1659,6 +1696,9 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       }
       for (int k = 0; k < 3; k++) {
         c.color[k] = l.color[k] / peak * intensity;
+      }
+      if (!warm && !c.violet) {
+        warm_lamp(c.color);
       }
       {  // (tuning.json "lights": {"dump": <m>}: the glows within that many meters, every 7th, in the log)
         static const EnhancedTune t_dump("lights.dump", 0.f);
@@ -2282,7 +2322,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
       static const EnhancedTune t_glow_range("glow.range_m", 70.f);
       // (Jak 1's lanterns: strength, reach in meters, color, kind; lit further off than the glows, a village
       // seen from its hill)
-      static const EnhancedTune t_lantern("glow.lantern", {1.6f, 11.f, 1.f, 0.66f, 0.32f, 0.1f});
+      static const EnhancedTune t_lantern("glow.lantern", {1.0f, 10.f, 1.f, 0.52f, 0.16f, 0.1f});
       static const EnhancedTune t_lantern_points("glow.lantern_points", 1.f);
       static const EnhancedTune t_lantern_range("glow.lantern_range_m", 160.f);
       const bool glow_on = lamps_on && m_settings.glow_lights && (float)t_glow_on > 0.5f;
@@ -2370,6 +2410,9 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
           }
           c.color[3] = 1.25f;
           c.score = (s.color[0] + s.color[1] + s.color[2]) * s.strength * r / (dist + r);
+          if (!lantern && s.kind >= kGlowLamp && !warm_lamp(c.color)) {
+            neon_light(c);
+          }
           if (lantern) {
             // (a lamp as the other games' glows are: alpha under 0.5; 0.1: it keeps its warm hue at
             // night, where the lamps' faint light goes to the moon's, enh_composite)
@@ -2426,6 +2469,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
             c.color[i] = s.color[i] * k;
           }
           c.color[3] = 1.25f;
+          neon_light(c);
           c.score = 1.5f * (s.color[0] + s.color[1] + s.color[2]) * r / (dist + r);
           glows.push_back(c);
         }
