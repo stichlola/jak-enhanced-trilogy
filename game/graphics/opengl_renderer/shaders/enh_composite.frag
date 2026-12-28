@@ -2432,28 +2432,32 @@ vec3 night_sky(vec3 dv, vec3 base, float px) {
   }
   // the moon (the night's light comes from it): a pale disk, darker seas, a soft halo
   float md = dot(dv, sky_sun.xyz);
-  if (md > 0.9 && sky_sun.w > 0.0) {
+  // (the halo over all of the sky it reaches, fading out by itself: it was cut at md 0.9, where it
+  // still had 0.28 of its wide part, a huge hard-edged disc across the sky)
+  if (md > 0.0 && sky_sun.w > 0.0) {
     float mclear = (1.0 - clamp((clouds.y - 0.6) * 2.0, 0.0, 1.0)) * (1.0 - min(weather.x + weather.y, 1.0));
-    float rr = 0.054;  // (4x the real moon: a big storybook moon)
-    float off = sqrt(max(2.0 * (1.0 - md), 0.0));
-    float disk = 1.0 - smoothstep(rr - px, rr + px, off);
-    vec3 side = normalize(cross(sky_sun.xyz, vec3(0.0, 1.0, 0.0)) + 1e-4);
-    vec3 upv = cross(side, sky_sun.xyz);
-    vec2 mq = vec2(dot(dv, side), dot(dv, upv)) / rr;
-    float seas = smoothstep(0.45, 0.7, vnoise3(vec3(mq * 2.2, 1.7)) * 0.7 + vnoise3(vec3(mq * 5.0, 4.1)) * 0.3);
-    float limb = sqrt(max(1.0 - dot(mq, mq), 0.0));
-    vec3 moon = vec3(0.98, 0.96, 0.88) * (1.0 - 0.3 * seas) * (0.75 + 0.25 * limb) * 1.25;
-    // its phase: lit right of the terminator (an ellipse across the disk), the rest by earthshine
-    float term = (1.0 - 2.0 * sky_kind.y) * sqrt(max(1.0 - mq.y * mq.y, 0.0));
-    moon *= mix(0.04, 1.0, smoothstep(term - 0.08, term + 0.08, -mq.x));
-    // a full moon: brighter and a wider halo; the eclipse: Earth's shadow, a dim copper red
     float full = step(0.99, sky_kind.y) * (1.0 - sky_kind.z);
-    moon *= 1.0 + 0.25 * full;
-    vec3 blood = vec3(0.62, 0.17, 0.07) * (0.55 + 0.45 * limb) * (1.0 - 0.35 * seas) *
-                 (0.7 + 0.3 * smoothstep(-1.0, 1.0, mq.x + mq.y));
-    moon = mix(moon, blood, sky_kind.z);
     float halo = (pow(md, 60.0) * 0.25 + pow(md, 12.0) * 0.06) * (1.0 + 0.8 * full) * (1.0 - 0.6 * sky_kind.z);
-    add = mix(add, moon, disk * mclear * smoothstep(0.0, 0.05, up));
+    if (md > 0.99) {
+      float rr = 0.054;  // (4x the real moon: a big storybook moon)
+      float off = sqrt(max(2.0 * (1.0 - md), 0.0));
+      float disk = 1.0 - smoothstep(rr - px, rr + px, off);
+      vec3 side = normalize(cross(sky_sun.xyz, vec3(0.0, 1.0, 0.0)) + 1e-4);
+      vec3 upv = cross(side, sky_sun.xyz);
+      vec2 mq = vec2(dot(dv, side), dot(dv, upv)) / rr;
+      float seas = smoothstep(0.45, 0.7, vnoise3(vec3(mq * 2.2, 1.7)) * 0.7 + vnoise3(vec3(mq * 5.0, 4.1)) * 0.3);
+      float limb = sqrt(max(1.0 - dot(mq, mq), 0.0));
+      vec3 moon = vec3(0.98, 0.96, 0.88) * (1.0 - 0.3 * seas) * (0.75 + 0.25 * limb) * 1.25;
+      // its phase: lit right of the terminator (an ellipse across the disk), the rest by earthshine
+      float term = (1.0 - 2.0 * sky_kind.y) * sqrt(max(1.0 - mq.y * mq.y, 0.0));
+      moon *= mix(0.04, 1.0, smoothstep(term - 0.08, term + 0.08, -mq.x));
+      // a full moon: brighter and a wider halo; the eclipse: Earth's shadow, a dim copper red
+      moon *= 1.0 + 0.25 * full;
+      vec3 blood = vec3(0.62, 0.17, 0.07) * (0.55 + 0.45 * limb) * (1.0 - 0.35 * seas) *
+                   (0.7 + 0.3 * smoothstep(-1.0, 1.0, mq.x + mq.y));
+      moon = mix(moon, blood, sky_kind.z);
+      add = mix(add, moon, disk * mclear * smoothstep(0.0, 0.05, up));
+    }
     add += mix(vec3(0.6, 0.68, 0.85), vec3(0.7, 0.25, 0.15), sky_kind.z) * halo * (0.4 + 0.6 * mclear);
   }
   // a city's lights on the low sky
