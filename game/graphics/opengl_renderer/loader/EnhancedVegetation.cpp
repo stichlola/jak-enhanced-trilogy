@@ -497,6 +497,7 @@ struct Plant {
   bool grounded = false;
   bool crossed = false;  // made of crossed cards (a plant, not a fence or litter)
   bool copy = false;     // gets copies around it
+  bool rock = false;     // a piece of rock among the shrubs: open shells, made for their one spot
   bool stone = false;    // a pebble or a little rock (solid): copies scattered wider
   int proto = -1;
   u32 floor_tex = kNoTex;
@@ -618,6 +619,13 @@ void add_to_tree(tfrag3::ShrubTree& tree,
   for (size_t d = 0; d < tree.static_draws.size(); d++) {
     const auto& draw = tree.static_draws[d];
     bool cutout = draw.mode.get_at_enable();
+    bool rock = false;
+    if (draw.tree_tex_id < (int)textures.size()) {
+      std::string nm = textures[draw.tree_tex_id].debug_name;
+      std::transform(nm.begin(), nm.end(), nm.begin(), ::tolower);
+      rock = nm.find("rock") != std::string::npos || nm.find("boulder") != std::string::npos ||
+             nm.find("stone") != std::string::npos;
+    }
     u32 end = draw.first_index_index + draw.num_indices;
     u32 start = draw.first_index_index;
     for (u32 k = draw.first_index_index; k <= end; k++) {
@@ -632,6 +640,7 @@ void add_to_tree(tfrag3::ShrubTree& tree,
           auto& p = plants[plant_of[v]];
           p.seen = true;
           p.proto = draw.proto_idx;
+          p.rock |= rock;
           if (!cutout) {
             p.cutout = false;
           }
@@ -681,7 +690,8 @@ void add_to_tree(tfrag3::ShrubTree& tree,
       }
     }
     p.crossed = crossed;
-    p.copy = p.grounded && (crossed || p.stone) && r < (p.stone ? 6.f : 2.f) * kMeter &&
+    // (a rock isn't a plant: Jak II's mountain ones, copied and turned, were broken shards)
+    p.copy = p.grounded && ((crossed && !p.rock) || p.stone) && r < (p.stone ? 6.f : 2.f) * kMeter &&
              r > 0.08f * kMeter;
     // (the feet: the big tussocks too, up to 3 m tall and 5 m round, on a floor)
     if (!p.stone && r < 5.f * kMeter && p.height > 0.3f * kMeter && p.height < 3.f * kMeter) {
@@ -761,16 +771,19 @@ void add_to_tree(tfrag3::ShrubTree& tree,
         scale = (0.6f + 0.5f * rnd(tree_idx, g, k * 7 + 4)) * kMeter / p.radius;
       }
       u32 offset = place(verts, p.first_vert, p.end_vert, p.cx, p.cz, p.base, x, y, z, yaw, scale);
-      if (!p.stone) {
+      {
+        // (stones too: they are open shells, or heaps of them, with no underside: turned on a slope
+        // they hung in the air as broken shards)
+        const float reach = std::max(0.6f * kMeter, 0.7f * p.radius);
         // (each corner as high over the floor there as the plant's own is over its floor: a wide
         // plant follows its slope, turned around its foot's solid strip came out of the ground)
         for (u32 v = offset; v < verts.size(); v++) {
           const auto& from = verts[p.first_vert + (v - offset)];
           float fy;
-          if (ground.height(verts[v].x, verts[v].z, y, 0.6f * kMeter, 0.6f * kMeter, &fy)) {
+          if (ground.height(verts[v].x, verts[v].z, y, reach, reach, &fy)) {
             verts[v].y += ground.over_layer(verts[v].x, verts[v].z, fy) - y;
           }
-          if (ground.height(from.x, from.z, p.base, 0.6f * kMeter, 0.6f * kMeter, &fy)) {
+          if (ground.height(from.x, from.z, p.base, reach, reach, &fy)) {
             verts[v].y -= (fy - p.base) * scale;
           }
         }
