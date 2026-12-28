@@ -409,10 +409,13 @@
 ;; - force-run: when #t, always forces a rebuild of the level instead of checking the "last modified" timestamp.
 ;; - gen-fr3: when #f, does not generate the .fr3 file for the level. useful for temporarily skipping the slow fr3 build process when
 ;; there's many custom levels that include extra art groups.
-(build-custom-level "test-zone")
+;; Jak Enhanced Trilogy: the example level is off. Nothing in the game needs it, and building its .fr3
+;; loads the whole disc again (5+ GB of memory): on a handheld the install stopped right there.
+;; To work on it, take the ; off these lines.
+; (build-custom-level "test-zone")
 ;; the DGO file
-(goal-src "levels/test-zone/test-zone-obs.gc" "process-focusable")
-(custom-level-cgo "TSZ.DGO" "test-zone/testzone.gd")
+; (goal-src "levels/test-zone/test-zone-obs.gc" "process-focusable")
+; (custom-level-cgo "TSZ.DGO" "test-zone/testzone.gd")
 
 ;; Jak Enhanced Trilogy: Jak 2's palace plaza. Its geometry (piazza.glb) is made by hand from a Jak 2
 ;; disc and isn't in git, so it's only built where piazza-build.gp sits next to it: copy
