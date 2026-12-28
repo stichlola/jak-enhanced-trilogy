@@ -49,6 +49,7 @@ uniform float tune_grass_lawn_steep = 1.6;  // (tuning: the steepest floor they 
 uniform float tune_grass_lawn_up = 0.85;  // (tuning: their normals toward the floor's: lit by the post nearly as the floor)
 uniform float tune_grass_lawn_widen = 4.0;  // (tuning: how much wider the far blades get at most, for the ones left out)
 uniform float tune_grass_lawn_far = 1.0;  // (tuning: their floor's color blurred more with the distance, past 25 m)
+uniform float tune_grass_lawn_blue = 1.25;  // (tuning: how much bluer than their floor's texture the color under them may be; more: a rock's)
 uniform float tune_grass_lawn_yellow = 1.05;  // (tuning: how much redder than the lawn around a spot is)
 uniform float enh_screen;            // ground-class fields: the frame so far copied (1: blades take the floor's color as drawn under their foot)
 uniform sampler2D enh_scene_color;   // its color, mipmapped
@@ -79,6 +80,7 @@ uniform float tune_grass_v2_spot = 0.72;  // (tuning: v2: the ground-class blade
 // lawn-like patches and tall lush ones, drifts of other kinds (thin wispy blades, broad ones, seed
 // heads, a few tiny flowers), dry straw streaks, warmer/cooler greens, the sway's amount; each
 // blade its own thickness and flutter
+uniform float tune_grass_low = 0.14;      // (tuning: the lawns' height where they end, toward a path: times the full one)
 uniform float tune_grass_variety = 1.0;     // (tuning: 1 the meadows varied by area, 0 as plain v2, 2 debug paint: lawn red, lush blue, between green, dry yellow; tips: wispy white, broad black, seed head orange, flower magenta)
 uniform float tune_grass_var_lawn = 0.55;   // (tuning: variety: the grass's height in the short lawn patches, times)
 uniform float tune_grass_var_lush = 1.5;    // (tuning: variety: and in the tall lush ones)
@@ -271,7 +273,8 @@ void main() {
     dryness = nB.g * 0.65 + nC.g * 0.35;
     big_h = mix(0.75, 1.25, smoothstep(0.2, 0.8, nA.r));
     big_tone = 1.0 + (nA.b - 0.5) * 0.4;
-    dense = smoothstep(0.05, 0.4, lush) * smoothstep(0.0, 0.25, patchy + 0.2) *
+    // (the lawns: low blades nearly all the way to the bare ground)
+    dense = (gc ? smoothstep(0.0, 0.2, lush) : smoothstep(0.05, 0.4, lush)) * smoothstep(0.0, 0.25, patchy + 0.2) *
             mix(0.7, 1.0, smoothstep(0.25, 0.75, nA.g)) * enh_zone.w;
   } else {
     if (enh_style.w > 0.0) {
@@ -403,7 +406,8 @@ void main() {
   }
 
   // the blade: tall where it's lush, shorter toward the edge
-  float h0 = mix(0.55, 1.25, rnd(bs, 4u)) * mix(0.6, 1.2, patchy) * mix(0.35, 1.15, smoothstep(0.1, 0.9, lush)) *
+  float h0 = mix(0.55, 1.25, rnd(bs, 4u)) * mix(0.6, 1.2, patchy) *
+             (gc ? mix(tune_grass_low, 1.15, smoothstep(0.15, 1.0, lush)) : mix(0.35, 1.15, smoothstep(0.1, 0.9, lush))) *
              m * enh_style.x;
   float h, w;
   if (v2) {
@@ -513,6 +517,7 @@ void main() {
   // (toned down from the painted green toward a natural, slightly warm one: it read as highlighter)
   vec3 green = mix(vec3(dot(enh_grass_color, vec3(0.3, 0.59, 0.11))), enh_grass_color, 0.6) * vec3(1.05, 0.88, 0.8);
   vec3 dry = mix(vec3(dot(enh_grass_dry, vec3(0.3, 0.59, 0.11))), enh_grass_dry, 0.7) * vec3(1.0, 0.92, 0.85);
+  float floor_bg = -1.0;  // (the floor's own blue over its green, from its texture)
   if (enh_grass_ground.w > 0.0) {
     // (the floor's own color under the blade, as drawn: the blades come out its tone)
     ivec2 sz = textureSize(tex_T3, 0);
@@ -542,6 +547,7 @@ void main() {
     }
     if (acc.w > 0.0) {
       vec3 c = acc.rgb / acc.w;
+      floor_bg = c.b / max(c.g, 1e-3);
       float gs = enh_lawn.x > 0.0 ? enh_lawn.z : tune_grass_ground_sat;
       c = max(mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, gs), 0.0) * enh_grass_ground.rgb;
       green = mix(green, c, enh_grass_ground.w);
@@ -623,6 +629,14 @@ void main() {
           vec3 wide = textureLod(enh_scene_color, suv, blur + 2.0).rgb;
           seen *= 1.0 - smoothstep(1.15, 1.5, ry);
           floor_c.r *= min(1.0, tune_grass_lawn_yellow * wide.r / max(wide.g, 1e-3) / max(ry, 1e-3));
+        }
+        if (enh_lawn.x > 0.0 && floor_bg >= 0.0) {
+          // (nor from the rocks on them, lower than the depths' tolerance: pale blue blades around
+          // Jak II's. The floor's own blue, in the hour's light, is the most a blade takes)
+          float want = floor_bg * tod.b / max(tod.g, 1e-3) + 0.1;
+          float bg = floor_c.b / max(floor_c.g, 1e-3) + 0.1;
+          seen *= 1.0 - smoothstep(tune_grass_lawn_blue, tune_grass_lawn_blue * 1.35, bg / want);
+          floor_c.b = min(floor_c.b, floor_c.g * max(want * tune_grass_lawn_blue - 0.1, 0.0));
         }
         floor_tag = length(texture(enh_scene_normal, suv).rgb * 2.0 - 1.0);
       }

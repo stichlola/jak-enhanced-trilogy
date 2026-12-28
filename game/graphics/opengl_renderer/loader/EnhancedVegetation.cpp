@@ -102,6 +102,7 @@ class Ground {
     m_tris.push_back(b);
     m_tris.push_back(c);
     m_tex.push_back(tex);
+    m_layer.push_back(adding_layer);
     for (int k = 0; k < 3; k++) {
       m_vc.push_back(vc ? vc[k] : 0u);
     }
@@ -191,7 +192,7 @@ class Ground {
       return found;
     }
     for (u32 id : it->second) {
-      if (skip_ties && m_tex[id] == kNoTex) {
+      if ((skip_ties && m_tex[id] == kNoTex) || (skip_layers && m_layer[id])) {
         continue;
       }
       const Vec3& a = m_tris[id * 3];
@@ -233,6 +234,41 @@ class Ground {
     return found;
   }
 
+  // the blended layer lying over the floor y at (x, z) where it shows (up to 0.6 m over it), else y:
+  // drawn after the plants, it covers in sand what of them is under it
+  float over_layer(float x, float z, float y) const {
+    auto it = m_cells.find(key(cell(x), cell(z)));
+    float best = y;
+    if (it == m_cells.end()) {
+      return best;
+    }
+    for (u32 id : it->second) {
+      if (!m_layer[id]) {
+        continue;
+      }
+      const Vec3& a = m_tris[id * 3];
+      const Vec3& b = m_tris[id * 3 + 1];
+      const Vec3& c = m_tris[id * 3 + 2];
+      float d = (b.z() - c.z()) * (a.x() - c.x()) + (c.x() - b.x()) * (a.z() - c.z());
+      if (std::abs(d) < 1e-3f) {
+        continue;
+      }
+      float l0 = ((b.z() - c.z()) * (x - c.x()) + (c.x() - b.x()) * (z - c.z())) / d;
+      float l1 = ((c.z() - a.z()) * (x - c.x()) + (a.x() - c.x()) * (z - c.z())) / d;
+      float l2 = 1.f - l0 - l1;
+      if (l0 < -1e-4f || l1 < -1e-4f || l2 < -1e-4f) {
+        continue;
+      }
+      float ly = l0 * a.y() + l1 * b.y() + l2 * c.y();
+      float alpha = l0 * (m_vc[id * 3] >> 24) + l1 * (m_vc[id * 3 + 1] >> 24) +
+                    l2 * (m_vc[id * 3 + 2] >> 24);
+      if (ly > best && ly < y + 0.6f * kMeter && alpha > 12.f) {
+        best = ly;
+      }
+    }
+    return best;
+  }
+
   // this level's own floor at (x, z) within 8 m of hy but not at hy (NAN if none)
   float own_off(float x, float z, float hy) const {
     auto it = m_cells.find(key(cell(x), cell(z)));
@@ -265,6 +301,11 @@ class Ground {
 
   size_t size() const { return m_tex.size(); }
   std::shared_ptr<const std::vector<float>> hfrag;
+
+  // Jak 1's blended layers (its "dirt" trees: a path fading out over a lawn): a floor for the
+  // plants, but not for the lawn under them (skip_layers)
+  bool adding_layer = false;
+  bool skip_layers = false;
   const Vec3* tri(u32 id) const { return &m_tris[id * 3]; }
   u32 tex(u32 id) const { return m_tex[id]; }
 
@@ -274,6 +315,7 @@ class Ground {
   static u64 key(int x, int z) { return ((u64)(u32)x << 32) | (u32)z; }
   std::vector<Vec3> m_tris;
   std::vector<u32> m_tex;
+  std::vector<u8> m_layer;
   std::vector<u32> m_vc;  // each corner's vertex color over the day (rgb packed; 0: none, ties)
   std::unordered_map<u64, std::vector<u32>> m_cells;
 };
@@ -697,6 +739,7 @@ void add_to_tree(tfrag3::ShrubTree& tree,
       if (ground.hfrag && y < kSeaTop) {
         continue;  // (in the desert's sea)
       }
+      y = ground.over_layer(x, z, y);
       if (kVegDebug) {  // DEBUG
         float hy;
         if (ground.hfrag && hfrag_height(*ground.hfrag, x, z, &hy) && std::abs(hy - y) < 1.f) {
@@ -718,6 +761,20 @@ void add_to_tree(tfrag3::ShrubTree& tree,
         scale = (0.6f + 0.5f * rnd(tree_idx, g, k * 7 + 4)) * kMeter / p.radius;
       }
       u32 offset = place(verts, p.first_vert, p.end_vert, p.cx, p.cz, p.base, x, y, z, yaw, scale);
+      if (!p.stone) {
+        // (each corner as high over the floor there as the plant's own is over its floor: a wide
+        // plant follows its slope, turned around its foot's solid strip came out of the ground)
+        for (u32 v = offset; v < verts.size(); v++) {
+          const auto& from = verts[p.first_vert + (v - offset)];
+          float fy;
+          if (ground.height(verts[v].x, verts[v].z, y, 0.6f * kMeter, 0.6f * kMeter, &fy)) {
+            verts[v].y += ground.over_layer(verts[v].x, verts[v].z, fy) - y;
+          }
+          if (ground.height(from.x, from.z, p.base, 0.6f * kMeter, 0.6f * kMeter, &fy)) {
+            verts[v].y -= (fy - p.base) * scale;
+          }
+        }
+      }
       for (const auto& [d, s] : plant_strips[g]) {
         emit(d, tier, s, p.first_vert, offset);
       }
@@ -1062,13 +1119,20 @@ void add_to_tree(tfrag3::ShrubTree& tree,
         stalks.insert(plant_of[v0]);
         continue;
       }
+      // (its foot is where the plant's floor cuts it: what is under it, a solid strip in the texture,
+      // stays under it, or the tufts stand on beige blocks)
+      float foot;
+      if (!ground.height(cx, cz, p.base, 0.6f * kMeter, 0.6f * kMeter, &foot)) {
+        foot = p.base;
+      }
+      foot = std::clamp(foot, min_y, min_y + 0.5f * h);
       auto& list = brushes[p.floor_tex];
       if (list.size() < 48) {
-        list.push_back({d, s, cx, cz, min_y});
+        list.push_back({d, s, cx, cz, foot});
       }
       auto& own = plant_cards[plant_of[v0]];
       if (own.size() < 16) {
-        own.push_back({d, s, cx, cz, min_y});
+        own.push_back({d, s, cx, cz, foot});
       }
     }
   }
@@ -1188,6 +1252,9 @@ void add_to_tree(tfrag3::ShrubTree& tree,
           w = 1.f - w;
         }
         Vec3 at = t[0] + (t[1] - t[0]) * u + (t[2] - t[0]) * w;
+        if (pass == 1) {
+          at.y() = ground.over_layer(at.x(), at.z(), at.y());
+        }
         float dist;
         u32 nearest = near_plant(at.x(), at.z(), ground.tex(id), &dist);
         // thinning out away from the plants: patches, not litter
@@ -1218,6 +1285,8 @@ void add_to_tree(tfrag3::ShrubTree& tree,
           }
           feet->push_back({at.x(), at.y(), at.z(), cr * scale, ch * scale, (u8)tier});
         }
+        Vec3 slope = (t[1] - t[0]).cross(t[2] - t[0]);
+        slope = slope * ((slope.y() < 0.f ? -1.f : 1.f) / std::max(slope.length(), 1.f));
         // two crossed cards
         for (int c = 0; c < 2; c++) {
           // the card's 4 vertices, copied as a block (they may not be contiguous)
@@ -1230,6 +1299,13 @@ void add_to_tree(tfrag3::ShrubTree& tree,
             out.x = at.x() + cs * dx + sn * dz;
             out.z = at.z() - sn * dx + cs * dz;
             out.y = at.y() + (verts[v].y - card.base) * scale - 0.03f * kMeter;
+            // (down a slope with the floor: its foot in it on that side too)
+            // (and over a path's sand there)
+            const float flat_y = at.y();
+            const float over_y = ground.over_layer(out.x, out.z, flat_y);
+            out.y += over_y > flat_y ? over_y - flat_y : std::clamp(-(slope.x() * (out.x - at.x()) + slope.z() * (out.z - at.z())) /
+                                    std::max(std::abs(slope.y()), 1e-3f),
+                                -0.5f * kMeter, 0.f);
             out.pad0 = rotate_normal(verts[v].pad0, cs, sn);
             verts.push_back(out);
           }
@@ -1382,12 +1458,13 @@ void add_ground_class_grass(tfrag3::Level& level,
   std::vector<u8> decal(textures.size(), 0);
   std::map<u32, std::array<int, 9>> trans_spots;  // (per texture, alpha in 8 bins of 16, for the log)
   static const EnhancedTune k_decals("grass.ground_decals", 1.f);
-  static const EnhancedTune k_decal_alpha("grass.ground_decal_alpha", {40.f, 90.f});  // 0..128
+  static const EnhancedTune k_decal_alpha("grass.ground_decal_alpha", {24.f, 124.f});  // 0..128
   for (size_t tex = 0; tex < textures.size(); tex++) {
     std::string nm = textures[tex].debug_name;
     std::transform(nm.begin(), nm.end(), nm.begin(), ::tolower);
     decal[tex] = has(nm, {"leaf", "leaves", "pebble", "stone", "rock", "twig", "debris", "stick",
-                          "litter", "path", "dirt", "mud", "puddle", "root"});
+                          "litter", "path", "dirt", "mud", "puddle", "root"}) ||
+                 (g_game_version == GameVersion::Jak1 && has(nm, {"beach", "sand"}));
   }
   int wet_spots = 0, decal_spots = 0;
   int layer = 0;
@@ -1398,6 +1475,7 @@ void add_ground_class_grass(tfrag3::Level& level,
     // rock's top, ties)
     auto hfrag = ground.hfrag;
     ground.hfrag = nullptr;
+    ground.skip_layers = g_game_version == GameVersion::Jak1;
     float vc[3] = {128.f, 128.f, 128.f};
     bool found = ground.height(x, z, 1e9f, 2e9f, 0.f, y, &tex, true, vc);
     bool other_layer = false;
@@ -1443,7 +1521,9 @@ void add_ground_class_grass(tfrag3::Level& level,
           const float t =
               std::clamp((tvc[3] - k_decal_alpha[0]) / std::max(k_decal_alpha[1] - k_decal_alpha[0], 1.f),
                          0.f, 1.f);
-          lush = 1.f - t * t * (3.f - 2.f * t);
+          // (a long way down: the grass gets shorter and shorter toward the bare path, where its
+          // layer only tints the lawn there are still low blades)
+          lush = 1.f - t;
           decal_spots += lush < 0.5f;
         }
       }
@@ -1460,6 +1540,7 @@ void add_ground_class_grass(tfrag3::Level& level,
       *g = -*g;
     }
     ground.hfrag = hfrag;
+    ground.skip_layers = false;
     return found;
   };
   enhanced_grass_ground_fields(level, name, b, spot);
@@ -1550,6 +1631,7 @@ void enhanced_add_vegetation(tfrag3::Level& level, const std::string& name) {
       continue;
     }
     const auto& idx = tree.unpacked.indices;
+    ground.adding_layer = tree.kind == tfrag3::TFragmentTreeKind::DIRT;
     for (size_t d = 0; d < tree.draws.size(); d++) {
       size_t first = tree.draws[d].unpacked.idx_of_first_idx_in_full_buffer;
       size_t end = d + 1 < tree.draws.size()
@@ -1560,6 +1642,7 @@ void enhanced_add_vegetation(tfrag3::Level& level, const std::string& name) {
       walls.add_mesh(tree.unpacked.vertices, idx, first, end, tree.use_strips);
     }
   }
+  ground.adding_layer = false;
   for (const auto& tree : level.tie_trees[0]) {
     ground.add_mesh(tree.unpacked.vertices, tree.unpacked.indices, 0, tree.unpacked.indices.size(),
                     true, kNoTex);
@@ -1610,7 +1693,9 @@ void enhanced_add_vegetation(tfrag3::Level& level, const std::string& name) {
       if (tree.kind == tfrag3::TFragmentTreeKind::WATER) {
         water.add_mesh(tree.unpacked.vertices, tree.unpacked.indices, 0,
                        tree.unpacked.indices.size(), tree.use_strips, 0);
-      } else if (tree.kind == tfrag3::TFragmentTreeKind::TRANS) {
+      } else if (tree.kind == tfrag3::TFragmentTreeKind::TRANS ||
+                 (g_game_version == GameVersion::Jak1 &&
+                  tree.kind == tfrag3::TFragmentTreeKind::DIRT)) {
         const auto& idx = tree.unpacked.indices;
         for (size_t d = 0; d < tree.draws.size(); d++) {
           size_t first = tree.draws[d].unpacked.idx_of_first_idx_in_full_buffer;
