@@ -106,7 +106,7 @@ void main() {
     vec2 wp = inst_c3.xz / 4096.0;
     float gust = sin(enh_time * 1.3 + wp.x * 0.11 + wp.y * 0.07) * 0.6 +
                  sin(enh_time * 2.1 + wp.x * 0.05 - wp.y * 0.13) * 0.4;
-    world.xz += vec2(0.8, 0.6) * gust * enh_wind * tip * tip * 0.12 * 4096.0;
+    world.xz += vec2(0.8, 0.6) * gust * enh_wind * tip * tip * 0.06 * 4096.0;
   }
 
   vec3 vert = world - cam_trans.xyz;

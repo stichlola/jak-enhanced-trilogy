@@ -64,6 +64,7 @@ class Shrub : public BucketRenderer {
   std::vector<Tree> m_trees;
   std::string m_level_name;
   const std::vector<GLuint>* m_textures;
+  std::vector<u8> m_enh_plant;  // Enhanced: per texture, enhanced_shrub_plant
   u64 m_load_id = -1;
 
   std::vector<math::Vector<u8, 4>> m_color_result;

@@ -19,3 +19,9 @@ target_link_libraries(type_searcher common decomp)
 add_executable(formatter
         formatter/main.cpp)
 target_link_libraries(formatter common tree-sitter)
+
+# Jak Enhanced: what the wind moves in each level's .fr3
+add_executable(wind_list
+        enhanced/wind_list.cpp
+        ../game/graphics/opengl_renderer/loader/EnhancedTieWind.cpp)
+target_link_libraries(wind_list common)

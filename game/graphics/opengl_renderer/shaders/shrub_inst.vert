@@ -57,7 +57,7 @@ void main() {
     float gust = sin(enh_time * 1.3 + wp.x * 0.11 + wp.y * 0.07) * 0.6 +
                  sin(enh_time * 2.1 + wp.x * 0.05 - wp.y * 0.13) * 0.4;
     float flutter = sin(enh_time * 7.0 + wp.x * 1.7 + wp.y * 1.3) * 0.25;
-    world.xz += vec2(0.8, 0.6) * (gust + flutter) * enh_wind * tip * tip * 0.12 * 4096.0;
+    world.xz += vec2(0.8, 0.6) * (gust + flutter) * enh_wind * tip * tip * 0.06 * 4096.0;
   }
   if (enh_foliage > 0.0 && enh_player.w > 0.0) {
     // (each blade by where its own foot is, not the tuft's middle: in a wide clump only the side

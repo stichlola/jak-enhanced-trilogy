@@ -26,6 +26,13 @@ void enhanced_tie_wind_weights(tfrag3::Level& level, const std::string& name);
 // flutter (tie_wind.vert)
 bool enhanced_tie_wind_is_leaf(const tfrag3::Texture& tex);
 
+// what a static TIE or tfrag texture is to the wind: 0 nothing, 1 a trunk, 2 leaves
+int enhanced_tie_wind_kind(const tfrag3::Texture& tex);
+
+// what a shrub draw is to the wind (cutout: it's alpha tested): 0 no plant, 1 a plant that hangs
+// still, 2 a plant that sways
+int enhanced_shrub_plant(const tfrag3::Texture& tex, bool cutout);
+
 // the trees' wind clock, seconds (Tie3.cpp): TIE and tfrag sway in step
 float enh_tie_wind_seconds();
 

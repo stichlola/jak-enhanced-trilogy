@@ -18,7 +18,7 @@ uniform mat4 pc_camera;
 uniform sampler1D tex_T10; // note, sampled in the vertex shader on purpose.
 uniform float enh_wind;  // Enhanced: wind strength on this draw (0 = none)
 uniform float enh_time;  // seconds
-uniform float enh_foliage;  // Enhanced: 1 on grass and leaves (cutout draws)
+uniform float enh_foliage;  // Enhanced: 1 on grass and leaves, 0.6 on what hangs (it stays put)
 uniform vec4 enh_player;    // Jak (world, game units), w: the radius the grass bends in (0 = off)
 uniform vec4 enh_pushers[8];  // enemies, passers-by and vehicles near Jak, same layout
 uniform int enh_pusher_count;
@@ -58,10 +58,10 @@ void main() {
     float gust = sin(enh_time * 1.3 + wp.x * 0.11 + wp.y * 0.07) * 0.6 +
                  sin(enh_time * 2.1 + wp.x * 0.05 - wp.y * 0.13) * 0.4;
     float flutter = sin(enh_time * 7.0 + wp.x * 1.7 + wp.y * 1.3) * 0.25;
-    float amount = enh_wind * tip * tip * 0.12 * 4096.0;  // up to ~12 cm at the tips
+    float amount = enh_wind * tip * tip * 0.06 * 4096.0;  // up to ~6 cm at the tips
     world.xz += vec2(0.8, 0.6) * (gust + flutter) * amount;
   }
-  if (enh_foliage > 0.0 && enh_player.w > 0.0) {
+  if (enh_foliage > 0.9 && enh_player.w > 0.0) {
     // pushed aside and pressed down where Jak (and whoever is near him) walks: the tips most, the
     // feet not at all; the strongest push wins
     float tip = clamp(1.0 - tex_coord_in.y / 4096.0, 0.0, 1.0);

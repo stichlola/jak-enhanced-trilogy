@@ -8,6 +8,7 @@
 #include "game/graphics/opengl_renderer/loader/EnhancedGrass.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedScenery.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedTerrain.h"
+#include "game/graphics/opengl_renderer/loader/EnhancedTieWind.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedVegetation.h"
 
 #include "common/log/log.h"
@@ -211,6 +212,10 @@ bool Shrub::setup_for_level(const std::string& level, SharedRenderState* render_
   }
 
   m_textures = &lev_data->textures;
+  m_enh_plant.clear();
+  for (const auto& tex : lev_data->level->textures) {
+    m_enh_plant.push_back((u8)enhanced_shrub_plant(tex, true));
+  }
   m_load_id = lev_data->load_id;
 
   if (m_level_name != level) {
@@ -425,12 +430,14 @@ void Shrub::render_tree(int idx,
     }
 
     glUniform1i(m_uniforms.decal, draw.mode.get_decal() ? 1 : 0);
-    // Enhanced: wind only on cutout (alpha tested) shrubs: grass and leaves, not rocks or props
+    // Enhanced: wind only on plants. (All shrubs are alpha tested, ropes, posts and pebbles too)
+    const int plant = draw.mode.get_at_enable() && draw.tree_tex_id < m_enh_plant.size()
+                          ? m_enh_plant[draw.tree_tex_id]
+                          : 0;
     glUniform1f(glGetUniformLocation(render_state->shaders[ShaderId::SHRUB].id(), "enh_wind"),
-                draw.mode.get_at_enable() && g_enhanced_wind.enabled ? g_enhanced_wind.now()
-                                                                      : 0.f);
+                plant == 2 && g_enhanced_wind.enabled ? g_enhanced_wind.now() : 0.f);
     glUniform1f(glGetUniformLocation(render_state->shaders[ShaderId::SHRUB].id(), "enh_foliage"),
-                draw.mode.get_at_enable() ? 1.f : 0.f);
+                plant == 2 ? 1.f : (plant == 1 ? 0.6f : 0.f));
     glUniform1f(glGetUniformLocation(render_state->shaders[ShaderId::SHRUB].id(), "enh_wet"),
                 g_enhanced_wind.wet);
 

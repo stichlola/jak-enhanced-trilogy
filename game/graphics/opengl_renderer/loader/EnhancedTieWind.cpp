@@ -29,38 +29,52 @@ bool has_any(const std::string& name, std::initializer_list<const char*> words) 
   return false;
 }
 
-// what a texture is to the wind. Leaves: see-through cards with a plant's name (not a fence, a
-// grille, a net, a sign...). Trunks: a tree's or palm's solid parts, so they bend with their leaves
-Kind texture_kind(const tfrag3::Texture& tex) {
+std::string lower_name(const tfrag3::Texture& tex) {
   std::string name = tex.debug_name;
   std::transform(name.begin(), name.end(), name.begin(),
                  [](unsigned char c) { return std::tolower(c); });
-  if (has_any(name, {"fence", "grate", "grill", "rail", "chain", "wire", "net", "sign", "window",
-                     "glass", "metal", "rope", "cage", "bars", "web", "lamp", "light", "flag",
-                     "banner", "cloth", "wall", "roof", "brick", "stone", "rock", "water", "sky"})) {
-    return kNone;
-  }
-  const bool plant = has_any(name, {"leaf", "leaves", "tree", "palm", "fern", "bush", "frond",
-                                    "branch", "foliage", "vine", "plant", "ivy", "hedge",
-                                    "shrub", "flower", "weed", "reed", "bamboo", "twig"});
-  // the trunk proper stays nearly still; a tree's or palm's other solid parts (a palm's crown and
-  // frond stems: des-palm-top) swing with the leaves they hold, or the leaves tear off them
-  const bool trunk = has_any(name, {"trunk", "bark", "root", "stump"});
-  const bool tree_part = has_any(name, {"tree", "palm"});
-  if (trunk) {
-    return kTrunk;
-  }
-  if (!plant) {
-    return kNone;
-  }
-  bool holes = false;
+  return name;
+}
+
+bool has_holes(const tfrag3::Texture& tex) {
   for (u32 px : tex.data) {
     if ((px >> 24) < 0x40) {
-      holes = true;
-      break;
+      return true;
     }
   }
-  return holes || tree_part ? kLeaf : kNone;
+  return false;
+}
+
+// what a texture is to the wind. Only leaves move: see-through cards with a plant's name, and a
+// crown's solid parts (a palm's top, a treetop) where a trunk holds them. A plant's wood is a trunk:
+// it stays still, and the leaves swing by how far they are from it. Everything else (rock, posts,
+// ropes, snow, the far low-res trees) is nothing: a name is only a hint, so what is solid never moves
+// for its name alone ("bark" and "root" are also Jak 1's swamp rocks and posts, "street" has a tree)
+Kind texture_kind(const tfrag3::Texture& tex) {
+  const std::string name = lower_name(tex);
+  if (has_any(name, {"fence", "grate", "grill", "rail", "chain", "wire", "net", "sign", "window",
+                     "glass", "metal", "rope", "cage", "bars", "web", "lamp", "light", "flag",
+                     "banner", "cloth", "wall", "roof", "brick", "stone", "rock", "water", "sky",
+                     "snow", "stree", "lowres", "lores", "trench", "-mat", "egg", "floor"})) {
+    return kNone;
+  }
+  if (has_any(name, {"trunk", "bark", "root", "stump"})) {
+    return kTrunk;
+  }
+  const bool leaves = has_any(name, {"leaf", "leaves", "fern", "bush", "frond", "branch", "foliage",
+                                     "vine", "plant", "ivy", "hedge", "flower", "weed", "twig"});
+  const bool tree = has_any(name, {"tree", "palm"});
+  if (!leaves && !tree) {
+    return kNone;
+  }
+  if (has_holes(tex)) {
+    return kLeaf;
+  }
+  // (solid: a crown's body, or wood)
+  if (has_any(name, {"palm-top", "treetop", "tree-top", "palmtree-top", "palm-leaf"})) {
+    return kLeaf;
+  }
+  return tree ? kTrunk : kNone;
 }
 
 u64 cell_key(int x, int z) {
@@ -125,23 +139,51 @@ struct TrunkPoints {
 
 }  // namespace
 
-bool enhanced_tie_wind_is_leaf(const tfrag3::Texture& tex) {
-  if (texture_kind(tex) == kLeaf) {
-    return true;
+int enhanced_tie_wind_kind(const tfrag3::Texture& tex) {
+  return texture_kind(tex);
+}
+
+// A shrub is any small thing the game scatters: pebbles, bolts, ropes, posts and stains as well as
+// grass, and all of them are alpha tested. Only plants sway (and lie down under Jak's feet)
+int enhanced_shrub_plant(const tfrag3::Texture& tex, bool cutout) {
+  if (!cutout) {
+    return 0;
   }
-  // a wind tie's leaves may be solid cards (Spargus' palms: wascity-palm-leaf-worn)
-  std::string name = tex.debug_name;
-  std::transform(name.begin(), name.end(), name.begin(),
-                 [](unsigned char c) { return std::tolower(c); });
-  return texture_kind(tex) != kNone && has_any(name, {"leaf", "leaves", "frond", "foliage"}) &&
-         !has_any(name, {"trunk", "bark", "root"});
+  const std::string name = lower_name(tex);
+  if (has_any(name, {"trunk", "bark", "root", "stump", "rope", "rock", "stone", "pebble", "stain",
+                     "ground", "floor", "wall", "metal", "wood", "wire", "decal-02", "cactus", "light",
+                     "egg", "stree", "coral", "vinebase"}) &&
+      !has_any(name, {"wallgrass", "wall-vine", "weirdplant"})) {
+    return 0;
+  }
+  // (what hangs is held at the top of its card, the end that would swing: it stays still)
+  if (has_any(name, {"vine", "hang", "moss"})) {
+    return 1;
+  }
+  return has_any(name, {"grass",  "leaf",   "leaves",   "plant",  "fern",     "bush",   "palm",
+                        "flower", "weed",   "cattail",  "kelp",   "frond",
+                        "foliage", "twig",  "branch",   "wheat",  "rice",     "lilly",  "bonzai",
+                        "pine",   "treetop", "gclump",  "shrub-growth",
+                        "flattshrub", "umbrellashrub", "bush-shrub", "bluebell",
+                        "orchid", "tree-growth"})
+             ? 2
+             : 0;
+}
+
+bool enhanced_tie_wind_is_leaf(const tfrag3::Texture& tex) {
+  return texture_kind(tex) == kLeaf;
 }
 
 void enhanced_tie_wind_weights(tfrag3::Level& level, const std::string& name) {
   static const bool log_names = std::getenv("JAK_ENHANCED_TIE_WIND_LOG") != nullptr;
   std::vector<u8> kinds(level.textures.size(), kNone);
+  std::vector<u8> still(level.textures.size(), 0);
   for (size_t i = 0; i < level.textures.size(); i++) {
     kinds[i] = texture_kind(level.textures[i]);
+    // (what hangs has its foot above, not at its lowest tip: swung from there it slides on its wall)
+    still[i] = kinds[i] == kLeaf &&
+               (has_any(lower_name(level.textures[i]), {"vine", "hang", "ivy", "beard"}) ||
+                !has_holes(level.textures[i]));
   }
 
   int draws[3] = {}, verts[3] = {};
@@ -156,6 +198,7 @@ void enhanced_tie_wind_weights(tfrag3::Level& level, const std::string& name) {
                    const std::vector<tfrag3::StripDraw>& sd, const char* what) {
       // each vertex's kind (a leaf wins over a trunk), from the draws that use it
       std::vector<u8> vkind(vs.size(), kNone);
+      std::vector<u8> vstill(vs.size(), 0);  // moves only by a trunk: a solid crown, what hangs
       bool any = false;
       for (size_t d = 0; d < sd.size(); d++) {
         const int tex = sd[d].tree_tex_id;
@@ -184,6 +227,7 @@ void enhanced_tie_wind_weights(tfrag3::Level& level, const std::string& name) {
           const u32 vi = is[i];
           if (vi < vs.size()) {
             vkind[vi] = std::max(vkind[vi], (u8)k);
+            vstill[vi] |= still[tex];
           }
         }
       }
@@ -267,15 +311,17 @@ void enhanced_tie_wind_weights(tfrag3::Level& level, const std::string& name) {
         const float base = (f00 * (1 - tx) + f10 * tx) * (1 - tz) + (f01 * (1 - tx) + f11 * tx) * tz;
         const float h = std::clamp((vs[v].y - base) / (kEnhTieSwayMaxM * kMeter), 0.f, 1.f);
         if (vkind[v] != kLeaf) {
-          vs[v].enh_sway = (u16)std::lround(h * 32767.f);
-          continue;
+          continue;  // (wood holds the leaves and stays still)
         }
         // a leaf: its height (dm) and its reach, from the trunk or, with none near, from the ground
         const float h_m = h * kEnhTieSwayMaxM;
         // (with no trunk: a bush, or a planter's or a wall's hanging leaves, whose foot is their
         // lowest tip: at most kBushReachM, so they don't swing like palm fronds)
-        constexpr float kBushReachM = 1.5f;
+        constexpr float kBushReachM = 0.5f;
         const float trunk = trunks.nearest(vs[v]);
+        if (!std::isfinite(trunk) && vstill[v]) {
+          continue;
+        }
         const float reach = std::isfinite(trunk) ? std::min(trunk, h_m) : std::min(h_m, kBushReachM);
         const int hd = std::clamp((int)std::lround(h_m * 10.f), 0, 127);
         const int rq = std::clamp((int)std::lround(reach / kEnhTieReachStepM), 0, 255);
