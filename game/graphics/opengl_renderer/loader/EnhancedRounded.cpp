@@ -1,0 +1,755 @@
+#include "EnhancedRounded.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <map>
+#include <string>
+#include <unordered_map>
+
+#include "common/log/log.h"
+#include "common/util/FileUtil.h"
+#include "common/util/json_util.h"
+
+#include "game/runtime.h"
+
+#include "third-party/json.hpp"
+
+namespace {
+using Vec3 = math::Vector3f;
+
+constexpr float kWeld = 16.f;          // game units (4 mm): corners this close are one
+constexpr u32 kMaxColors = 8192;       // the time of day textures' width (TIME_OF_DAY_COLOR_COUNT)
+constexpr int kMaxN = 6;
+
+struct Rule {
+  float cos_crease = 0.42f;
+  int n = 4;
+};
+using Rules = std::unordered_map<std::string, Rule>;
+struct Config {
+  Rules protos, wind, tfrag;
+};
+
+Config load_config() {
+  Config c;
+  const auto path = file_util::get_jak_project_dir() / "custom_assets" /
+                    game_version_names[g_game_version] / "rounded.json";
+  if (!fs::exists(path)) {
+    return c;
+  }
+  try {
+    const auto j = parse_commented_json(file_util::read_text_file(path), path.string());
+    auto read = [&](const char* key, Rules& out) {
+      if (!j.contains(key)) {
+        return;
+      }
+      for (const auto& [name, v] : j.at(key).items()) {
+        out[name] = {std::cos(v.at(0).get<float>() * 3.14159265f / 180.f),
+                     std::clamp(v.at(1).get<int>(), 1, kMaxN)};
+      }
+    };
+    read("protos", c.protos);
+    read("wind", c.wind);
+    read("tfrag", c.tfrag);
+  } catch (const std::exception& e) {
+    lg::warn("[enhanced] rounded: bad {}: {}", path.string(), e.what());
+  }
+  return c;
+}
+
+const Rule* find(const Rules& rules, std::string name) {
+  if (name.size() > 3 && name.compare(name.size() - 3, 3, ".mb") == 0) {
+    name.resize(name.size() - 3);
+  }
+  auto it = rules.find(name);
+  return it == rules.end() ? nullptr : &it->second;
+}
+
+Vec3 unit(const Vec3& v) {
+  const float l = v.length();
+  return l > 1e-6f ? v / l : Vec3(0, 0, 0);
+}
+
+using Tri = std::array<u32, 3>;
+
+// a strip stream's triangles
+template <typename F>
+void each_tri(const u32* idx, size_t count, bool strips, F&& fn) {
+  if (!strips) {
+    for (size_t i = 0; i + 2 < count; i += 3) {
+      fn(Tri{idx[i], idx[i + 1], idx[i + 2]});
+    }
+    return;
+  }
+  size_t start = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (idx[i] == UINT32_MAX) {
+      start = i + 1;
+    } else if (i >= start + 2) {
+      Tri t{idx[i - 2], idx[i - 1], idx[i]};
+      if ((i - start) & 1) {
+        std::swap(t[0], t[1]);
+      }
+      if (t[0] != t[1] && t[1] != t[2] && t[0] != t[2]) {
+        fn(t);
+      }
+    }
+  }
+}
+
+// the blended time of day colors, added to a tree's palette. They're many more than it has room for:
+// gathered first, then the likest ones share one (settle)
+struct Blend {
+  tfrag3::PackedTimeOfDay& tod;
+  struct Want {
+    u32 vert;
+    std::array<u8, 32> rgba;  // 8 palettes x rgba
+  };
+  std::vector<Want> wants;
+  int spread = 0;  // the most two colors sharing one differ (of 255)
+
+  // vert's color: between three's. The nearest corner's for now
+  u16 get(u32 vert, const std::array<u32, 3>& c, const std::array<float, 3>& w) {
+    const int big = w[0] >= w[1] && w[0] >= w[2] ? 0 : (w[1] >= w[2] ? 1 : 2);
+    if ((c[0] == c[1] && c[1] == c[2]) || c[0] >= tod.color_count || c[1] >= tod.color_count ||
+        c[2] >= tod.color_count) {
+      return (u16)c[big];
+    }
+    Want want;
+    want.vert = vert;
+    int off = 0;
+    for (int k = 0; k < 32; k++) {
+      float v = 0;
+      for (int i = 0; i < 3; i++) {
+        v += w[i] * tod.read(c[i], k / 4, k % 4);
+      }
+      want.rgba[k] = (u8)std::clamp(std::lround(v), 0l, 255l);
+      off = std::max(off, std::abs((int)want.rgba[k] - (int)tod.read(c[big], k / 4, k % 4)));
+    }
+    if (off > 3) {
+      wants.push_back(want);
+    }
+    return (u16)c[big];
+  }
+
+  void settle(std::vector<tfrag3::PreloadedVertex>& verts) {
+    const size_t room = tod.color_count < kMaxColors ? kMaxColors - tod.color_count : 0;
+    if (wants.empty() || !room) {
+      return;
+    }
+    // the box of colors with the widest spread in any channel is cut in two there, over and over
+    struct Box {
+      u32 from, to;
+      int wide = 0, channel = 0, cut = 0;
+      bool operator<(const Box& o) const { return wide < o.wide; }
+    };
+    auto measure = [&](Box& box) {
+      std::array<u8, 32> lo, hi;
+      lo.fill(255);
+      hi.fill(0);
+      for (u32 i = box.from; i < box.to; i++) {
+        for (int k = 0; k < 32; k++) {
+          lo[k] = std::min(lo[k], wants[i].rgba[k]);
+          hi[k] = std::max(hi[k], wants[i].rgba[k]);
+        }
+      }
+      for (int k = 0; k < 32; k++) {
+        if (hi[k] - lo[k] > box.wide) {
+          box.wide = hi[k] - lo[k];
+          box.channel = k;
+          box.cut = (lo[k] + hi[k] + 1) / 2;
+        }
+      }
+    };
+    std::vector<Box> boxes{{0, (u32)wants.size()}};
+    measure(boxes[0]);
+    while (boxes.size() < room && boxes.front().wide > 4) {
+      std::pop_heap(boxes.begin(), boxes.end());
+      const Box box = boxes.back();
+      boxes.pop_back();
+      const auto mid =
+          std::partition(wants.begin() + box.from, wants.begin() + box.to,
+                         [&](const Want& w) { return w.rgba[box.channel] < box.cut; });
+      const u32 at = (u32)(mid - wants.begin());
+      for (Box half : {Box{box.from, at}, Box{at, box.to}}) {
+        measure(half);
+        boxes.push_back(half);
+        std::push_heap(boxes.begin(), boxes.end());
+      }
+    }
+    spread = boxes.front().wide;
+    for (const auto& box : boxes) {
+      std::array<u64, 32> sum{};
+      const u32 at = tod.color_count++;
+      const size_t need = ((size_t)at / 4 + 1) * 4 * 4 * 8;
+      if (tod.data.size() < need) {
+        tod.data.resize(need, 0);
+      }
+      for (u32 i = box.from; i < box.to; i++) {
+        for (int k = 0; k < 32; k++) {
+          sum[k] += wants[i].rgba[k];
+        }
+        verts[wants[i].vert].color_index = (u16)at;
+      }
+      for (int k = 0; k < 32; k++) {
+        tod.read(at, k / 4, k % 4) = (u8)(sum[k] / (box.to - box.from));
+      }
+    }
+  }
+};
+
+// a vertex between three, all but its place
+struct TieMix {
+  std::vector<tfrag3::PreloadedVertex>& verts;
+  Blend& blend;
+  bool own_normal;  // the game's normals, interpolated (its reflections use them)
+
+  Vec3 pos(u32 v) const { return Vec3(verts[v].x, verts[v].y, verts[v].z); }
+  static Vec3 normal_of(u32 n) {
+    auto c = [&](int s) { return (float)((s32)(n << (22 - s)) >> 22) / 511.f; };
+    return Vec3(c(0), c(10), c(20));
+  }
+  static u32 pack(const Vec3& n, u32 spare) {
+    auto c = [](float f) { return (u32)(std::lround(std::clamp(f, -1.f, 1.f) * 511.f) & 0x3ff); };
+    return c(n.x()) | (c(n.y()) << 10) | (c(n.z()) << 20) | (spare & 0xc0000000u);
+  }
+  u32 add(const Tri& t, const std::array<float, 3>& w, const Vec3& p, Vec3 n) {
+    const auto &a = verts[t[0]], &b = verts[t[1]], &c = verts[t[2]];
+    const tfrag3::PreloadedVertex* v[3] = {&a, &b, &c};
+    const int big = w[0] >= w[1] && w[0] >= w[2] ? 0 : (w[1] >= w[2] ? 1 : 2);
+    auto o = *v[big];
+    o.x = p.x();
+    o.y = p.y();
+    o.z = p.z();
+    o.s = w[0] * a.s + w[1] * b.s + w[2] * c.s;
+    o.t = w[0] * a.t + w[1] * b.t + w[2] * c.t;
+    const Vec3 game = normal_of(a.nor) * w[0] + normal_of(b.nor) * w[1] + normal_of(c.nor) * w[2];
+    if (own_normal && game.length() > 0.1f) {
+      n = unit(game);
+    } else if (n.dot(game) < 0) {
+      n = n * -1.f;
+    }
+    o.nor = pack(n, o.nor);
+    o.color_index = blend.get(verts.size(), {a.color_index, b.color_index, c.color_index}, w);
+    // (the sway: a leaf's height and reach, a trunk's height; EnhancedTieWind.h)
+    const int leaves = (a.enh_sway >> 15) + (b.enh_sway >> 15) + (c.enh_sway >> 15);
+    auto mix = [&](int shift, int mask) {
+      float s = 0;
+      for (int i = 0; i < 3; i++) {
+        s += w[i] * ((v[i]->enh_sway >> shift) & mask);
+      }
+      return (u16)(std::min<long>(std::lround(s), mask) << shift);
+    };
+    if (leaves == 3) {
+      o.enh_sway = 0x8000 | mix(8, 0x7f) | mix(0, 0xff);
+    } else if (leaves == 0) {
+      o.enh_sway = mix(0, 0x7fff);
+    }
+    verts.push_back(o);
+    return verts.size() - 1;
+  }
+};
+
+struct ShrubMix {
+  std::vector<tfrag3::ShrubGpuVertex>& verts;
+
+  Vec3 pos(u32 v) const { return Vec3(verts[v].x, verts[v].y, verts[v].z); }
+  u32 add(const Tri& t, const std::array<float, 3>& w, const Vec3& p, const Vec3&) {
+    const auto &a = verts[t[0]], &b = verts[t[1]], &c = verts[t[2]];
+    auto o = w[0] >= w[1] && w[0] >= w[2] ? a : (w[1] >= w[2] ? b : c);
+    o.x = p.x();
+    o.y = p.y();
+    o.z = p.z();
+    o.s = w[0] * a.s + w[1] * b.s + w[2] * c.s;
+    o.t = w[0] * a.t + w[1] * b.t + w[2] * c.t;
+    for (int k = 0; k < 3; k++) {
+      o.rgba_base[k] = (u8)std::lround(w[0] * a.rgba_base[k] + w[1] * b.rgba_base[k] + w[2] * c.rgba_base[k]);
+    }
+    verts.push_back(o);
+    return verts.size() - 1;
+  }
+};
+
+/*!
+ * The curved surface over a set of triangles (all the copies of a piece in a tree, all its
+ * textures): the corners welded by place, which edges are hard, and a curve for every edge, shared
+ * by the triangles either side, so nothing opens up.
+ */
+struct Surface {
+  Rule rule;
+  std::vector<Tri> tris;                   // the mesh's own vertices
+  std::map<Tri, int> tri_of;               // (sorted) -> tris
+  std::vector<Vec3> at;                    // the welded corners
+  std::vector<std::array<int, 3>> corner;  // per triangle
+  std::vector<std::array<Vec3, 3>> normal;  // per triangle's corner
+  struct Edge {
+    int a, b;  // welded, a < b
+    std::vector<std::pair<int, int>> faces;  // triangle, its side (corner k to k + 1)
+    bool hard = true;
+    Vec3 ca, cb;  // the curve's inner points
+  };
+  std::vector<Edge> edges;
+  std::vector<std::array<int, 3>> side;  // per triangle: its edges
+  std::vector<std::vector<u32>> grid;    // per triangle: its new vertices, made when first drawn
+
+  static Tri sorted(Tri t) {
+    std::sort(t.begin(), t.end());
+    return t;
+  }
+
+  void add(const Tri& t) {
+    if (tri_of.emplace(sorted(t), (int)tris.size()).second) {
+      tris.push_back(t);
+    }
+  }
+
+  template <typename Mix>
+  void build(const Mix& mix) {
+    std::map<std::array<s64, 3>, int> weld;
+    auto welded = [&](u32 v) {
+      const Vec3 p = mix.pos(v);
+      std::array<s64, 3> k{(s64)std::floor(p.x() / kWeld), (s64)std::floor(p.y() / kWeld),
+                           (s64)std::floor(p.z() / kWeld)};
+      for (int d = 0; d < 27; d++) {
+        auto it = weld.find({k[0] + d % 3 - 1, k[1] + d / 3 % 3 - 1, k[2] + d / 9 - 1});
+        if (it != weld.end() && (at[it->second] - p).length() < kWeld) {
+          return it->second;
+        }
+      }
+      weld.emplace(k, (int)at.size());
+      at.push_back(p);
+      return (int)at.size() - 1;
+    };
+    std::vector<Vec3> face(tris.size());
+    std::map<std::pair<int, int>, int> edge_of;
+    std::map<std::array<int, 3>, int> same;  // (drawn from both sides: the same face twice)
+    side.assign(tris.size(), {-1, -1, -1});
+    normal.resize(tris.size());
+    grid.resize(tris.size());
+    for (size_t f = 0; f < tris.size(); f++) {
+      corner.push_back({welded(tris[f][0]), welded(tris[f][1]), welded(tris[f][2])});
+      const auto& c = corner[f];
+      face[f] = unit((at[c[1]] - at[c[0]]).cross(at[c[2]] - at[c[0]]));
+      auto sc = c;
+      std::sort(sc.begin(), sc.end());
+      const bool first = same.emplace(sc, (int)f).second && face[f].length() > 0.5f;
+      for (int k = 0; k < 3; k++) {
+        int a = c[k], b = c[(k + 1) % 3];
+        if (a == b) {
+          continue;
+        }
+        auto it = edge_of.emplace(std::minmax(a, b), (int)edges.size());
+        if (it.second) {
+          edges.push_back({std::min(a, b), std::max(a, b), {}, true, {}, {}});
+        }
+        side[f][k] = it.first->second;
+        if (first) {
+          edges[it.first->second].faces.push_back({(int)f, k});
+        }
+      }
+    }
+    // the faces of a sheet all turned the same way (the strips' own turns are anyone's guess)
+    std::vector<char> seen(tris.size(), 0), flip(tris.size(), 0);
+    std::vector<int> stack;
+    for (size_t s = 0; s < tris.size(); s++) {
+      if (seen[s]) {
+        continue;
+      }
+      seen[s] = 1;
+      stack.push_back((int)s);
+      while (!stack.empty()) {
+        const int f = stack.back();
+        stack.pop_back();
+        for (int k = 0; k < 3; k++) {
+          if (side[f][k] < 0) {
+            continue;
+          }
+          const auto& e = edges[side[f][k]];
+          if (e.faces.size() != 2) {
+            continue;
+          }
+          const auto& [g, gk] = e.faces[0].first == f ? e.faces[1] : e.faces[0];
+          if (seen[g]) {
+            continue;
+          }
+          seen[g] = 1;
+          // (consistent when the shared edge is walked in opposite directions)
+          const bool opposite = corner[f][k] != corner[g][gk];
+          flip[g] = opposite ? flip[f] : !flip[f];
+          stack.push_back(g);
+        }
+      }
+    }
+    for (size_t f = 0; f < tris.size(); f++) {
+      if (flip[f]) {
+        face[f] = face[f] * -1.f;
+      }
+    }
+    // the soft edges join their faces' corners: a corner's normal is its smooth side's
+    std::vector<int> up(tris.size() * 3);
+    for (size_t i = 0; i < up.size(); i++) {
+      up[i] = (int)i;
+    }
+    auto root = [&](int i) {
+      while (up[i] != i) {
+        i = up[i] = up[up[i]];
+      }
+      return i;
+    };
+    auto corner_at = [&](int f, int v) {
+      return f * 3 + (corner[f][0] == v ? 0 : corner[f][1] == v ? 1 : 2);
+    };
+    std::vector<std::vector<int>> hard_at(at.size());  // a corner's hard edges
+    for (size_t i = 0; i < edges.size(); i++) {
+      auto& e = edges[i];
+      if (e.faces.size() == 2) {
+        const int f = e.faces[0].first, g = e.faces[1].first;
+        e.hard = face[f].dot(face[g]) < rule.cos_crease;
+        if (!e.hard) {
+          up[root(corner_at(f, e.a))] = root(corner_at(g, e.a));
+          up[root(corner_at(f, e.b))] = root(corner_at(g, e.b));
+        }
+      }
+      if (e.hard) {
+        hard_at[e.a].push_back((int)i);
+        hard_at[e.b].push_back((int)i);
+      }
+    }
+    std::vector<Vec3> sum(up.size(), Vec3(0, 0, 0));
+    for (size_t f = 0; f < tris.size(); f++) {
+      for (int k = 0; k < 3; k++) {
+        const Vec3 a = unit(at[corner[f][(k + 1) % 3]] - at[corner[f][k]]);
+        const Vec3 b = unit(at[corner[f][(k + 2) % 3]] - at[corner[f][k]]);
+        const float angle = std::acos(std::clamp(a.dot(b), -1.f, 1.f));
+        sum[root((int)f * 3 + k)] += face[f] * angle;
+      }
+    }
+    for (size_t f = 0; f < tris.size(); f++) {
+      for (int k = 0; k < 3; k++) {
+        const Vec3 n = unit(sum[root((int)f * 3 + k)]);
+        normal[f][k] = n.length() > 0.5f ? n : face[f];
+      }
+    }
+    // the curves
+    for (size_t i = 0; i < edges.size(); i++) {
+      auto& e = edges[i];
+      const Vec3 a = at[e.a], b = at[e.b], d = (b - a) / 3.f;
+      auto end = [&](int v, const Vec3& out) {
+        if (!e.hard) {
+          const int c = corner_at(e.faces[0].first, v);
+          const Vec3& n = normal[c / 3][c % 3];
+          return out - n * out.dot(n);
+        }
+        // a hard edge goes on into the next one if there's just one and it doesn't turn a corner
+        if (hard_at[v].size() != 2) {
+          return out;
+        }
+        const auto& o = edges[hard_at[v][0] == (int)i ? hard_at[v][1] : hard_at[v][0]];
+        const Vec3 in = at[v] - at[o.a == v ? o.b : o.a];
+        const Vec3 to = unit(out), from = unit(in);
+        if (to.dot(from) < 0.25f) {
+          return out;
+        }
+        return unit(to + from) * out.length();
+      };
+      e.ca = a + end(e.a, d);
+      e.cb = b + end(e.b, d * -1.f);
+    }
+  }
+
+  // the new vertices of a triangle: rows of a grid, row r (0..n) r + 1 long, from corner 0
+  template <typename Mix>
+  const std::vector<u32>& vertices(int f, Mix& mix) {
+    auto& g = grid[f];
+    if (!g.empty()) {
+      return g;
+    }
+    const int n = rule.n;
+    const auto& c = corner[f];
+    Vec3 p[3] = {at[c[0]], at[c[1]], at[c[2]]};
+    // cp[k][0..1]: the inner points of side k, from corner k on
+    Vec3 cp[3][2];
+    for (int k = 0; k < 3; k++) {
+      const int s = side[f][k];
+      const Vec3 a = p[k], b = p[(k + 1) % 3];
+      if (s < 0) {
+        cp[k][0] = a + (b - a) / 3.f;
+        cp[k][1] = a + (b - a) * (2.f / 3.f);
+      } else if (edges[s].a == c[k]) {
+        cp[k][0] = edges[s].ca;
+        cp[k][1] = edges[s].cb;
+      } else {
+        cp[k][0] = edges[s].cb;
+        cp[k][1] = edges[s].ca;
+      }
+    }
+    const Vec3 e = (cp[0][0] + cp[0][1] + cp[1][0] + cp[1][1] + cp[2][0] + cp[2][1]) / 6.f;
+    const Vec3 mid = e + (e - (p[0] + p[1] + p[2]) / 3.f) * 0.5f;
+    for (int r = 0; r <= n; r++) {
+      for (int k = 0; k <= r; k++) {
+        const float u = (float)(n - r) / n, w = (float)k / n, v = (float)(r - k) / n;
+        if (r == 0 || (r == n && (k == 0 || k == n))) {
+          g.push_back(tris[f][r == 0 ? 0 : k == 0 ? 1 : 2]);  // (the game's own vertices)
+          continue;
+        }
+        const Vec3 q = p[0] * (u * u * u) + p[1] * (v * v * v) + p[2] * (w * w * w) +
+                       cp[0][0] * (3 * u * u * v) + cp[0][1] * (3 * u * v * v) +
+                       cp[1][0] * (3 * v * v * w) + cp[1][1] * (3 * v * w * w) +
+                       cp[2][0] * (3 * w * w * u) + cp[2][1] * (3 * w * u * u) + mid * (6 * u * v * w);
+        const Vec3 nr = unit(normal[f][0] * u + normal[f][1] * v + normal[f][2] * w);
+        g.push_back(mix.add(tris[f], {u, v, w}, q, nr));
+      }
+    }
+    return g;
+  }
+
+  // a stream's triangles as the new ones' strips (or plain triangles)
+  template <typename Mix>
+  u32 emit(const u32* idx, size_t count, bool strips, Mix& mix, std::vector<u32>& out) {
+    u32 made = 0;
+    each_tri(idx, count, strips, [&](const Tri& t) {
+      const auto it = tri_of.find(sorted(t));
+      if (it == tri_of.end()) {
+        return;
+      }
+      const auto& g = vertices(it->second, mix);
+      const int n = rule.n;
+      auto id = [&](int r, int k) { return g[r * (r + 1) / 2 + k]; };
+      for (int r = 0; r < n; r++) {
+        if (strips) {
+          for (int k = 0; k <= r; k++) {
+            out.push_back(id(r + 1, k));
+            out.push_back(id(r, k));
+          }
+          out.push_back(id(r + 1, r + 1));
+          out.push_back(UINT32_MAX);
+        } else {
+          for (int k = 0; k <= r; k++) {
+            out.insert(out.end(), {id(r, k), id(r + 1, k), id(r + 1, k + 1)});
+            if (k < r) {
+              out.insert(out.end(), {id(r, k), id(r + 1, k + 1), id(r, k + 1)});
+            }
+          }
+        }
+        made += 2 * r + 1;
+      }
+    });
+    return made;
+  }
+};
+
+struct Count {
+  size_t from = 0, to = 0, verts = 0;
+  int coarse = 0;  // the most two light colors made one differ
+};
+
+/*!
+ * TIE's and tfrag's draws (strips grouped by visibility): the listed groups' triangles split, the
+ * index buffer written again. surface_of: which surface a draw's group belongs to (null: as it is).
+ */
+template <typename F>
+void round_strips(std::vector<tfrag3::StripDraw>& draws,
+                  std::vector<u32>& indices,
+                  std::vector<tfrag3::PreloadedVertex>& verts,
+                  Blend& blend,
+                  bool strips,
+                  F&& surface_of,
+                  Count& count) {
+  std::map<std::string, Surface> surfaces;
+  auto each_group = [&](auto&& fn) {
+    for (size_t d = 0; d < draws.size(); d++) {
+      size_t at = draws[d].unpacked.idx_of_first_idx_in_full_buffer;
+      for (auto& vis : draws[d].vis_groups) {
+        const u32 was = vis.num_inds;  // (fn may write the group's new length)
+        fn(d, vis, at);
+        at += was;
+      }
+    }
+  };
+  bool any = false;
+  each_group([&](size_t d, tfrag3::StripDraw::VisGroup& vis, size_t at) {
+    std::string key;
+    bool own = false;
+    const Rule* rule = surface_of(d, vis, &key, &own);
+    if (!rule) {
+      return;
+    }
+    any = true;
+    auto& s = surfaces[key];
+    s.rule = *rule;
+    each_tri(&indices[at], vis.num_inds, strips, [&](const Tri& t) { s.add(t); });
+  });
+  if (!any) {
+    return;
+  }
+  const size_t verts_before = verts.size();
+  TieMix mix{verts, blend, false};
+  for (auto& [key, s] : surfaces) {
+    s.build(mix);
+    count.from += s.tris.size();
+  }
+  std::vector<u32> out;
+  out.reserve(indices.size() * 2);
+  size_t last = SIZE_MAX;
+  std::vector<u32> first(draws.size(), 0);
+  each_group([&](size_t d, tfrag3::StripDraw::VisGroup& vis, size_t at) {
+    if (d != last) {
+      first[d] = out.size();
+      last = d;
+    }
+    std::string key;
+    bool own = false;
+    const size_t start = out.size();
+    if (surface_of(d, vis, &key, &own)) {
+      mix.own_normal = own;
+      const u32 made = surfaces[key].emit(&indices[at], vis.num_inds, strips, mix, out);
+      draws[d].num_triangles += made - std::min(vis.num_tris, made);
+      count.to += made;
+      vis.num_tris = made;
+    } else {
+      out.insert(out.end(), indices.begin() + at, indices.begin() + at + vis.num_inds);
+    }
+    vis.num_inds = out.size() - start;
+  });
+  for (size_t d = 0; d < draws.size(); d++) {
+    draws[d].unpacked.idx_of_first_idx_in_full_buffer = first[d];
+  }
+  indices = std::move(out);
+  count.verts += verts.size() - verts_before;
+}
+}  // namespace
+
+void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
+  const char* env = std::getenv("JAK_ENHANCED_ROUNDED");
+  if (env && env[0] == '0') {
+    return;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  const Config config = load_config();
+  if (config.protos.empty() && config.wind.empty() && config.tfrag.empty()) {
+    return;
+  }
+  Count count;
+  auto texture = [&](s32 id) {
+    return id >= 0 && (size_t)id < level.textures.size() ? level.textures[id].debug_name : std::string();
+  };
+
+  for (auto& tree : level.tie_trees[0]) {
+    Blend blend{tree.colors, {}};
+    round_strips(
+        tree.static_draws, tree.unpacked.indices, tree.unpacked.vertices, blend, tree.use_strips,
+        [&](size_t d, const tfrag3::StripDraw::VisGroup& vis, std::string* key, bool* own) {
+          const Rule* r = vis.tie_proto_idx < tree.proto_names.size()
+                              ? find(config.protos, tree.proto_names[vis.tie_proto_idx])
+                              : nullptr;
+          if (r) {
+            *key = tree.proto_names[vis.tie_proto_idx];
+            *own = d >= tree.category_draw_indices[(int)tfrag3::TieCategory::NORMAL_ENVMAP];
+          }
+          return r;
+        },
+        count);
+    // the game's wind ties: the pieces in their own space, one stream a draw, grouped by instance
+    // (every copy the same triangles, so split once)
+    Surface s;
+    TieMix mix{tree.unpacked.vertices, blend, false};
+    const size_t before = tree.unpacked.vertices.size();
+    for (auto& draw : tree.instanced_wind_draws) {
+      if (const Rule* r = find(config.wind, texture(draw.tree_tex_id))) {
+        s.rule = *r;
+        each_tri(draw.vertex_index_stream.data(), draw.vertex_index_stream.size(), tree.use_strips,
+                 [&](const Tri& t) { s.add(t); });
+      }
+    }
+    if (!s.tris.empty()) {
+      s.build(mix);
+      count.from += s.tris.size();
+      for (auto& draw : tree.instanced_wind_draws) {
+        if (!find(config.wind, texture(draw.tree_tex_id))) {
+          continue;
+        }
+        std::vector<u32> out;
+        size_t at = 0;
+        draw.num_triangles = 0;
+        for (auto& g : draw.instance_groups) {
+          const size_t start = out.size();
+          draw.num_triangles +=
+              s.emit(&draw.vertex_index_stream[at], g.num, tree.use_strips, mix, out);
+          at += g.num;
+          g.num = out.size() - start;
+        }
+        count.to += draw.num_triangles;
+        draw.vertex_index_stream = std::move(out);
+      }
+      count.verts += tree.unpacked.vertices.size() - before;
+    }
+    blend.settle(tree.unpacked.vertices);
+    count.coarse = std::max(count.coarse, blend.spread);
+  }
+
+  if (!config.tfrag.empty()) {
+    for (auto& tree : level.tfrag_trees[0]) {
+      Blend blend{tree.colors, {}};
+      round_strips(
+          tree.draws, tree.unpacked.indices, tree.unpacked.vertices, blend, tree.use_strips,
+          [&](size_t d, const tfrag3::StripDraw::VisGroup&, std::string* key, bool* own) {
+            const Rule* r = find(config.tfrag, texture(tree.draws[d].tree_tex_id));
+            *key = "tfrag";
+            *own = false;
+            return r;
+          },
+          count);
+      blend.settle(tree.unpacked.vertices);
+      count.coarse = std::max(count.coarse, blend.spread);
+    }
+  }
+
+  for (auto& tree : level.shrub_trees) {
+    std::map<u16, Surface> surfaces;
+    for (const auto& draw : tree.static_draws) {
+      const Rule* r = draw.proto_idx < tree.proto_names.size()
+                          ? find(config.protos, tree.proto_names[draw.proto_idx])
+                          : nullptr;
+      // (the vegetation's own copies are moved about later, by their vertices: left as they are)
+      if (r && draw.enh_tier == 0) {
+        auto& s = surfaces[draw.proto_idx];
+        s.rule = *r;
+        each_tri(&tree.indices[draw.first_index_index], draw.num_indices, true,
+                 [&](const Tri& t) { s.add(t); });
+      }
+    }
+    if (surfaces.empty()) {
+      continue;
+    }
+    ShrubMix mix{tree.unpacked.vertices};
+    const size_t before = tree.unpacked.vertices.size();
+    for (auto& [p, s] : surfaces) {
+      s.build(mix);
+      count.from += s.tris.size();
+    }
+    for (auto& draw : tree.static_draws) {
+      auto it = surfaces.find(draw.proto_idx);
+      if (it == surfaces.end() || draw.enh_tier != 0) {
+        continue;
+      }
+      std::vector<u32> out;
+      draw.num_triangles =
+          it->second.emit(&tree.indices[draw.first_index_index], draw.num_indices, true, mix, out);
+      count.to += draw.num_triangles;
+      draw.first_index_index = tree.indices.size();
+      draw.num_indices = out.size();
+      tree.indices.insert(tree.indices.end(), out.begin(), out.end());
+    }
+    count.verts += tree.unpacked.vertices.size() - before;
+  }
+
+  if (count.to) {
+    lg::info("[enhanced] rounded {}: {} triangles into {}, {} new vertices ({} MB), light within {}/255, {} ms",
+             name, count.from, count.to, count.verts, count.verts * 32 / 1048576, count.coarse,
+             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+                 .count());
+  }
+}

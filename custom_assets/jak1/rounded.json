@@ -1,0 +1,36 @@
+// the game's pieces drawn round (EnhancedRounded.h): [angle, n]: edges sharper than angle (degrees)
+// stay edges, each side split into n
+{
+  "protos": {
+    "palm-01": [70, 4], "palm-straight": [70, 4], "palm-tilt": [70, 4],
+    "palmplant-base": [70, 4], "palmplant-top": [70, 4],
+    "vil1-roofsupport": [65, 3], "vil1-hut-post": [65, 3], "vil1-inside-beam": [65, 3], "pegs": [65, 3],
+    "thick": [65, 3], "pole": [65, 3], "pole-nocol": [65, 3], "pole-long": [65, 3], "vil1-hutwallpole": [65, 3],
+    "vil1-pole-brace": [65, 3], "vil1-hut-roofcap": [65, 4], "vil1-planktie": [100, 3], "vil1-fishrope": [100, 3],
+    "vil1-barrel-01": [65, 4], "vil1-bucket-01": [65, 4], "vil1-stool-01": [65, 4], "vil1-cupsmall": [65, 4],
+    "vil1-shelfitems-01": [70, 3], "vil1-fountain-center": [65, 4], "vil1-fountain-stone": [65, 4],
+    "vil1-stonebase": [65, 4], "vil1-pillow-01": [90, 3], "vil1-pillow-02": [90, 3], "vil1-feedbag": [90, 3],
+    "vil1-sagemachine-bamboo": [65, 3], "vil1-sagemachine-ring": [65, 3], "bamboo": [100, 3],
+    "vil1-birdcage-02": [65, 3], "vil1-windmill-conductor": [65, 3], "vil1-picture-frame": [65, 2],
+    // plants
+    "exotic-plant-half": [80, 3], "leafy-plant": [80, 3], "plantflower": [80, 3],
+    // the huts and what's in them
+    "vil1-hut-beam-back": [65, 3], "vil1-hut-beam-front": [65, 3], "vil1-sagebeams": [65, 2],
+    "vil1-windowframe-large": [60, 2], "vil1-windowframe-large-cap": [60, 2], "vil1-windowframe-small": [60, 2],
+    "vil1-outdoor-light": [65, 3], "vil1-birdcage-01": [65, 3], "vil1-planterbox-01": [65, 3],
+    "vil1-windowplanter-01": [65, 2], "vil1-fireplace-01": [60, 2], "vil1-bench-01": [65, 3],
+    "vil1-trunk-01": [60, 2], "vil1-hammer-01": [65, 3], "vil1-chisel-01": [65, 3], "vil1-sharkjaws": [65, 2],
+    "vil1-fishingpole": [100, 3], "vil1-haybale-block": [90, 3], "vil1-bed-01": [65, 2], "vil1-curtain-01": [90, 2],
+    "vil1-nets-01": [90, 2], "vil1-sagemachine-joint": [65, 3], "vil1-sagemachine-joint45": [65, 3],
+    "vil1-binoculars-01": [60, 2], "fishermanboat": [60, 2],
+    // stones: the hard corners stay, the rest swells a little
+    "vil1-boulder-big": [55, 3], "vil1-boulder-small": [55, 3], "lil-bigrock-02": [55, 3], "lil-rock-06": [55, 3],
+    "sand-rocks": [55, 2]
+  },
+  "wind": {
+    "vil1-palmtree-trunk-01": [70, 4], "vil1-palmtree-beard": [70, 3], "vil1-palm-leaf-colorful": [70, 4]
+  },
+  "tfrag": {
+    "vil1-supportrope-01": [100, 4]
+  }
+}
