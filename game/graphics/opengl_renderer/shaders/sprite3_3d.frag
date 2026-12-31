@@ -5,7 +5,7 @@ out vec4 color;
 flat in vec4 fragment_color;
 in vec3 tex_coord;
 flat in uvec2 tex_info;
-flat in int enh_kind;      // Enhanced: 0 untouched, 1 smoke, 2 a blended flame, 3 an added flame
+flat in int enh_kind;      // Enhanced: 0 untouched, 1 smoke, 2 a blended flame, 3 an added flame, 4 a drop of water
 in vec2 enh_q;             // where in the sprite: -1..1 along the screen, not turning with it
 flat in vec4 enh_cen;      // the sprite's place in the noise; w: its size (game units)
 
@@ -86,7 +86,17 @@ void enhanced_sprite() {
 }
 
 void main() {
-  if (enh_kind != 0) {
+  if (enh_kind == 4) {
+    // a drop: a thin streak along the way it falls, brighter on its rim and at its lower end, instead
+    // of the round dot
+    vec2 q = tex_coord.xy * 2.0 - 1.0;
+    float w = 0.34 * (1.0 - 0.45 * q.y * q.y);
+    float d = length(vec2(q.x / w, q.y));
+    float body = 1.0 - smoothstep(0.55, 1.0, d);
+    float rim = smoothstep(0.15, 0.7, d);
+    color = fragment_color;
+    color.a *= body * (0.45 + 0.75 * rim);
+  } else if (enh_kind != 0) {
     enhanced_sprite();
   } else {
     vec4 T0 = texture(tex_T0, tex_coord.xy);

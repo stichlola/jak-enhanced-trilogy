@@ -760,6 +760,23 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
       }
     }
 
+    // Enhanced: Sandover's fountain, hundreds of round glowing dots: drawn as water, thin drops in the
+    // scene's light. Known by its place and its two pictures (sprite3_3d.vert, enh_is_water)
+    bool water_pictures = false;
+    if (g_game_version == GameVersion::Jak1) {
+      static std::unordered_map<u32, bool> water_tex;
+      auto it = water_tex.find(tbp);
+      if (it == water_tex.end()) {
+        std::string name = render_state->texture_pool->get_debug_texture_name_from_tbp(tbp);
+        const auto slash = name.rfind('/');
+        name = slash == std::string::npos ? name : name.substr(slash + 1);
+        it = water_tex.emplace(tbp, name == "middot" || name == "bigpuff2").first;
+      }
+      water_pictures = it->second;
+    }
+    glUniform1i(glGetUniformLocation(render_state->shaders[ShaderId::SPRITE3].id(), "enh_water"),
+                water_pictures ? 1 : 0);
+
     // Enhanced: Jak 1's eco (vents, clusters, the eco valves' sparks) has no glow sprites to light the
     // scene with: its additive particles of the eco pictures, the saturated ones (the same pictures
     // are also white dust and fire), recorded by place for the glow lights (EnhancedGlowLights.h)
@@ -787,6 +804,11 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
             continue;
           }
           const auto& sv = m_vertices_3d[v];
+          // (the fountain's drops are no eco: they lit the scene around them. enh_is_water's place)
+          if (water_pictures && std::hypot(sv.xyz_sx.x() / 4096.f + 105.4f,
+                                           sv.xyz_sx.z() / 4096.f - 73.2f) < 7.f) {
+            continue;
+          }
           g_enhanced_glow_sprites.add(sv.xyz_sx.data(), sv.rgba.data());
         }
       }

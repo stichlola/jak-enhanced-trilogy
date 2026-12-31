@@ -373,7 +373,7 @@ class EnhancedPost {
   // right after the mid/far ocean (drawn over the sky, with depth): where the depth is still the
   // same at the end of the frame, the far sea shows
   void capture_far_ocean(GLuint render_fbo, int w, int h);
-  void end_ocean(SharedRenderState* render_state);
+  void end_ocean(SharedRenderState* render_state, GLuint screen_vao = 0);
   // the light effects (Jak 3): the scene copied right before the sprite buckets (which = 0) and
   // right after them (1). Their difference is what the sprites, glows and generic shots added: the
   // composite keeps it out of the day's grade and adds it back after it, with a gain
@@ -559,6 +559,7 @@ class EnhancedPost {
   GLuint m_far_ocean_depth = 0;
   GLuint m_warp_depth = 0;  // (a renderbuffer)
   void ensure_ocean_buffers(int w, int h);
+  void draw_shallows(SharedRenderState* render_state, GLuint screen_vao);
   bool m_far_ocean_ready = false;
   int m_ocean_w = 0;
   int m_ocean_h = 0;

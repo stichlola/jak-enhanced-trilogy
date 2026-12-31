@@ -109,6 +109,17 @@ int enh_kind_of(vec4 col) {
   return enh_fx_class == 3 && warm ? 3 : 0;
 }
 
+// Enhanced: Sandover's fountain (Sprite3.cpp says the pictures fit), known by its place
+uniform int enh_water;
+uniform float tune_fountain = 1.0;         // 0: the game's glowing dots
+uniform float tune_fountain_day = 0.3;     // how bright its drops are by day
+uniform float tune_fountain_night = 0.05;  // and by night
+uniform float tune_fountain_mist = 0.15;   // the mist, against the drops
+bool enh_is_water(vec3 at) {
+  return enh_water != 0 && tune_fountain > 0.0 &&
+         distance(at.xz, vec2(-105.4, 73.2) * 4096.0) < 7.0 * 4096.0;
+}
+
 void main() {
   enh_kind = 0;
   enh_q = vec2(0.0);
@@ -332,6 +343,15 @@ void main() {
     fragment_color.rgb *= shade;
   }
 
+  if (rendermode != 2u && enh_is_water(xyz_sx.xyz)) {
+    // (white water, a little blue, lit by the hour; the mist fainter than the drops)
+    bool mist = sx > 1.5 * 4096.0;
+    fragment_color.rgb = mix(fragment_color.rgb, vec3(0.44, 0.5, 0.53), 0.6);
+    fragment_color.a *= mix(tune_fountain_night, tune_fountain_day, clamp(enh_scene_light, 0.0, 1.0)) *
+                        (mist ? tune_fountain_mist : 1.0);
+    enh_kind = mist ? 0 : 4;
+    enh_q = xy_array[vert_id + (flags_matrix.x & 15u)].xy;
+  }
   fragment_color *= 2;
   fragment_color.w *= 2;
 

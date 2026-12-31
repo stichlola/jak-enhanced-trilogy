@@ -4940,7 +4940,8 @@ void composite_unused() {
                    (1.0 - shadow_strength * k_water_shade * wsh);
         foam_col = max(foam_col, wc * 1.08);
       }
-      wc = mix(wc, foam_col, foam * 0.55);
+      // (Jak 1: enh_shallows draws the edge's foam; this one lay white over the whole shallows)
+      wc = mix(wc, foam_col, foam * (water_unify < 0.5 ? 0.12 : 0.55));
     }
     // a rough sea: greyer under the storm, whitecaps breaking on the crests
     if (sea_state > 0.5) {
@@ -4964,7 +4965,12 @@ void composite_unused() {
     // the dry ground nearby, darkened as the shore band below darkens it), no hard line where the
     // sand dips under the water
     float edge_w = w_old_shore ? 0.0 : 0.15;  // (a wider, softer wet edge)
-    if (!water_deep && seabed_d > 1e-7 && depth_m < 0.35 + edge_w && abs(tune_water_dbg - 31.0) > 0.5) {
+    // (Jak 1: the picture there is the sand itself, wet, enh_shallows: the water's reflection and
+    // foam fade into that. The ground's color guessed from taps ended in a grey band with hard sides)
+    if (!water_deep && seabed_d > 1e-7 && water_unify < 0.5) {
+      wc = mix(texture(tex_T0, uv).rgb, wc,
+               smoothstep(0.0, 0.4, depth_real + 0.04 * sin(t * 1.1 + gnoise(world * 0.25) * 6.0)));
+    } else if (!water_deep && seabed_d > 1e-7 && depth_m < 0.35 + edge_w && abs(tune_water_dbg - 31.0) > 0.5) {
       float r_uv = clamp(0.8 * 4096.0 * abs(proj.w) * 0.5 / max(z, 1.0), 2.0 * texel.y, 0.06);
       vec3 shore_sum = vec3(0.0);
       float shore_n = 0.0;
@@ -5098,9 +5104,14 @@ void composite_unused() {
     // the shore: the ground just above the water is wet, darker and a little glossy, its line
     // ragged and breathing with the water (the sea's runs up and down with the waves and leaves
     // a thin line of foam). The water's height: from any water seen within a meter or two.
+    // (Jak 1: its sea lies at height 0 everywhere, so by the height alone, and the sand wet less high
+    // up. On its flat beaches the band still had color where the search ended, and each tap met the
+    // wavy near ocean at another height: hard edges in steps along the shore. tune_water_dbg 90: as
+    // before)
+    bool wide_shore = water_unify < 0.5 && abs(tune_water_dbg - 90.0) > 0.5;
     float r_uv = clamp(1.8 * 4096.0 * abs(proj.w) * 0.5 / z, 3.0 * texel.y, 0.1);
-    float above_water = 1e9;
-    for (int i = 0; i < 12; i++) {
+    float above_water = wide_shore ? max((dot(up_view, p) + cam_pos.y) / 4096.0, -0.04) : 1e9;
+    for (int i = 0; i < 12 && !wide_shore; i++) {
       float a = float(i) * 1.0472 + (i >= 6 ? 0.5236 : 0.0);
       vec2 tuv = uv + vec2(cos(a) * texel.x / texel.y, sin(a)) * r_uv * (i >= 6 ? 1.0 : 0.45);
       float twd = textureLod(tex_T5, vec3(tuv, 1.0), 0.0).r;
@@ -5119,7 +5130,7 @@ void composite_unused() {
                         : 0.05 + 0.07 * (0.5 + 0.5 * sin(t * 1.1 + gnoise(wxz * 0.25) * 6.0));
       float hw = max(above_water - lap, 0.0);
       // how high the sand stays wet (the sea's higher, where the waves have been), ragged
-      float reach = (still ? 0.22 : 0.55) * (0.65 + 0.7 * (gnoise(wxz * 1.6) * 0.5 + 0.5));
+      float reach = (still ? 0.22 : wide_shore ? 0.3 : 0.55) * (0.65 + 0.7 * (gnoise(wxz * 1.6) * 0.5 + 0.5));
       float wet = 1.0 - smoothstep(0.0, reach, hw);
       wet *= wet;
       c = mix(c, c * vec3(0.6, 0.6, 0.62), wet * 0.9);

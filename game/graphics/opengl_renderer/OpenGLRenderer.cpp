@@ -1561,7 +1561,7 @@ void OpenGLRenderer::dispatch_buckets_jak1(DmaFollower dma,
     }
     renderer->render(dma, &m_render_state, bucket_prof);
     if (ocean) {
-      m_enhanced_post->end_ocean(&m_render_state);
+      m_enhanced_post->end_ocean(&m_render_state, screen_vao);
     }
     if (bucket_id == (int)jak1::BucketId::OCEAN_MID_AND_FAR && m_enhanced_post) {
       m_enhanced_post->capture_far_ocean(m_render_state.render_fb, m_render_state.render_fb_w,

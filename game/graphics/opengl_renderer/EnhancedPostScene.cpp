@@ -5195,7 +5195,8 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
     m_last_proj = composite_proj;
     static int debug_counter = 0;
     ENH_CPU_SPLIT("b2073");
-    if (m_settings.ssao_debug && (debug_counter++ % 300) == 0) {
+    static const EnhancedTune t_list("lights.list", 0.f);  // (the lights in use, every 300 frames)
+    if ((m_settings.ssao_debug || t_list > 0.f) && (debug_counter++ % 300) == 0) {
       lg::info("[enhanced] lights: {} glows, {} lamps, {} used", g_enhanced_lights.count, lamps, n);
       for (int i = 0; i < std::min(n, 6); i++) {
         const auto& c = candidates[i];

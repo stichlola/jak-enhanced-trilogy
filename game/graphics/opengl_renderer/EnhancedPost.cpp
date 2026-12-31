@@ -1,4 +1,5 @@
 #include "EnhancedPost.h"
+#include "EnhancedSeabed.h"
 #include "EnhancedTune.h"
 
 #include <algorithm>
@@ -928,6 +929,12 @@ void EnhancedPost::begin_ocean(GLuint render_fbo,
   render_state->enhanced_ocean_depth_fbo = m_ocean_fbo[1];
 }
 
+// (tuning.json "water": {"shallows": 0}: the sea as the game draws it)
+static float shallows_tune() {
+  static const EnhancedTune t_on("water.shallows", 1.f);
+  return t_on;
+}
+
 void EnhancedPost::capture_far_ocean(GLuint render_fbo, int w, int h) {
   m_far_ocean_ready = false;
   if (!m_settings.enabled || !m_settings.water_reflections) {
@@ -940,6 +947,96 @@ void EnhancedPost::capture_far_ocean(GLuint render_fbo, int w, int h) {
                     GL_NEAREST);
   glBindFramebuffer(GL_FRAMEBUFFER, render_fbo);
   m_far_ocean_ready = true;
+  if (g_game_version == GameVersion::Jak1 && shallows_tune() > 0.f) {
+    enhanced_seabed_start(w, h);
+  }
+}
+
+// The sea bed seen through the shallows, over the game's sea as drawn (EnhancedSeabed.h): by the depth
+// of the water alone, so the near ocean's cells and the mid ocean around them look the same
+void EnhancedPost::draw_shallows(SharedRenderState* render_state, GLuint screen_vao) {
+  auto& bed = g_enhanced_seabed;
+  const bool wanted = bed.active && bed.drawn && m_far_ocean_ready;
+  bed.active = false;
+  const auto& sh = render_state->shaders[ShaderId::ENH_SHALLOWS];
+  if (!wanted || !sh.okay()) {
+    return;
+  }
+  const auto& cam = g_enhanced_camera;
+  GLint act = 0, program = 0, vao = 0, old[4] = {}, func = GL_GEQUAL;
+  GLint src_rgb, dst_rgb, src_a, dst_a, eq_rgb, eq_a;
+  glGetIntegerv(GL_ACTIVE_TEXTURE, &act);
+  glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+  glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+  glGetIntegerv(GL_DEPTH_FUNC, &func);
+  glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
+  glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
+  glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_a);
+  glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_a);
+  glGetIntegerv(GL_BLEND_EQUATION_RGB, &eq_rgb);
+  glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &eq_a);
+  const GLboolean depth_test = glIsEnabled(GL_DEPTH_TEST), blend = glIsEnabled(GL_BLEND);
+  GLboolean depth_mask = GL_TRUE;
+  glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask);
+  const GLuint tex[4] = {bed.color, bed.depth, m_far_ocean_depth, m_ocean_array};
+  sh.activate();
+  const GLuint id = sh.id();
+  static const char* kNames[4] = {"bed_color", "bed_depth", "far_depth", "near_depth"};
+  for (int i = 0; i < 4; i++) {
+    const GLenum target = i == 3 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+    glActiveTexture(GL_TEXTURE0 + i);
+    glGetIntegerv(i == 3 ? GL_TEXTURE_BINDING_2D_ARRAY : GL_TEXTURE_BINDING_2D, &old[i]);
+    glBindTexture(target, tex[i]);
+    glUniform1i(glGetUniformLocation(id, kNames[i]), i);
+  }
+  glUniform4f(glGetUniformLocation(id, "proj"), cam.depth_a, cam.depth_b, cam.fx,
+              cam.fy * enh_post::scissor_height_scale());
+  glUniform3f(glGetUniformLocation(id, "right_view"), cam.rot[0][0], cam.rot[0][1], cam.rot[0][2]);
+  glUniform3f(glGetUniformLocation(id, "up_view"), cam.rot[1][0], cam.rot[1][1], cam.rot[1][2]);
+  glUniform3f(glGetUniformLocation(id, "fwd_view"), cam.rot[2][0], cam.rot[2][1], cam.rot[2][2]);
+  glUniform3f(glGetUniformLocation(id, "cam_pos"), cam.trans[0], cam.trans[1], cam.trans[2]);
+  glUniform1f(glGetUniformLocation(id, "seconds"), (float)m_time);
+  glUniform1f(glGetUniformLocation(id, "night"), m_night);
+  glBindVertexArray(screen_vao);
+  glUniform1i(glGetUniformLocation(id, "fill_pass"), 0);
+  glDisable(GL_DEPTH_TEST);
+  glDepthMask(GL_FALSE);
+  glEnable(GL_BLEND);
+  glBlendEquation(GL_FUNC_ADD);
+  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  // then the sea's surface in the ocean's own depth, so the composite's water (reflections, caustics)
+  // ends at the same edge
+  static const EnhancedTune t_fill("water.shallows_fill", 1.f);
+  if (t_fill > 0.f) {
+    GLint fbo = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ocean_fbo[1]);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, m_black_array);  // (unit 3: not the one drawn into)
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    for (int pass = 1; pass <= 2; pass++) {
+      // (1 only in front of what's there, 2 over a wave of the near ocean's: behind it)
+      glDepthFunc(pass == 1 ? GL_GREATER : GL_LESS);
+      glUniform1i(glGetUniformLocation(id, "fill_pass"), pass);
+      glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+  }
+  glBindVertexArray(vao);
+  for (int i = 0; i < 4; i++) {
+    glActiveTexture(GL_TEXTURE0 + i);
+    glBindTexture(i == 3 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D, old[i]);
+  }
+  glActiveTexture(act);
+  glUseProgram(program);
+  glBlendEquationSeparate(eq_rgb, eq_a);
+  glBlendFuncSeparate(src_rgb, dst_rgb, src_a, dst_a);
+  (blend ? glEnable : glDisable)(GL_BLEND);
+  (depth_test ? glEnable : glDisable)(GL_DEPTH_TEST);
+  glDepthFunc(func);
+  glDepthMask(depth_mask);
 }
 
 // The game's sky as it drew it (sky bucket, far ocean), before the levels: what the levels drew
@@ -1201,12 +1298,15 @@ void EnhancedPost::ensure_ocean_buffers(int w, int h) {
   }
 }
 
-void EnhancedPost::end_ocean(SharedRenderState* render_state) {
+void EnhancedPost::end_ocean(SharedRenderState* render_state, GLuint screen_vao) {
   if (!render_state->enhanced_ocean_depth_fbo) {
     return;
   }
   render_state->enhanced_ocean_depth_fbo = 0;
   m_ocean_ready = true;
+  if (screen_vao) {
+    draw_shallows(render_state, screen_vao);
+  }
 }
 
 // A warm glow this frame: merged with the one seen at the same spot (a flame is often several

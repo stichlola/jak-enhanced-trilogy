@@ -104,6 +104,7 @@ set(RUNTIME_SOURCE
         graphics/opengl_renderer/EnhancedPostLight.cpp
         graphics/opengl_renderer/EnhancedPostMenu.cpp
         graphics/opengl_renderer/EnhancedPostPasses.cpp
+        graphics/opengl_renderer/EnhancedSeabed.cpp
         graphics/opengl_renderer/EnhancedPostScene.cpp
         graphics/opengl_renderer/EnhancedGlowLights.cpp
         graphics/opengl_renderer/loader/EnhancedMapTextures.cpp

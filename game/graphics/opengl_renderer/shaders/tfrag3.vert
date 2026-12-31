@@ -14,6 +14,10 @@ uniform float fog_min;
 uniform float fog_max;
 uniform sampler1D tex_T10; // note, sampled in the vertex shader on purpose.
 uniform int decal;
+// Enhanced: the sea bed's own draw keeps only what's under this height (EnhancedSeabed.h; no effect
+// while GL_CLIP_DISTANCE0 is off)
+uniform float enh_clip_top = 0.0;
+out float gl_ClipDistance[1];
 // Enhanced: the static TIE trees in the wind (EnhancedTieWind.h): x = seconds, y = the wind now
 // (EnhancedWind::now, 0 = still). The weight is in the vertices, so tfrag (all 0) never moves
 uniform vec4 enh_tie_wind;
@@ -93,6 +97,8 @@ void main() {
                     sin(t * 5.3 - wp.x * 1.4 + wp.y * 1.6)) * f;
     }
   }
+
+  gl_ClipDistance[0] = enh_clip_top - world.y;
 
   // Step 3, the camera transform
   vec3 vert = world - cam_trans.xyz;

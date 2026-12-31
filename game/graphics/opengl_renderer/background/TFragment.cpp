@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "game/graphics/opengl_renderer/EnhancedSeabed.h"
 #include "game/graphics/enhanced_state.h"
 #include "game/graphics/opengl_renderer/EnhancedPost.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedGrass.h"
@@ -570,6 +571,35 @@ void TFragment::render_tree(int geom,
       default:
         ASSERT(false);
     }
+  }
+
+  // Enhanced: the ground under the sea once more, for the shallows (EnhancedSeabed.h)
+  const GLuint bed_program = render_state->shaders[ShaderId::TFRAG3].id();
+  if (tree.kind == tfrag3::TFragmentTreeKind::NORMAL && enhanced_seabed_begin(bed_program)) {
+    for (size_t draw_idx = 0; draw_idx < tree.draws->size(); draw_idx++) {
+      const auto& draw = tree.draws->operator[](draw_idx);
+      const auto& multi = m_cache.multidraw_offset_per_stripdraw[draw_idx];
+      const auto& single = m_cache.draw_idx_temp[draw_idx];
+      if (draw.tree_tex_id < 0 || (render_state->no_multidraw ? single.second : multi.second) == 0) {
+        continue;
+      }
+      glBindTexture(GL_TEXTURE_2D, m_textures->at(draw.tree_tex_id));
+      setup_tfrag_shader(render_state, draw.mode, ShaderId::TFRAG3);
+      glUniform1i(m_uniforms.decal, draw.mode.get_decal() ? 1 : 0);
+      enhanced_set_material(render_state, ShaderId::TFRAG3, m_materials, draw.tree_tex_id, draw.mode,
+                            m_pbr, m_detail);
+      glDisable(GL_BLEND);
+      prof.add_draw_call();
+      if (render_state->no_multidraw) {
+        glDrawElements(tree.draw_mode, single.second, GL_UNSIGNED_INT,
+                       (void*)(single.first * sizeof(u32)));
+      } else {
+        glMultiDrawElements(tree.draw_mode, &m_cache.multidraw_count_buffer[multi.first],
+                            GL_UNSIGNED_INT, &m_cache.multidraw_index_offset_buffer[multi.first],
+                            multi.second);
+      }
+    }
+    enhanced_seabed_end(bed_program);
   }
   glBindVertexArray(0);
 }
