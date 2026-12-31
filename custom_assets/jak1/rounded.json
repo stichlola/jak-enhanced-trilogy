@@ -30,7 +30,9 @@
   // Sandover's palms: the leaf cards as modeled leaves, bent over them
   "leaves": {"vil1-palm-leaf-colorful": "vil1_palm_leaf.glb"},
   // pieces drawn with models of ours, made in their own space (scripts/enhanced/sandover_logs.py)
-  "models": {"vil1-hut-beam-front": "vil1_log_front.glb", "vil1-hut-beam-back": "vil1_log_back.glb",
+  "models": {"vil1-hut-beam-front": "vil1_log_front.glb", "vil1-hut-beam-back": "vil1_log_back.glb", "vil1-rooftile-1": "vil1_tile.glb",
+    // (tfrag+: over the game's, which stay)
+    "tfrag+:vil-under-roof": "vil1_shingles.glb",
     "tfrag:vil-plankwood-onwalls": "vil1_logs.glb",
     // (only the triangles in these balls: x, y, z, radius in meters)
     "tfrag:vil-hut-wood-01": ["vil1_posts.glb", [-111.5, 26.4, 212.7, 10.8], [-116, 26.4, 197.7, 10.8]],
@@ -39,7 +41,7 @@
   // (a number: meters a repeat, laid flat over the ground)
   "textures": {
     "vil-beach-01": ["vil1_sand", 4.5], "vil-beach-01path": ["vil1_sand", 4.5],
-    "vil-hut-wood-01endcap": ["vil1_log_end"],
+    "vil-hut-wood-01endcap": ["vil1_log_end"], "vil-hut-roof-tile-01": ["vil1_tile"],
     "vil-wallplaster": ["vil1_plaster", "vil1_plaster_fallen", "vil1_plaster_fallen2"]
   },
   "wind": {

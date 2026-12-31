@@ -1317,7 +1317,7 @@ void model_pieces(tfrag3::Level& level, tfrag3::TieTree& tree, Blend& blend, con
  * The same for the ground's pieces ("tfrag:<texture>" in models): every triangle with that texture out, a
  * model of them all in, made in the level's own space (meters). Each of its triangles is culled with the
  * game's piece it is nearest to. With balls ([file, [x, y, z, radius], ...], meters): only the triangles
- * that lie in one of them.
+ * that lie in one of them. "tfrag+:<texture>": the game's stay, the model is put over them.
  */
 void model_ground(tfrag3::Level& level, tfrag3::TfragTree& tree, Blend& blend, const Config& config) {
   auto& verts = tree.unpacked.vertices;
@@ -1327,10 +1327,11 @@ void model_ground(tfrag3::Level& level, tfrag3::TfragTree& tree, Blend& blend, c
   };
   TieMix mix{verts, blend, false};
   for (const auto& [key, file] : config.models) {
-    if (key.rfind("tfrag:", 0) != 0) {
+    const bool over = key.rfind("tfrag+:", 0) == 0;
+    if (!over && key.rfind("tfrag:", 0) != 0) {
       continue;
     }
-    const std::string old_name = key.substr(6);
+    const std::string old_name = key.substr(over ? 7 : 6);
     const auto balls = config.models_at.find(key);
     auto goes = [&](const Vec3& a, const Vec3& b, const Vec3& c) {
       if (balls == config.models_at.end()) {
@@ -1376,6 +1377,21 @@ void model_ground(tfrag3::Level& level, tfrag3::TfragTree& tree, Blend& blend, c
     if (olds.empty() || !load_piece(file, model)) {
       continue;
     }
+    // the old triangles near each cell of the level, to look for the nearest there first
+    constexpr float kCell = 3 * 4096.f;
+    auto cell = [&](float v) { return (int)std::floor(v / kCell); };
+    std::map<std::array<int, 3>, std::vector<const Old*>> cells;
+    std::vector<const Old*> all;
+    for (const auto& o : olds) {
+      all.push_back(&o);
+      for (int x = cell(o.lo[0] - 4096.f); x <= cell(o.hi[0] + 4096.f); x++) {
+        for (int y = cell(o.lo[1] - 4096.f); y <= cell(o.hi[1] + 4096.f); y++) {
+          for (int z = cell(o.lo[2] - 4096.f); z <= cell(o.hi[2] + 4096.f); z++) {
+            cells[{x, y, z}].push_back(&o);
+          }
+        }
+      }
+    }
     const size_t before = verts.size(), had_draws = tree.draws.size();
     size_t tris = 0;
     const int per_tri = tree.use_strips ? 4 : 3;
@@ -1393,7 +1409,9 @@ void model_ground(tfrag3::Level& level, tfrag3::TfragTree& tree, Blend& blend, c
         const Vec3 p = part.pos[i];
         float best = 1e30f;
         std::array<float, 3> w{1, 0, 0};
-        for (const auto& o : olds) {
+        const auto near_by = cells.find({cell(p[0]), cell(p[1]), cell(p[2])});
+        for (const Old* old : near_by != cells.end() ? near_by->second : all) {
+          const Old& o = *old;
           float box = 0;
           for (int k = 0; k < 3; k++) {
             const float out = std::max({o.lo[k] - p[k], p[k] - o.hi[k], 0.f});
@@ -1447,7 +1465,7 @@ void model_ground(tfrag3::Level& level, tfrag3::TfragTree& tree, Blend& blend, c
       }
     }
     // (the game's own: their draws written again without them, the old indices left unused)
-    for (size_t d = 0; d < had_draws; d++) {
+    for (size_t d = 0; d < had_draws && !over; d++) {
       auto& draw = tree.draws[d];
       if (texture(draw.tree_tex_id) != old_name) {
         continue;
@@ -1875,11 +1893,13 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
   if (!config.tfrag.empty() || !config.models.empty()) {
     for (auto& tree : level.tfrag_trees[0]) {
       Blend blend{tree.colors, {}};
+      const size_t game_draws = tree.draws.size();  // (our models' come after: round already)
       model_ground(level, tree, blend, config);
       round_strips(
           tree.draws, tree.unpacked.indices, tree.unpacked.vertices, blend, tree.use_strips,
           [&](size_t d, const tfrag3::StripDraw::VisGroup&, std::string* key, bool* own) {
-            const Rule* r = find(config.tfrag, texture(tree.draws[d].tree_tex_id));
+            const Rule* r =
+                d < game_draws ? find(config.tfrag, texture(tree.draws[d].tree_tex_id)) : nullptr;
             *key = "tfrag";
             *own = false;
             return r;
