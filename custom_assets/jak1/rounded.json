@@ -24,7 +24,6 @@
     "vil1-nets-01": [90, 2], "vil1-sagemachine-joint": [65, 3], "vil1-sagemachine-joint45": [65, 3],
     "vil1-binoculars-01": [60, 2], "fishermanboat": [60, 2],
     // stones: the hard corners stay, the rest swells a little
-    "vil1-boulder-big": [55, 3], "vil1-boulder-small": [55, 3], "lil-bigrock-02": [55, 3], "lil-rock-06": [55, 3],
     "sand-rocks": [55, 2]
   },
   // Sandover's palms: the leaf cards as modeled leaves, bent over them

@@ -2,8 +2,4 @@
 // Sandover's rocks, made after the game's own shapes. Their color is the game's rock texture, laid
 // over them (shrub.frag's enh_rock): the models' own pictures only give the cracks and hollows
 {
-  "lil-bigrock-02": ["vil1_bigrock.glb"],
-  "lil-rock-06": ["vil1_rock.glb"],
-  "vil1-boulder-big": ["vil1_boulder_big.glb"],
-  "vil1-boulder-small": ["vil1_boulder_small.glb"]
 }
