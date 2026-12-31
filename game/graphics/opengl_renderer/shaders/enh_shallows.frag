@@ -19,8 +19,8 @@ uniform float night;
 uniform int fill_pass;  // 1, 2: only the depth of the sea's surface put right, see main
 
 uniform float tune_shallow_clear = 2.2;  // m: the bed's share falls to a third at this depth
-uniform float tune_shallow_wave = 0.10;  // m: how far the edge wanders in and out (off the triangles)
-uniform float tune_shallow_foam = 0.55;  // the foam at the edge
+uniform float tune_shallow_wave = 0.13;  // m: how far the edge wanders in and out (off the triangles)
+uniform float tune_shallow_foam = 0.8;  // the foam at the edge
 uniform vec3 tune_shallow_tint = vec3(0.42, 1.04, 1.06);  // the bed under a meter or more of water
 uniform float tune_shallow_dbg = 0.0;    // 1: the water's depth, 2: where it's the near ocean
 
@@ -44,10 +44,11 @@ vec3 view_pos(float d) {
 }
 
 // where the sea stands now, m: level (0), coming and going with small waves. The edge is where the sand
-// crosses this, so it follows neither the near ocean's cells nor its waves' big triangles
+// crosses this (enh_composite's shore_level is the same, for the sand it wets), so it follows neither the near ocean's cells nor its waves' big triangles
 float sea_level(vec2 at) {
-  float wave = noise(at * 0.45 + seconds * 0.12) * 0.6 + noise(at * 1.7 - seconds * 0.2) * 0.4;
-  return tune_shallow_wave * ((wave - 0.5) * 1.4 + 0.35 * sin(seconds * 0.7 + at.x * 0.3 + at.y * 0.2));
+  float wave = noise(at * 0.28 + seconds * 0.05) * 0.55 + noise(at * 0.8 - seconds * 0.09) * 0.3 +
+               noise(at * 2.1 + seconds * 0.12) * 0.15;
+  return tune_shallow_wave * ((wave - 0.5) * 2.2 + 0.4 * sin(seconds * 0.7 + noise(at * 0.12) * 9.0));
 }
 
 void main() {
@@ -111,14 +112,24 @@ void main() {
   // turquoise it turned green)
   float under = 1.0 - exp(-way / 0.6);
   float l = dot(c, vec3(0.3, 0.59, 0.11));
-  float wet = 1.0 - smoothstep(0.0, 0.3, ground - 0.085);
-  wet *= step(0.0, depth);  // (above the edge the composite wets it)
-  c = mix(c * mix(vec3(1.0), vec3(0.64, 0.64, 0.66), wet * wet), l * tune_shallow_tint, under);
-  // a thin torn line of foam where the water ends, and a fainter one behind it
-  float lace = smoothstep(0.3, 0.7, noise(at * 5.0 + seconds * 0.15) * 0.6 + noise(at * 11.0 - seconds * 0.1) * 0.4);
-  float line = smoothstep(0.0, 0.025, d) * (1.0 - smoothstep(0.03, 0.11, d));
-  float second = smoothstep(0.17, 0.22, d) * (1.0 - smoothstep(0.23, 0.3, d)) * 0.45;
-  float foam = (line + second) * mix(0.35, 1.0, lace) * tune_shallow_foam * (1.0 - smoothstep(60.0, 160.0, dist));
+  float wet = step(0.0, depth);  // (above the edge the composite wets it)
+  c = mix(c * mix(vec3(1.0), vec3(0.76, 0.75, 0.76), wet), l * tune_shallow_tint, under);
+  // the foam: a thin sheet of lace torn open toward the deep, here wider, there gone, and a soft
+  // broken rim where the water ends. The lace: the ridges between cells, drifting
+  vec2 q = at + 0.45 * vec2(noise(at * 1.3 + seconds * 0.10), noise(at * 1.3 + 17.0 - seconds * 0.08));
+  float ridge = 1.0 - abs(2.0 * noise(q * 2.3 + seconds * 0.05) - 1.0);
+  float fine = 1.0 - abs(2.0 * noise(q * 6.1 - seconds * 0.07) - 1.0);
+  float web = ridge * 0.6 + fine * 0.4;
+  float reach = mix(0.05, 0.42, smoothstep(0.2, 0.8, noise(at * 0.4 + seconds * 0.06)));
+  float near = 1.0 - smoothstep(0.0, reach, d);
+  float cut = mix(0.98, 0.42, near);
+  // (its bubbles, up close; a milky film under it)
+  float bubbles = mix(1.0, 0.55 + 0.9 * noise(at * 26.0 + seconds * 0.2), 1.0 - smoothstep(6.0, 18.0, dist));
+  float sheet = smoothstep(cut, cut + 0.5, web) * bubbles * 0.62 + near * near * 0.16;
+  sheet *= smoothstep(0.0, 0.05, d);
+  float rim = smoothstep(0.0, 0.012, d) * (1.0 - smoothstep(0.015, 0.03 + 0.06 * noise(at * 0.9 + 5.0), d)) *
+              mix(0.08, 0.5, smoothstep(0.2, 0.8, noise(at * 1.9 - seconds * 0.06)));
+  float foam = max(sheet, rim) * tune_shallow_foam * (1.0 - smoothstep(60.0, 160.0, dist));
   c = mix(c, vec3(0.93, 0.97, 0.95) * mix(1.0, 0.25, night), foam);
   color = vec4(c, max(share, foam));
   if (tune_shallow_dbg > 1.5) {

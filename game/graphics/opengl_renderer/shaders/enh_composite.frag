@@ -1754,6 +1754,26 @@ vec4 probe_at(vec3 w, vec3 n) {
   return mix(r, vec4(0.0, 0.0, 0.0, 1.0), smoothstep(0.8, 1.0, max(e.x, e.z)));
 }
 
+// Jak 1's sea at its edge, m: enh_shallows' sea_level, the same numbers (and its noise)
+float shore_hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+
+float shore_noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(shore_hash(i), shore_hash(i + vec2(1, 0)), f.x),
+             mix(shore_hash(i + vec2(0, 1)), shore_hash(i + vec2(1, 1)), f.x), f.y);
+}
+
+float shore_level(vec2 at, float t) {
+  float wave = shore_noise(at * 0.28 + t * 0.05) * 0.55 + shore_noise(at * 0.8 - t * 0.09) * 0.3 +
+               shore_noise(at * 2.1 + t * 0.12) * 0.15;
+  return 0.13 * ((wave - 0.5) * 2.2 + 0.4 * sin(t * 0.7 + shore_noise(at * 0.12) * 9.0));
+}
+
 float hash1(vec2 q) {
   return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453);
 }
@@ -5110,7 +5130,7 @@ void composite_unused() {
     // before)
     bool wide_shore = water_unify < 0.5 && abs(tune_water_dbg - 90.0) > 0.5;
     float r_uv = clamp(1.8 * 4096.0 * abs(proj.w) * 0.5 / z, 3.0 * texel.y, 0.1);
-    float above_water = wide_shore ? max((dot(up_view, p) + cam_pos.y) / 4096.0, -0.04) : 1e9;
+    float above_water = wide_shore ? (dot(up_view, p) + cam_pos.y) / 4096.0 : 1e9;
     for (int i = 0; i < 12 && !wide_shore; i++) {
       float a = float(i) * 1.0472 + (i >= 6 ? 0.5236 : 0.0);
       vec2 tuv = uv + vec2(cos(a) * texel.x / texel.y, sin(a)) * r_uv * (i >= 6 ? 1.0 : 0.45);
@@ -5121,24 +5141,33 @@ void composite_unused() {
       }
     }
     if (abs(tune_water_dbg - 45.0) < 0.5 && above_water < 1e8) { c = vec3(0.0, 0.5, 0.0); }
-    if (above_water > -0.05 && above_water < 1.0) {
+    if (above_water > (wide_shore ? -0.3 : -0.05) && above_water < 1.0) {
       float t = haze.w;
       vec2 wxz = water_world;
       bool still = pond != 0 && abs((dot(up_view, p) + cam_pos.y) / 4096.0 - above_water - 9.0) > 0.4;
       // where the water reaches now (a pond: barely moves; the sea: runs up with the waves)
       float lap = still ? 0.01 + 0.01 * sin(t * 0.7 + gnoise(wxz * 0.5) * 5.0)
                         : 0.05 + 0.07 * (0.5 + 0.5 * sin(t * 1.1 + gnoise(wxz * 0.25) * 6.0));
+      if (wide_shore) {
+        lap = shore_level(wxz, t);  // (where enh_shallows ends the water)
+      }
       float hw = max(above_water - lap, 0.0);
       // how high the sand stays wet (the sea's higher, where the waves have been), ragged
       float reach = (still ? 0.22 : wide_shore ? 0.3 : 0.55) * (0.65 + 0.7 * (gnoise(wxz * 1.6) * 0.5 + 0.5));
       float wet = 1.0 - smoothstep(0.0, reach, hw);
-      wet *= wet;
-      c = mix(c, c * vec3(0.6, 0.6, 0.62), wet * 0.9);
+      if (wide_shore) {
+        // (as dark at the edge as the sand under the water, drying out softly, no band of its own)
+        c *= mix(vec3(1.0), vec3(0.76, 0.75, 0.76), wet);
+      } else {
+        wet *= wet;
+        c = mix(c, c * vec3(0.6, 0.6, 0.62), wet * 0.9);
+      }
       // just where the water drew back: a glossy film with the sky in it
       float film = 1.0 - smoothstep(0.0, still ? 0.03 : 0.06, hw);
       c += night_dim(fog_color) * film * 0.07;
       // the sea's runup leaves a thin, broken line of foam
-      if (!still) {
+      // (Jak 1: enh_shallows' foam ends there already; this one lay a second white line on the sand)
+      if (!still && !wide_shore) {
         float lace = smoothstep(0.1, 0.6, gnoise(wxz * 3.1 + vec2(t * 0.2, 0.0)) * 0.5 + 0.5);
         float line = exp(-sq((above_water - lap) / 0.02)) * lace;
         c = mix(c, vec3(0.9, 0.92, 0.9) * (0.35 + 0.65 * clamp(sky_sun.w * 2.5, 0.0, 1.0)), line * 0.5);
