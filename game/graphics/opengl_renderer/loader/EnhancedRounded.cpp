@@ -1415,8 +1415,8 @@ std::set<u16> model_shrubs(tfrag3::Level& level, tfrag3::ShrubTree& tree, const 
           const Vec3 wn = unit(ax * (n.x() / ax.dot(ax)) + ay * (n.y() / ay.dot(ay)) + az * (n.z() / az.dot(az)));
           const auto [t, w] = nearest_of(tris, q, wn, [&](u32 k) { return Vec3(verts[k].x, verts[k].y, verts[k].z); });
           const u32 id = ShrubMix{verts}.add(t, w, q, wn);
-          verts[id].s = part.uv[i][0];
-          verts[id].t = part.uv[i][1];
+          verts[id].s = part.uv[i][0] * 4096.f;  // (shrub.vert's unit)
+          verts[id].t = part.uv[i][1] * 4096.f;
           verts[id].pad0 = TieMix::pack(wn, 0);
         }
         for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {

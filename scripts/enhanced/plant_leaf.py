@@ -23,5 +23,5 @@ out *= 1 + .75 * (np.clip(row.mean() / np.maximum(row, 1), .7, 1.8) - 1)
 rim = np.clip((np.arange(W) / W - .965) / .02, 0, 1)[None, :, None]
 out = out * (1 - rim * .6) + np.array([128, 168, 104.]) * rim * .6
 # (the level tints it blue-green)
-out *= np.array([1.45, 1.2, .72])
+out *= np.array([1.32, 1.15, .78])
 Image.fromarray(np.clip(out, 0, 255).astype("u1")).save("custom_assets/jak1/textures/vil1_plantleaf.jpg", quality=93)

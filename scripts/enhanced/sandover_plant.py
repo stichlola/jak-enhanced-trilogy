@@ -59,16 +59,25 @@ def leaf(bm, uv, rib, rims, rows, cols, rnd):
         for c in (.3, .52, .72):
             if rnd.random() < .8:
                 cuts[int((c + rnd.uniform(-.07, .07)) * rows)] = rnd.uniform(.42, .68)
+        # the rim's teeth, uneven: each swells toward the tip, then drops back
+        teeth, r = [0.0] * (rows + 1), 1
+        while r < rows - 1:
+            n, deep = rnd.randint(2, 5), rnd.uniform(.02, .11)
+            for k in range(n):
+                if r + k < rows - 1:
+                    teeth[r + k] = deep * (1 - k / (n - 1))
+            r += n
         grid = []
         for r in range(rows + 1):
             t = r / rows
             w = outline(t)
-            tooth = 1 if r % 2 else 1 - rnd.uniform(.06, .15)
-            cut = cuts.get(r, 1)
+            tooth = 1 - teeth[r]
+            # (a split is a narrow wedge, not one deep tooth)
+            cut = min(cuts.get(r, 1), .5 + .5 * cuts.get(r - 1, 1))
             line = []
             for c in range(1, cols + 1):
                 s = c / cols
-                lean = (.6 / rows if r % 2 else -.1 / rows) * s ** 3 * (1 if 1 < r < rows - 2 else 0)
+                lean = .5 / rows * s ** 3 * (1 if 1 < r < rows - 2 else 0)
                 x = s * w * (1 + (tooth - 1) * s ** 4) * (1 - (1 - cut) * s ** 2)
                 b, e = curve(rib, t + lean), curve(rim, t + lean)
                 # out flat from the rib first, then up; its rim falls outward a little, with waves
@@ -105,12 +114,12 @@ rnd = random.Random(4)
 bm = bmesh.new()
 uv = bm.loops.layers.uv.new("UVMap")
 for rib, a, b in LEAVES:
-    leaf(bm, uv, [G(p) for p in rib], ([G(p) for p in a], [G(p) for p in b]), 44, 4, rnd)
+    leaf(bm, uv, [G(p) for p in rib], ([G(p) for p in a], [G(p) for p in b]), 72, 5, rnd)
 # (the small ones: the first leaf, smaller, turned to where there is none)
 for turn, size, lift in ((95, .55, .25), (178, .62, .1), (250, .5, .3), (318, .5, .15)):
     m = Matrix.Rotation(math.radians(turn), 4, "Z") @ Matrix.Rotation(-lift, 4, "X") @ Matrix.Scale(size, 4)
     rib, a, b = LEAVES[0]
-    leaf(bm, uv, [m @ G(p) for p in rib], ([m @ G(p) for p in a], [m @ G(p) for p in b]), 30, 3, rnd)
+    leaf(bm, uv, [m @ G(p) for p in rib], ([m @ G(p) for p in a], [m @ G(p) for p in b]), 44, 4, rnd)
 print(f"MESH vil1_plant: {sum(len(f.verts) - 2 for f in bm.faces)} tris (leaves are open sheets), more than two faces "
       f"{sum(len(e.link_faces) > 2 for e in bm.edges)}, zero-area {sum(f.calc_area() < 1e-7 for f in bm.faces)}, "
       f"loose {sum(not v.link_faces for v in bm.verts)}")
