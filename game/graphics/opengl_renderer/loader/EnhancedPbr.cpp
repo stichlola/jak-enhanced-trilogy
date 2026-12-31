@@ -67,12 +67,19 @@ std::vector<EnhPbrPixels> enhanced_pbr_read(const tfrag3::Level& level) {
   int found = 0, wrong = 0;
   for (size_t i = 0; i < level.textures.size(); i++) {
     const auto& tex = level.textures[i];
-    const auto it = g_index.find(tex.debug_tpage_name + "/" + tex.debug_name);
-    if (it == g_index.end()) {
-      continue;
+    fs::path file;
+    if (!tex.enh_picture.empty()) {  // (our own picture brings its own map)
+      file = file_util::get_jak_project_dir() / "custom_assets" / game_version_names[g_game_version] /
+             "textures" / (tex.enh_picture + "_nrm.png");
+    } else {
+      const auto it = g_index.find(tex.debug_tpage_name + "/" + tex.debug_name);
+      if (it == g_index.end()) {
+        continue;
+      }
+      file = g_maps_dir / (it->second + ".png");
     }
     int w = 0, h = 0, n = 0;
-    u8* px = stbi_load((g_maps_dir / (it->second + ".png")).string().c_str(), &w, &h, &n, 4);
+    u8* px = stbi_load(file.string().c_str(), &w, &h, &n, 4);
     if (!px) {
       continue;
     }

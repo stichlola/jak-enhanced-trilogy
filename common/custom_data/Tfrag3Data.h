@@ -318,6 +318,8 @@ struct Texture {
   std::string debug_name;
   std::string debug_tpage_name;
   bool load_to_pool = false;
+  // Jak Enhanced, not saved: our picture in its place (custom_assets/<game>/textures, EnhancedRounded.cpp)
+  std::string enh_picture;
   void serialize(Serializer& ser);
   void memory_usage(MemoryUsageTracker* tracker) const;
 };

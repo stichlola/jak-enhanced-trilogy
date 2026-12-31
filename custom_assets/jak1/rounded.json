@@ -29,10 +29,17 @@
   },
   // Sandover's palms: the leaf cards as modeled leaves, bent over them
   "leaves": {"vil1-palm-leaf-colorful": "vil1_palm_leaf.glb"},
+  // our pictures (custom_assets/jak1/textures) for the game's: the first everywhere, the others on a tile here and there
+  // (a number: meters a repeat, laid flat over the ground)
+  "textures": {
+    "vil-beach-01": ["vil1_sand", 4.5], "vil-beach-01path": ["vil1_sand", 4.5],
+    "vil-wallplaster": ["vil1_plaster", "vil1_plaster_fallen", "vil1_plaster_fallen2"]
+  },
   "wind": {
     "vil1-palmtree-trunk-01": [70, 4], "vil1-palmtree-beard": [70, 3], "vil1-palm-leaf-colorful": [70, 4]
   },
   "tfrag": {
-    "vil1-supportrope-01": [100, 4]
+    "vil1-supportrope-01": [100, 4],
+    "vil-beach-01": [80, 3], "vil-wallplaster": [40, 3]
   }
 }

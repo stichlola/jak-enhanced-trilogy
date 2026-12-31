@@ -6,6 +6,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -19,6 +20,7 @@
 #include "game/runtime.h"
 
 #include "third-party/json.hpp"
+#include "third-party/stb_image/stb_image.h"
 
 namespace {
 using Vec3 = math::Vector3f;
@@ -35,6 +37,12 @@ using Rules = std::unordered_map<std::string, Rule>;
 struct Config {
   Rules protos, wind, tfrag;
   std::unordered_map<std::string, std::string> leaves;  // texture -> model
+  // texture -> our pictures in its place: the first everywhere, the others on a few of its tiles
+  struct Pictures {
+    std::vector<std::string> files;
+    float world = 0;  // meters: laid flat over the ground, one repeat in so many (0: as the game's)
+  };
+  std::unordered_map<std::string, Pictures> textures;
 };
 
 Config load_config() {
@@ -61,6 +69,18 @@ Config load_config() {
     if (j.contains("leaves") && !(std::getenv("JAK_ENHANCED_LEAVES") && std::getenv("JAK_ENHANCED_LEAVES")[0] == '0')) {
       for (const auto& [name, v] : j.at("leaves").items()) {
         c.leaves[name] = v.get<std::string>();
+      }
+    }
+    if (j.contains("textures") &&
+        !(std::getenv("JAK_ENHANCED_TILES") && std::getenv("JAK_ENHANCED_TILES")[0] == '0')) {
+      for (const auto& [name, v] : j.at("textures").items()) {
+        for (const auto& e : v) {
+          if (e.is_number()) {
+            c.textures[name].world = e.get<float>();
+          } else {
+            c.textures[name].files.push_back(e.get<std::string>());
+          }
+        }
       }
     }
   } catch (const std::exception& e) {
@@ -1007,6 +1027,236 @@ void model_leaves(tfrag3::Level& level,
            copies, wind_leaves.size(), still_leaves.size(), verts.size() - before);
 }
 
+constexpr u32 kTileOneIn = 6;  // a texture's other pictures: on one in so many of its whole tiles
+
+bool load_picture(const std::string& file, tfrag3::Texture& tex) {
+  const auto path = file_util::get_jak_project_dir() / "custom_assets" /
+                    game_version_names[g_game_version] / "textures" / (file + ".jpg");
+  int w = 0, h = 0, n = 0;
+  u8* px = stbi_load(path.string().c_str(), &w, &h, &n, 4);
+  if (!px) {
+    lg::warn("[enhanced] textures: can't read {}", path.string());
+    return false;
+  }
+  tex.w = w;
+  tex.h = h;
+  tex.data.resize((size_t)w * h);
+  std::memcpy(tex.data.data(), px, tex.data.size() * 4);
+  for (u32& p : tex.data) {
+    p = (p & 0xffffffu) | 0x80000000u;  // (the game's opaque alpha)
+  }
+  stbi_image_free(px);
+  tex.enh_picture = file;
+  return true;
+}
+
+/*!
+ * Our pictures in place of the listed textures. The ones after the first go on whole tiles (a square of
+ * the texture's repeat) of the ground and walls picked by where they are, so that what they show (fallen
+ * plaster) isn't on every one: a tile's triangles are those joined to each other in the same square of
+ * the texture's coordinates.
+ */
+void swap_textures(tfrag3::Level& level, const Config& config) {
+  const size_t had = level.textures.size();
+  for (const auto& [name, pictures] : config.textures) {
+    const auto& files = pictures.files;
+    std::vector<s32> others;
+    std::vector<bool> ours(had, false);
+    bool any = false;
+    for (size_t i = 0; i < had; i++) {
+      if (level.textures[i].debug_name != name || files.empty() || !load_picture(files[0], level.textures[i])) {
+        continue;
+      }
+      ours[i] = any = true;
+      for (size_t f = 1; f < files.size() && others.size() + 1 < files.size(); f++) {
+        tfrag3::Texture t = level.textures[i];
+        t.load_to_pool = false;
+        if (load_picture(files[f], t)) {
+          others.push_back((s32)level.textures.size());
+          level.textures.push_back(std::move(t));
+        }
+      }
+    }
+    if (any && pictures.world > 0) {
+      // (the game turns and mirrors each of its tiles: their rims are seen as straight lines)
+      const float k = 1.f / (pictures.world * 4096.f);
+      size_t moved = 0;
+      for (auto& tree : level.tfrag_trees[0]) {
+        auto& verts = tree.unpacked.vertices;
+        std::unordered_map<u32, u32> copy;
+        for (auto& draw : tree.draws) {
+          if (draw.tree_tex_id < 0 || (size_t)draw.tree_tex_id >= had || !ours[draw.tree_tex_id]) {
+            continue;
+          }
+          size_t n = 0;
+          for (const auto& vis : draw.vis_groups) {
+            n += vis.num_inds;
+          }
+          for (size_t i = 0; i < n; i++) {
+            u32& v = tree.unpacked.indices[draw.unpacked.idx_of_first_idx_in_full_buffer + i];
+            if (v == UINT32_MAX) {
+              continue;
+            }
+            const auto [it, fresh] = copy.emplace(v, (u32)verts.size());
+            if (fresh) {
+              auto p = verts[v];
+              p.s = p.x * k;
+              p.t = p.z * k;
+              verts.push_back(p);
+            }
+            v = it->second;
+          }
+        }
+        moved += copy.size();
+      }
+      lg::info("[enhanced] textures {}: laid over the ground, {} vertices", name, moved);
+    }
+    if (!any || others.empty()) {
+      continue;
+    }
+    int tiles = 0, dressed = 0;
+    for (auto& tree : level.tfrag_trees[0]) {
+      auto& verts = tree.unpacked.vertices;
+      auto& indices = tree.unpacked.indices;
+      std::vector<Tri> tris;
+      std::map<Tri, int> id_of;
+      auto sorted = [](Tri t) {
+        std::sort(t.begin(), t.end());
+        return t;
+      };
+      auto each = [&](auto&& fn) {
+        const size_t draws = tree.draws.size();
+        for (size_t d = 0; d < draws; d++) {
+          const s32 id = tree.draws[d].tree_tex_id;
+          if (id >= 0 && (size_t)id < had && ours[id]) {
+            fn(d);
+          }
+        }
+      };
+      each([&](size_t d) {
+        size_t at = tree.draws[d].unpacked.idx_of_first_idx_in_full_buffer;
+        for (const auto& vis : tree.draws[d].vis_groups) {
+          each_tri(&indices[at], vis.num_inds, tree.use_strips, [&](const Tri& t) {
+            if (id_of.emplace(sorted(t), (int)tris.size()).second) {
+              tris.push_back(t);
+            }
+          });
+          at += vis.num_inds;
+        }
+      });
+      if (tris.empty()) {
+        continue;
+      }
+      // joined over a shared corner (place and texture square alike)
+      std::vector<int> up(tris.size());
+      auto root = [&](int i) {
+        while (up[i] != i) {
+          i = up[i] = up[up[i]];
+        }
+        return i;
+      };
+      std::vector<bool> whole(tris.size(), true);
+      std::map<std::array<int, 5>, int> corner;
+      for (size_t i = 0; i < tris.size(); i++) {
+        up[i] = (int)i;
+        float cs = 0, ct = 0;
+        for (u32 v : tris[i]) {
+          cs += verts[v].s / 3.f;
+          ct += verts[v].t / 3.f;
+        }
+        const int cell_s = (int)std::floor(cs), cell_t = (int)std::floor(ct);
+        for (u32 v : tris[i]) {
+          const auto& p = verts[v];
+          if (p.s < cell_s - 0.03f || p.s > cell_s + 1.03f || p.t < cell_t - 0.03f || p.t > cell_t + 1.03f) {
+            whole[i] = false;
+          }
+          const auto it = corner.emplace(std::array<int, 5>{(int)std::lround(p.x / 64.f), (int)std::lround(p.y / 64.f),
+                                                            (int)std::lround(p.z / 64.f), cell_s, cell_t},
+                                         (int)i).first;
+          up[root((int)i)] = root(it->second);
+        }
+      }
+      struct Tile {
+        double uv = 0, area = 0, x = 0, y = 0, z = 0;
+        bool whole = true;
+        int picture = -1;
+      };
+      std::map<int, Tile> tile;
+      for (size_t i = 0; i < tris.size(); i++) {
+        const auto &a = verts[tris[i][0]], &b = verts[tris[i][1]], &c = verts[tris[i][2]];
+        auto& t = tile[root((int)i)];
+        const double uv = std::abs((b.s - a.s) * (c.t - a.t) - (c.s - a.s) * (b.t - a.t)) * 0.5;
+        t.uv += uv;
+        t.area += Vec3(b.x - a.x, b.y - a.y, b.z - a.z).cross(Vec3(c.x - a.x, c.y - a.y, c.z - a.z)).length() * 0.5 /
+                  (4096. * 4096.);
+        t.x += uv * (a.x + b.x + c.x) / 3.;
+        t.y += uv * (a.y + b.y + c.y) / 3.;
+        t.z += uv * (a.z + b.z + c.z) / 3.;
+        t.whole = t.whole && whole[i];
+      }
+      for (auto& [r, t] : tile) {
+        tiles++;
+        if (!t.whole || t.uv < 0.9 || t.uv > 1.1 || t.area < 1.5) {
+          continue;
+        }
+        const u32 h = (u32)((int)std::lround(t.x / t.uv / 2048.) * 73856093) ^
+                      (u32)((int)std::lround(t.y / t.uv / 2048.) * 19349663) ^
+                      (u32)((int)std::lround(t.z / t.uv / 2048.) * 83492791);
+        const u32 m = (h ^ (h >> 13)) * 0x5bd1e995u, k = m ^ (m >> 15);
+        if (k % kTileOneIn == 0) {
+          t.picture = (int)((k / kTileOneIn) % others.size());
+          dressed++;
+        }
+      }
+      // those tiles' triangles out of their draws and into new ones
+      std::vector<tfrag3::StripDraw> made;
+      each([&](size_t d) {
+        std::vector<std::vector<u32>> rest(tree.draws[d].vis_groups.size());
+        std::vector<std::vector<std::vector<u32>>> take(others.size(), rest);
+        bool some = false;
+        size_t at = tree.draws[d].unpacked.idx_of_first_idx_in_full_buffer;
+        for (size_t g = 0; g < rest.size(); g++) {
+          const u32 num = tree.draws[d].vis_groups[g].num_inds;
+          each_tri(&indices[at], num, tree.use_strips, [&](const Tri& t) {
+            const int pic = tile.at(root(id_of.at(sorted(t)))).picture;
+            auto& out = pic < 0 ? rest[g] : take[pic][g];
+            some = some || pic >= 0;
+            out.insert(out.end(), t.begin(), t.end());
+            if (tree.use_strips) {
+              out.push_back(UINT32_MAX);
+            }
+          });
+          at += num;
+        }
+        if (!some) {
+          return;
+        }
+        auto put = [&](tfrag3::StripDraw& draw, const std::vector<std::vector<u32>>& groups) {
+          draw.unpacked.idx_of_first_idx_in_full_buffer = indices.size();
+          draw.num_triangles = 0;
+          for (size_t g = 0; g < groups.size(); g++) {
+            draw.vis_groups[g].num_inds = groups[g].size();
+            draw.vis_groups[g].num_tris = groups[g].size() / (tree.use_strips ? 4 : 3);
+            draw.num_triangles += draw.vis_groups[g].num_tris;
+            indices.insert(indices.end(), groups[g].begin(), groups[g].end());
+          }
+        };
+        for (size_t p = 0; p < others.size(); p++) {
+          tfrag3::StripDraw draw = tree.draws[d];
+          draw.tree_tex_id = others[p];
+          put(draw, take[p]);
+          if (draw.num_triangles) {
+            made.push_back(std::move(draw));
+          }
+        }
+        put(tree.draws[d], rest);
+      });
+      tree.draws.insert(tree.draws.end(), made.begin(), made.end());
+    }
+    lg::info("[enhanced] textures {}: {} tiles, {} with another picture", name, tiles, dressed);
+  }
+}
+
 struct Count {
   size_t from = 0, to = 0, verts = 0;
   int coarse = 0;  // the most two light colors made one differ
@@ -1095,6 +1345,7 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
   }
   const auto t0 = std::chrono::steady_clock::now();
   const Config config = load_config();
+  swap_textures(level, config);
   if (config.protos.empty() && config.wind.empty() && config.tfrag.empty() && config.leaves.empty()) {
     return;
   }
