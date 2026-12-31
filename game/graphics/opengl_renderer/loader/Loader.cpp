@@ -350,14 +350,15 @@ void Loader::loader_thread() {
         enhanced_tie_wind_weights(*result, lev);
       }
 
-      {
-        auto p = scoped_prof("enhanced-rounded");
-        enhanced_round_level(*result, lev);
-      }
-
+      // (before the rounding: a proto's vertices flagged as replaced hand that on to the rounded ones)
       {
         auto p = scoped_prof("enhanced-scenery");
         enhanced_prepare_scenery(*result, lev);
+      }
+
+      {
+        auto p = scoped_prof("enhanced-rounded");
+        enhanced_round_level(*result, lev);
       }
 
       {

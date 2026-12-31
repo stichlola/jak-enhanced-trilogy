@@ -20,6 +20,8 @@ uniform vec4 cam_trans;
 uniform mat4 pc_camera;
 uniform sampler1D tex_T10;
 uniform vec3 enh_base_rgb;  // the proto's own vertex color (baked light), averaged
+uniform vec3 enh_box_mid;   // the model's box, its own space (inst_c3.w >= 2: a rock lit by height)
+uniform vec3 enh_box_half;
 uniform vec2 enh_tip;       // the model's foot and height, its own space (wind and push sway the top)
 uniform float enh_wind;
 uniform float enh_time;
@@ -111,6 +113,13 @@ void main() {
   gl_Position = transformed;
 
   vec4 tod_color = texelFetch(tex_T10, int(inst_c0.w), 0);
+  if (inst_c3.w > 1.5) {
+    // (the copies are tumbled: the height is the world's, over the turned box's)
+    float mid = dot(vec3(turn[0].y, turn[1].y, turn[2].y), enh_box_mid) + inst_c3.y;
+    float reach = dot(abs(vec3(turn[0].y, turn[1].y, turn[2].y)), enh_box_half);
+    float at = (world.y - mid) / max(reach, 1.0) * 0.5 + 0.5;
+    tod_color = mix(tod_color, texelFetch(tex_T10, int(inst_c3.w - 1.5), 0), smoothstep(0.1, 0.9, at));
+  }
   fragment_color = vec4(enh_base_rgb, 0.5) * tod_color * 4;
 
   tex_coord = vec3(tex_coord_in, 1.0);

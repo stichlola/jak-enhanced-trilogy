@@ -100,6 +100,13 @@ struct GpuInstance {
   float col[4][4];
 };
 
+// a level's rock texture, kept for the models that stand in for its rocks
+struct RockTexture {
+  int w = 0, h = 0;
+  std::vector<u32> data;  // (empty once on the GPU)
+  GLuint tex = 0;
+};
+
 // all the copies of one proto drawn with one of its models
 struct Batch {
   int mesh = -1;
@@ -113,6 +120,9 @@ struct Batch {
   int proto = -1;      // TIE: its proto, which the game can hide (else -1)
   float base_rgb[3] = {0.5f, 0.5f, 0.5f};
   float tint[3] = {1, 1, 1};  // the model's texture brought to the proto's colors
+  // Jak 1's rocks: the proto's own texture over the model (shrub.frag's enh_rock), which keeps the
+  // model's cracks and hollows only
+  std::shared_ptr<RockTexture> rock;
   std::vector<GpuInstance> instances;
   std::vector<math::Vector4f> spheres;  // culling: center, radius (game units)
   std::vector<u8> tiers;                // the vegetation density they show at (0 = always)
@@ -177,6 +187,7 @@ struct Library {
   bool wind_listed = false, wind_parts = false;  // any "wind:<texture>" with models, as a part
   std::vector<Mesh> meshes;
   std::unordered_map<u64, GLuint> textures;  // by the texture's content
+  std::unordered_map<std::string, std::shared_ptr<RockTexture>> rock_textures;  // by name
   GLuint instance_vbo = 0;
   // the copies drawn, per batch, per version (the model, its far versions, its impostor)
   std::vector<std::array<std::vector<GpuInstance>, kCoarse + 1>> copies;
@@ -494,12 +505,25 @@ Mesh make_coarse(const Mesh& src) {
 // the time-of-day color of a TIE copy's vertices nearest their average: any single vertex is on the lit
 // or on the shaded side of a trunk, so of three palms side by side one was glaring and one black
 template <typename Groups, typename Firsts>
-float average_color(const tfrag3::TieTree& tree, const Groups& copy_groups, const Firsts& group_first) {
+// (from, to: only the vertices in that share of the height between lo and hi)
+float average_color(const tfrag3::TieTree& tree,
+                    const Groups& copy_groups,
+                    const Firsts& group_first,
+                    float lo = 0.f,
+                    float hi = 0.f,
+                    float from = 0.f,
+                    float to = 1.f) {
   const auto& idx = tree.packed_vertices.color_indices;
   std::array<double, 32> avg{};
   auto each = [&](auto&& fn) {
     for (u32 g : copy_groups) {
       for (u32 v = group_first[g]; v < group_first[g + 1] && v < idx.size(); v++) {
+        if (hi > lo) {
+          const float at = (tree.unpacked.vertices[v].y - lo) / (hi - lo);
+          if (at < from || at > to) {
+            continue;
+          }
+        }
         if (idx[v] < tree.colors.color_count) {
           fn(idx[v]);
         }
@@ -574,6 +598,9 @@ void load_config(Library& lib) {
         continue;
       }
       lib.wind_listed = lib.wind_listed || proto.rfind("wind:", 0) == 0;
+      if (files.empty()) {
+        lib.protos.erase(proto);  // (a test's list: back to the game's own)
+      }
       for (const auto& f : files) {
         auto file = f.get<std::string>();
         auto it = by_file.find(file);
@@ -1214,6 +1241,18 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
           b.tint[c] = std::clamp(want[c] / std::max(mesh.avg[c], 0.02f), 0.4f, 2.5f);
         }
       }
+      if (g_game_version == GameVersion::Jak1 && b.stone && !whole_tree && copy.tex >= 0 &&
+          (size_t)copy.tex < textures.size() && !textures[copy.tex].data.empty()) {
+        const auto& t = textures[copy.tex];
+        auto& rock = lib.rock_textures[t.debug_name];
+        if (!rock) {
+          rock = std::make_shared<RockTexture>();
+          rock->w = t.w;
+          rock->h = t.h;
+          rock->data = t.data;
+        }
+        b.rock = rock;
+      }
       it = batch_of.emplace(std::make_pair(copy.key, m), data->batches.size()).first;
       data->batches.push_back(std::move(b));
     }
@@ -1285,6 +1324,13 @@ void prepare_tie_tree(tfrag3::TieTree& tree,
     inst.col[3][1] = full.t.y();
     inst.col[3][2] = full.t.z();
     inst.col[3][3] = 1;
+    if (b.rock) {
+      // (a rock's baked light goes from dark at its foot to bright at its top: one of each, blended
+      // by height in shrub_inst.vert. col[3][3]: the top's + 2, 1 = none)
+      inst.col[0][3] = average_color(tree, copy.groups, group_first, copy.wlo.y(), copy.whi.y(), 0.f, 0.3f);
+      inst.col[3][3] =
+          2.f + average_color(tree, copy.groups, group_first, copy.wlo.y(), copy.whi.y(), 0.7f, 1.f);
+    }
     b.instances.push_back(inst);
     Vec3 center = full.apply((mesh.lo + mesh.hi) * 0.5f);
     float scale = std::max({full.c[0].length(), full.c[1].length(), full.c[2].length()});
@@ -2090,8 +2136,31 @@ void draw_scenery(const std::shared_ptr<void>& scenery,
       const auto& fade = b.far_imp ? far_fade : tree_fade;
       glUniform2f(glGetUniformLocation(sh.id(), "enh_lod"), fade.x(), fade.y());
     }
-    glUniform3f(glGetUniformLocation(sh.id(), "enh_base_rgb"), b.base_rgb[0] * b.tint[0],
-                b.base_rgb[1] * b.tint[1], b.base_rgb[2] * b.tint[2]);
+    if (b.rock && !b.rock->tex) {
+      auto& r = *b.rock;
+      glGenTextures(1, &r.tex);
+      glBindTexture(GL_TEXTURE_2D, r.tex);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, r.w, r.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, r.data.data());
+      glGenerateMipmap(GL_TEXTURE_2D);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+      glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, 8.f);
+      r.data = {};
+    }
+    glUniform1f(glGetUniformLocation(sh.id(), "enh_rock"), b.rock ? 1.f : 0.f);
+    glUniform1i(glGetUniformLocation(sh.id(), "enh_rock_tex"), 3);
+    if (b.rock) {
+      glActiveTexture(GL_TEXTURE3);
+      glBindTexture(GL_TEXTURE_2D, b.rock->tex);
+      glActiveTexture(GL_TEXTURE0);
+      const Vec3 mid = (mesh.lo + mesh.hi) * 0.5f, half = (mesh.hi - mesh.lo) * 0.5f;
+      glUniform3f(glGetUniformLocation(sh.id(), "enh_box_mid"), mid.x(), mid.y(), mid.z());
+      glUniform3f(glGetUniformLocation(sh.id(), "enh_box_half"), half.x(), half.y(), half.z());
+    }
+    // (a rock's color is the proto's texture itself)
+    const float tint[3] = {b.rock ? 1.f : b.tint[0], b.rock ? 1.f : b.tint[1], b.rock ? 1.f : b.tint[2]};
+    glUniform3f(glGetUniformLocation(sh.id(), "enh_base_rgb"), b.base_rgb[0] * tint[0],
+                b.base_rgb[1] * tint[1], b.base_rgb[2] * tint[2]);
     glUniform3f(glGetUniformLocation(sh.id(), "enh_model_avg"), mesh.avg.x(), mesh.avg.y(),
                 mesh.avg.z());
     glUniform2f(glGetUniformLocation(sh.id(), "enh_tip"), mesh.lo.y(),

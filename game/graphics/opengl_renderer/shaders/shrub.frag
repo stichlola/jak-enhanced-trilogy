@@ -26,6 +26,9 @@ uniform vec4 fog_color;
 uniform int gfx_hack_no_tex;
 uniform float enh_foliage;  // Enhanced: 1 on grass and leaves (cutout draws)
 uniform float enh_stone;    // Enhanced: 1 on a stone's detailed model (tagged rock: a normal 0.75 long)
+uniform float enh_rock;     // Enhanced: 1: a Jak 1 rock's model, in the game's own rock texture (EnhancedScenery)
+uniform sampler2D enh_rock_tex;
+uniform vec4 cam_trans;
 uniform float enh_wet;      // Enhanced: how soaked they are (rain), 0..1
 uniform float enh_tag_len;  // Enhanced: the normal's length (the post's material tag) when set, else the usual
 uniform float enh_own_normal;  // Enhanced: 1: the vertices' normals as they are, not the faces' (blades lit as their floor)
@@ -57,6 +60,19 @@ vec4 enh_pack_normal(vec3 n) {
   float tag = enh_tag_len > 0.0 ? (enh_xfade.y == 0.0 && enh_xfade.x > 0.1 ? enh_xfade.x : enh_tag_len)
                                 : (enh_stone > 0.5 ? 0.75 : 0.97);
   return vec4(n * tag * 0.5 + 0.5, 1.0);
+}
+
+// the game's rock texture laid over the model from the three sides, its strata level in the world
+// (6 x 3 m, about what the game's own rocks have), times the model's own cracks and hollows
+vec3 enh_rock_color(vec3 model) {
+  vec3 p = (enh_pos + cam_trans.xyz) / 4096.0;
+  vec3 w = pow(abs(normalize(enh_normal)), vec3(4.0));
+  w /= w.x + w.y + w.z;
+  vec2 k = vec2(1.0 / 6.0, 1.0 / 3.0);
+  vec3 c = texture(enh_rock_tex, p.zy * k).rgb * w.x + texture(enh_rock_tex, p.xz * k).rgb * w.y +
+           texture(enh_rock_tex, p.xy * k + 0.37).rgb * w.z;
+  const vec3 luma = vec3(0.3, 0.59, 0.11);
+  return c * clamp(dot(model, luma) / max(dot(enh_model_avg, luma), 0.02), 0.35, 1.25);
 }
 
 // a 4x4 ordered dither threshold for the pixel (fixed: shifted each frame it shimmered, the
@@ -93,7 +109,10 @@ void main() {
   enh_normal_out = enh_pack_normal(enh_normal);
   if (gfx_hack_no_tex == 0) {
     vec4 T0 = texture(tex_T0, tex_coord.xy);
-    if (enh_lod_kind == 2 && enh_lod.y > 0.0) {
+    if (enh_rock > 0.5) {
+      T0.rgb = enh_rock_color(T0.rgb);
+    }
+    if (enh_lod_kind == 2 && enh_lod.y > 0.0 && enh_rock < 0.5) {
       // the model's light and dark streaks fade out toward the far end, where the game's evenly
       // colored proto takes over
       T0.rgb = mix(T0.rgb, enh_model_avg, 0.6 * smoothstep(enh_lod.y * 0.4, enh_lod.y, length(enh_pos)));
