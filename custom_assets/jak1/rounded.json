@@ -27,6 +27,8 @@
     "vil1-boulder-big": [55, 3], "vil1-boulder-small": [55, 3], "lil-bigrock-02": [55, 3], "lil-rock-06": [55, 3],
     "sand-rocks": [55, 2]
   },
+  // Sandover's palms: the leaf cards as modeled leaves, bent over them
+  "leaves": {"vil1-palm-leaf-colorful": "vil1_palm_leaf.glb"},
   "wind": {
     "vil1-palmtree-trunk-01": [70, 4], "vil1-palmtree-beard": [70, 3], "vil1-palm-leaf-colorful": [70, 4]
   },

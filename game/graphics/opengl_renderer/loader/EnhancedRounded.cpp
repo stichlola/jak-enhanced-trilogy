@@ -3,14 +3,17 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <string>
 #include <unordered_map>
 
 #include "common/log/log.h"
 #include "common/util/FileUtil.h"
+#include "common/util/gltf_util.h"
 #include "common/util/json_util.h"
 
 #include "game/runtime.h"
@@ -31,6 +34,7 @@ struct Rule {
 using Rules = std::unordered_map<std::string, Rule>;
 struct Config {
   Rules protos, wind, tfrag;
+  std::unordered_map<std::string, std::string> leaves;  // texture -> model
 };
 
 Config load_config() {
@@ -54,6 +58,11 @@ Config load_config() {
     read("protos", c.protos);
     read("wind", c.wind);
     read("tfrag", c.tfrag);
+    if (j.contains("leaves") && !(std::getenv("JAK_ENHANCED_LEAVES") && std::getenv("JAK_ENHANCED_LEAVES")[0] == '0')) {
+      for (const auto& [name, v] : j.at("leaves").items()) {
+        c.leaves[name] = v.get<std::string>();
+      }
+    }
   } catch (const std::exception& e) {
     lg::warn("[enhanced] rounded: bad {}: {}", path.string(), e.what());
   }
@@ -541,6 +550,463 @@ struct Surface {
   }
 };
 
+// A leaf's model, laid flat in leaf space: s across (-1..1), h off the blade (in leaf lengths),
+// t along (0 its stem's foot, 1 the tip). Each mesh of the glb is a variant.
+struct LeafModel {
+  struct Vertex {
+    float s, h, t;
+    Vec3 n;
+    float u, v;
+  };
+  std::vector<std::vector<Vertex>> verts;
+  std::vector<std::vector<u32>> indices;
+  tfrag3::Texture tex;
+};
+
+bool load_leaf(const std::string& file, LeafModel& out) {
+  const auto path = file_util::get_jak_project_dir() / "custom_assets" /
+                    game_version_names[g_game_version] / "scenery" / file;
+  tinygltf::TinyGLTF loader;
+  tinygltf::Model model;
+  std::string err, warn;
+  if (!loader.LoadBinaryFromFile(&model, &err, &warn, path.string())) {
+    lg::warn("[enhanced] leaves: can't read {}: {}", path.string(), err);
+    return false;
+  }
+  for (const auto& n : gltf_util::flatten_nodes_from_all_scenes(model)) {
+    const auto& node = model.nodes[n.node_idx];
+    if (node.mesh < 0) {
+      continue;
+    }
+    for (const auto& prim : model.meshes[node.mesh].primitives) {
+      if (prim.mode != TINYGLTF_MODE_TRIANGLES || prim.indices < 0) {
+        continue;
+      }
+      auto ex = gltf_util::gltf_vertices(model, prim.attributes, n.w_T_node, false, true, "");
+      auto& vs = out.verts.emplace_back();
+      for (size_t i = 0; i < ex.vtx.size(); i++) {
+        const auto& v = ex.vtx[i];
+        vs.push_back({v.x / 4096.f, v.y / 4096.f, v.z / 4096.f,
+                      i < ex.normals.size() ? ex.normals[i] : Vec3(0, 1, 0), v.s, v.t});
+      }
+      auto inds = gltf_util::gltf_index_buffer(model, prim.indices, 0);
+      out.indices.emplace_back(inds.begin(), inds.end());
+      const int ti = prim.material < 0 ? -1
+                                       : model.materials[prim.material].pbrMetallicRoughness.baseColorTexture.index;
+      if (out.tex.data.empty() && ti >= 0 && model.textures[ti].source >= 0) {
+        const auto& img = model.images[model.textures[ti].source];
+        if (img.bits == 8 && img.component >= 3 && !img.image.empty()) {
+          out.tex.w = img.width;
+          out.tex.h = img.height;
+          out.tex.data.resize((size_t)img.width * img.height);
+          for (size_t p = 0; p < out.tex.data.size(); p++) {
+            const u8* c = &img.image[p * img.component];
+            out.tex.data[p] = c[0] | (c[1] << 8) | (c[2] << 16) | 0xff000000u;
+          }
+        }
+      }
+    }
+  }
+  return !out.verts.empty() && !out.tex.data.empty();
+}
+
+// One of the game's leaves: a strip of card either side of its rib, a grid of vertices (rows along
+// it, columns from one rim over the rib to the other). A smooth surface through them.
+struct LeafCard {
+  int rows = 0, side = 0;                // side: columns from the rib to a rim
+  int crown = 0;                         // which end is the crown's: 1 the first row, -1 the last (0 unknown)
+  std::vector<u32> vert;                 // rows x (2 side + 1)
+  std::vector<Vec3> pos;
+
+  const Vec3& at(int r, int c) const { return pos[r * (2 * side + 1) + c]; }
+  // (a half is a parabola from the rib through its middle to its rim: the rib stays a fold)
+  Vec3 across(int r, float s) const {
+    const int d = s < 0 ? -1 : 1;
+    const float x = std::abs(s) * side;
+    const int i = std::clamp((int)x, 0, side - 1);
+    if (side < 2) {
+      return at(r, side) + (at(r, side + d) - at(r, side)) * x;
+    }
+    const int m = std::clamp(i, 1, side - 1);
+    const Vec3 a = at(r, side + d * (m - 1)), b = at(r, side + d * m), c = at(r, side + d * (m + 1));
+    const float k = x - m;
+    return b + (c - a) * (0.5f * k) + (a + c - b * 2.f) * (0.5f * k * k);
+  }
+  Vec3 eval(float s, float t) const {
+    const float y = t * (rows - 1);
+    if (y < 0) {  // (the stem's foot, inside the crown)
+      const Vec3 a = across(0, s);
+      return a + (across(1, s) - a) * y;
+    }
+    const int i = std::clamp((int)y, 0, rows - 2);
+    const float f = y - i;
+    const Vec3 b = across(i, s), c = across(i + 1, s);
+    const Vec3 a = i > 0 ? across(i - 1, s) : b * 2.f - c;
+    const Vec3 d = i + 2 < rows ? across(i + 2, s) : c * 2.f - b;
+    return b + (c - a) * (0.5f * f) + (a * 2.f - b * 5.f + c * 4.f - d) * (0.5f * f * f) +
+           (b * 3.f - a - c * 3.f + d) * (0.5f * f * f * f);
+  }
+};
+
+/*!
+ * The cards among a surface's triangles (joined through their welded corners), and the model bent over
+ * each: which card a triangle is of, each card's new triangles. False: some of them aren't leaves.
+ */
+bool bend_leaves(Surface& s,
+                 std::vector<tfrag3::PreloadedVertex>& verts,
+                 Blend& blend,
+                 const LeafModel& model,
+                 bool strips,
+                 const std::string& tex_name,
+                 std::vector<int>& card_of,
+                 std::vector<std::vector<u32>>& leaf_indices) {
+  TieMix mix{verts, blend, false};
+  s.build(mix);
+  std::vector<int> up(s.at.size());
+  for (size_t i = 0; i < up.size(); i++) {
+    up[i] = (int)i;
+  }
+  auto root = [&](std::vector<int>& u, int i) {
+    while (u[i] != i) {
+      i = u[i] = u[u[i]];
+    }
+    return i;
+  };
+  std::vector<int> any_vert(s.at.size(), -1);
+  for (size_t f = 0; f < s.tris.size(); f++) {
+    for (int k = 0; k < 3; k++) {
+      any_vert[s.corner[f][k]] = (int)s.tris[f][k];
+      up[root(up, s.corner[f][k])] = root(up, s.corner[f][0]);
+    }
+  }
+  std::map<int, std::vector<int>> tris_of;  // card's root -> triangles
+  for (size_t f = 0; f < s.tris.size(); f++) {
+    tris_of[root(up, s.corner[f][0])].push_back((int)f);
+  }
+
+  auto key = [](float x) { return (int)std::lround(x * 64.f); };
+  // two leaves can be one strip, joined over the crown: the row at one end has half the others'
+  // vertices. Split there, that row to both (its key: where the leaf starts)
+  std::vector<std::pair<std::vector<int>, int>> parts;
+  for (const auto& [r, fs] : tris_of) {
+    std::map<int, std::set<int>> row;
+    for (int f : fs) {
+      for (int p : s.corner[f]) {
+        row[key(verts[any_vert[p]].t)].insert(p);
+      }
+    }
+    int shared = INT_MIN;
+    if (row.size() > 2) {
+      const auto a = row.begin(), z = std::prev(row.end());
+      if (a->second.size() * 2 == z->second.size()) {
+        shared = a->first;
+      } else if (z->second.size() * 2 == a->second.size()) {
+        shared = z->first;
+      }
+    }
+    if (shared == INT_MIN) {
+      parts.push_back({fs, shared});
+      continue;
+    }
+    std::vector<int> leaf(s.at.size());
+    for (size_t i = 0; i < leaf.size(); i++) {
+      leaf[i] = (int)i;
+    }
+    auto joined = [&](int p) { return key(verts[any_vert[p]].t) == shared; };
+    for (int f : fs) {
+      for (int k = 0; k < 3; k++) {
+        const int a = s.corner[f][k], c = s.corner[f][(k + 1) % 3];
+        if (!joined(a) && !joined(c)) {
+          leaf[root(leaf, a)] = root(leaf, c);
+        }
+      }
+    }
+    std::map<int, std::vector<int>> split;
+    for (int f : fs) {
+      for (int p : s.corner[f]) {
+        if (!joined(p)) {
+          split[root(leaf, p)].push_back(f);
+          break;
+        }
+      }
+    }
+    for (auto& [l, tris] : split) {
+      parts.push_back({std::move(tris), shared});
+    }
+  }
+
+  std::vector<LeafCard> cards;
+  card_of.assign(s.tris.size(), -1);
+  double fall = 0;  // how much higher the cards' first rows are than their last
+  for (const auto& [fs, crown] : parts) {
+    std::set<int> pts;
+    for (int f : fs) {
+      pts.insert(s.corner[f].begin(), s.corner[f].end());
+      card_of[f] = (int)cards.size();
+    }
+    // its rows and columns, by the texture's coordinates (the rib at the picture's left edge)
+    std::set<int> us, vs;
+    for (int p : pts) {
+      us.insert(key(verts[any_vert[p]].s));
+      vs.insert(key(verts[any_vert[p]].t));
+    }
+    const int rib_u = *us.begin();
+    std::vector<int> half(s.at.size(), -1);
+    for (int p : pts) {
+      half[p] = p;
+    }
+    auto is_rib = [&](int p) { return key(verts[any_vert[p]].s) == rib_u; };
+    for (int f : fs) {
+      for (int k = 0; k < 3; k++) {
+        const int a = s.corner[f][k], b = s.corner[f][(k + 1) % 3];
+        if (!is_rib(a) && !is_rib(b)) {
+          half[root(half, a)] = root(half, b);
+        }
+      }
+    }
+    LeafCard card;
+    card.rows = (int)vs.size();
+    card.side = (int)us.size() - 1;
+    const int cols = 2 * card.side + 1;
+    std::vector<int> grid(card.rows * cols, -1);
+    std::map<int, int> sides;
+    bool ok = card.rows >= 2 && card.side >= 1 && (int)pts.size() == card.rows * cols;
+    for (int p : pts) {
+      const auto& v = verts[any_vert[p]];
+      const int row = (int)std::distance(vs.begin(), vs.find(key(v.t)));
+      int col = (int)std::distance(us.begin(), us.find(key(v.s)));
+      if (col > 0) {
+        const int which = sides.emplace(root(half, p), (int)sides.size()).first->second;
+        ok = ok && which < 2;
+        col = which == 0 ? -col : col;
+      }
+      const int g = row * cols + card.side + col;
+      ok = ok && g >= 0 && g < (int)grid.size() && grid[g] < 0;
+      if (!ok) {
+        break;
+      }
+      grid[g] = p;
+    }
+    if (!ok) {
+      lg::warn("[enhanced] leaves {}: a card of {} points in {} rows and {} columns isn't a leaf: left as they are",
+               tex_name, pts.size(), vs.size(), us.size());
+      return false;
+    }
+    for (int p : grid) {
+      card.vert.push_back((u32)any_vert[p]);
+      card.pos.push_back(s.at[p]);
+    }
+    card.crown = crown == INT_MIN ? 0 : crown == *vs.begin() ? 1 : -1;
+    fall += card.at(0, card.side).y() - card.at(card.rows - 1, card.side).y();
+    cards.push_back(std::move(card));
+  }
+
+  // the models over them
+  for (size_t ci = 0; ci < cards.size(); ci++) {
+    auto& card = cards[ci];
+    const int cols = 2 * card.side + 1;
+    if (card.crown ? card.crown < 0 : fall < 0) {  // (from the crown down to the tip)
+      for (int r = 0; r < card.rows / 2; r++) {
+        for (int c = 0; c < cols; c++) {
+          std::swap(card.vert[r * cols + c], card.vert[(card.rows - 1 - r) * cols + c]);
+          std::swap(card.pos[r * cols + c], card.pos[(card.rows - 1 - r) * cols + c]);
+        }
+      }
+    }
+    float length = 0;
+    for (int r = 1; r < card.rows; r++) {
+      length += (card.at(r, card.side) - card.at(r - 1, card.side)).length();
+    }
+    const Vec3 inside = card.at(0, card.side) - Vec3(0, length * 0.5f, 0);
+    const auto& mv = model.verts[ci % model.verts.size()];
+    const float turn = (ci / model.verts.size()) & 1 ? -1.f : 1.f;
+    const u32 base = verts.size();
+    for (const auto& v : mv) {
+      const float vs = v.s * turn;
+      const float t = (v.t - 0.1f) / 0.9f;  // (its bare stem goes into the crown)
+      const float e = 0.02f, side = vs < 0 ? -1.f : 1.f;
+      const Vec3 p = card.eval(vs, t);
+      const Vec3 ds = (card.eval(vs + e * side, t) - p) * (side / e);
+      const Vec3 dt = (card.eval(vs, t + e) - card.eval(vs, t - e)) / (2 * e);
+      Vec3 up_n = unit(ds.cross(dt));
+      if (up_n.dot(p - inside) < 0) {
+        up_n = up_n * -1.f;
+      }
+      const Vec3 at = p + up_n * (v.h * length);
+      const Vec3 n = unit(unit(ds) * (v.n.x() * turn / std::max(ds.length(), 1.f)) +
+                          unit(dt) * (v.n.z() / std::max(dt.length(), 1.f)) + up_n * (v.n.y() / length));
+      // its light and sway: between the card's three vertices around it
+      const float x = std::clamp((vs + 1.f) * card.side, 0.f, cols - 1.001f);
+      const float y = std::clamp(t * (card.rows - 1), 0.f, card.rows - 1.001f);
+      const int c = (int)x, r = (int)y;
+      const float a = x - c, b = y - r;
+      auto id = [&](int rr, int cc) { return card.vert[rr * cols + cc]; };
+      const Tri tri = a + b < 1.f ? Tri{id(r, c), id(r, c + 1), id(r + 1, c)}
+                                  : Tri{id(r + 1, c + 1), id(r + 1, c), id(r, c + 1)};
+      const std::array<float, 3> w = a + b < 1.f ? std::array<float, 3>{1.f - a - b, a, b}
+                                                 : std::array<float, 3>{a + b - 1.f, 1.f - a, 1.f - b};
+      const u32 made = mix.add(tri, w, at, n);
+      verts[made].s = v.u;
+      verts[made].t = v.v;
+      verts[made].nor = TieMix::pack(n, 0);  // (its underside faces down)
+    }
+    auto& li = leaf_indices.emplace_back();
+    const auto& mi = model.indices[ci % model.indices.size()];
+    for (size_t i = 0; i + 2 < mi.size(); i += 3) {
+      li.insert(li.end(), {base + mi[i], base + mi[i + 1], base + mi[i + 2]});
+      if (strips) {
+        li.push_back(UINT32_MAX);
+      }
+    }
+  }
+  return true;
+}
+
+/*!
+ * A texture's leaf cards, still ones and the wind's, drawn as modeled leaves. The leaf keeps its place,
+ * its sway and its baked light. All of the texture's cards or none, for each of the two.
+ */
+void model_leaves(tfrag3::Level& level,
+                  tfrag3::TieTree& tree,
+                  Blend& blend,
+                  const std::string& tex_name,
+                  const std::string& file) {
+  auto& verts = tree.unpacked.vertices;
+  auto& indices = tree.unpacked.indices;
+  auto ours = [&](s32 id) {
+    return id >= 0 && (size_t)id < level.textures.size() && level.textures[id].debug_name == tex_name;
+  };
+  s32 old_id = -1;
+  Surface wind, still;
+  for (const auto& draw : tree.instanced_wind_draws) {
+    if (ours(draw.tree_tex_id)) {
+      old_id = draw.tree_tex_id;
+      each_tri(draw.vertex_index_stream.data(), draw.vertex_index_stream.size(), tree.use_strips,
+               [&](const Tri& t) { wind.add(t); });
+    }
+  }
+  for (const auto& draw : tree.static_draws) {
+    if (ours(draw.tree_tex_id)) {
+      old_id = draw.tree_tex_id;
+      size_t at = draw.unpacked.idx_of_first_idx_in_full_buffer;
+      for (const auto& vis : draw.vis_groups) {
+        each_tri(&indices[at], vis.num_inds, tree.use_strips, [&](const Tri& t) { still.add(t); });
+        at += vis.num_inds;
+      }
+    }
+  }
+  LeafModel model;
+  if (old_id < 0 || !load_leaf(file, model)) {
+    return;
+  }
+  const size_t before = verts.size();
+  std::vector<int> wind_card, still_card;
+  std::vector<std::vector<u32>> wind_leaves, still_leaves;
+  const bool wind_ok = !wind.tris.empty() && bend_leaves(wind, verts, blend, model, tree.use_strips,
+                                                         tex_name, wind_card, wind_leaves);
+  const bool still_ok = !still.tris.empty() && bend_leaves(still, verts, blend, model, tree.use_strips,
+                                                           tex_name, still_card, still_leaves);
+  if (!wind_ok && !still_ok) {
+    return;
+  }
+
+  // the model's colors brought most of the way to the game's
+  {
+    auto average = [](const tfrag3::Texture& t) {
+      double sum[3] = {0, 0, 0}, n = 1e-6;
+      for (u32 px : t.data) {
+        if ((px >> 24) > 60) {
+          for (int c = 0; c < 3; c++) {
+            sum[c] += (px >> (8 * c)) & 0xff;
+          }
+          n++;
+        }
+      }
+      return Vec3(sum[0] / n, sum[1] / n, sum[2] / n);
+    };
+    const auto& old = level.textures[old_id];
+    const Vec3 have = average(model.tex), want = average(old);
+    float gain[3];
+    for (int c = 0; c < 3; c++) {
+      gain[c] = std::clamp(1.f + 0.8f * (want[c] / std::max(have[c], 1.f) - 1.f), 0.6f, 1.8f);
+    }
+    for (u32& px : model.tex.data) {
+      u32 o = px & 0xff000000u;
+      for (int c = 0; c < 3; c++) {
+        o |= (u32)std::min(255.f, ((px >> (8 * c)) & 0xff) * gain[c]) << (8 * c);
+      }
+      px = o;
+    }
+    model.tex.debug_name = tex_name + "-model";
+    model.tex.debug_tpage_name = old.debug_tpage_name;
+  }
+  const s32 tex_id = (s32)level.textures.size();
+  level.textures.push_back(std::move(model.tex));
+
+  const int per_tri = tree.use_strips ? 4 : 3;
+  size_t copies = 0;
+  for (auto& draw : tree.instanced_wind_draws) {
+    if (!wind_ok || !ours(draw.tree_tex_id)) {
+      continue;
+    }
+    std::vector<u32> out;
+    size_t at = 0;
+    draw.num_triangles = 0;
+    for (auto& g : draw.instance_groups) {
+      const size_t start = out.size();
+      std::set<int> done;
+      each_tri(&draw.vertex_index_stream[at], g.num, tree.use_strips, [&](const Tri& t) {
+        const auto it = wind.tri_of.find(Surface::sorted(t));
+        if (it != wind.tri_of.end() && done.insert(wind_card[it->second]).second) {
+          const auto& li = wind_leaves[wind_card[it->second]];
+          out.insert(out.end(), li.begin(), li.end());
+          draw.num_triangles += li.size() / per_tri;
+        }
+      });
+      copies += done.size();
+      at += g.num;
+      g.num = out.size() - start;
+    }
+    draw.vertex_index_stream = std::move(out);
+    draw.tree_tex_id = tex_id;
+  }
+  if (still_ok) {
+    // (each card once, with the first of its triangles met: they share a tree's visibility)
+    std::vector<u32> out;
+    out.reserve(indices.size());
+    std::set<int> done;
+    for (auto& draw : tree.static_draws) {
+      const bool leaf = ours(draw.tree_tex_id);
+      size_t at = draw.unpacked.idx_of_first_idx_in_full_buffer;
+      draw.unpacked.idx_of_first_idx_in_full_buffer = out.size();
+      for (auto& vis : draw.vis_groups) {
+        const u32 was = vis.num_inds;
+        const size_t start = out.size();
+        if (leaf) {
+          each_tri(&indices[at], was, tree.use_strips, [&](const Tri& t) {
+            const int card = still_card[still.tri_of.at(Surface::sorted(t))];
+            if (done.insert(card).second) {
+              out.insert(out.end(), still_leaves[card].begin(), still_leaves[card].end());
+            }
+          });
+          vis.num_inds = out.size() - start;
+          draw.num_triangles += vis.num_inds / per_tri - std::min(vis.num_tris, vis.num_inds / per_tri);
+          vis.num_tris = vis.num_inds / per_tri;
+        } else {
+          out.insert(out.end(), indices.begin() + at, indices.begin() + at + was);
+        }
+        at += was;
+      }
+      if (leaf) {
+        draw.tree_tex_id = tex_id;
+      }
+    }
+    indices = std::move(out);
+  }
+  lg::info("[enhanced] leaves {}: {} leaves in the wind ({} modeled), {} still, {} new vertices", tex_name,
+           copies, wind_leaves.size(), still_leaves.size(), verts.size() - before);
+}
+
 struct Count {
   size_t from = 0, to = 0, verts = 0;
   int coarse = 0;  // the most two light colors made one differ
@@ -629,7 +1095,7 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
   }
   const auto t0 = std::chrono::steady_clock::now();
   const Config config = load_config();
-  if (config.protos.empty() && config.wind.empty() && config.tfrag.empty()) {
+  if (config.protos.empty() && config.wind.empty() && config.tfrag.empty() && config.leaves.empty()) {
     return;
   }
   Count count;
@@ -639,10 +1105,17 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
 
   for (auto& tree : level.tie_trees[0]) {
     Blend blend{tree.colors, {}};
+    const s32 first_model = (s32)level.textures.size();
+    for (const auto& [tex, file] : config.leaves) {
+      model_leaves(level, tree, blend, tex, file);
+    }
     round_strips(
         tree.static_draws, tree.unpacked.indices, tree.unpacked.vertices, blend, tree.use_strips,
         [&](size_t d, const tfrag3::StripDraw::VisGroup& vis, std::string* key, bool* own) {
-          const Rule* r = vis.tie_proto_idx < tree.proto_names.size()
+          // (a leaf's model, model_leaves', is round already)
+          const s32 id = tree.static_draws[d].tree_tex_id;
+          const Rule* r = vis.tie_proto_idx < tree.proto_names.size() &&
+                                  (id < first_model || first_model == (s32)level.textures.size())
                               ? find(config.protos, tree.proto_names[vis.tie_proto_idx])
                               : nullptr;
           if (r) {

@@ -14,9 +14,13 @@
  *
  * rounded.json: {"protos": {"<TIE or shrub proto>": [angle, n]},
  *                "wind": {"<texture of the game's wind ties>": [angle, n]},
- *                "tfrag": {"<tfrag texture>": [angle, n]}}
+ *                "tfrag": {"<tfrag texture>": [angle, n]},
+ *                "leaves": {"<TIE leaf cards' texture>": "<model in scenery/>"}}
  * angle: edges sharper than this many degrees stay edges (they still bend along their length);
  * n: how many pieces each side is split into.
+ *
+ * leaves: the game's flat leaf cards drawn as modeled leaves, bent over each card (a model of ours, laid
+ * flat: x across -1..1, y off the blade, z along from its stem 0..1; each mesh in the glb a variant).
  *
  * JAK_ENHANCED_ROUNDED=0 turns it off (read when a level loads).
  * After enhanced_tie_wind_weights (the sway is interpolated), before the scenery and the ray tracing.
