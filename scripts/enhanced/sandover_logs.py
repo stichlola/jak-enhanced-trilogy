@@ -117,6 +117,56 @@ def log(name, secs, side=None, turn=0):
     return ob
 
 
+def rope(name, pts, r=0.33, step=0.12, around=18, strands=3, lay=1.6):
+    """A hanging rope through pts: its strands' grooves on the texture's dark stripes
+    (v = u / 2 + 0.2; a repeat every lay meters)."""
+    pts = [Vector((p[0], -p[2], p[1])) for p in pts]
+    fine = [spline(pts, i / 400) for i in range(401)]
+    acc = [0.0]
+    for a, b in zip(fine, fine[1:]):
+        acc.append(acc[-1] + (b - a).length)
+    n = int(acc[-1] / step)
+    path, j = [], 0
+    for i in range(n + 1):
+        want = acc[-1] * i / n
+        while j < 399 and acc[j + 1] < want:
+            j += 1
+        path.append(fine[j].lerp(fine[j + 1], (want - acc[j]) / max(acc[j + 1] - acc[j], 1e-6)))
+    flat = (pts[0] - pts[-1]).cross(pts[len(pts) // 2] - pts[0]).normalized()  # (the loop hangs in a plane)
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.new("UVMap")
+    rings = []
+    for i, c in enumerate(path):
+        t = (path[min(i + 1, n)] - path[max(i - 1, 0)]).normalized()
+        out = t.cross(flat).normalized()
+        ring = []
+        for k in range(around):
+            a = k / around
+            groove = abs(math.sin(math.pi * (2 * (i * step / lay - 0.2) - strands * a)))
+            ring.append(bm.verts.new(c + (out * math.cos(2 * math.pi * a) + flat * math.sin(2 * math.pi * a)) * (r * (0.76 + 0.34 * groove**0.55))))
+        rings.append(ring)
+    for i in range(n):
+        for k in range(around):
+            m = (k + 1) % around
+            f = bm.faces.new((rings[i][k], rings[i][m], rings[i + 1][m], rings[i + 1][k]))
+            f.smooth = True
+            for l, (ii, kk) in zip(f.loops, ((i, k), (i, k + 1), (i + 1, k + 1), (i + 1, k))):
+                l[uv].uv = (strands * kk / around, 1 - ii * step / lay)
+    for ring in (rings[0], rings[-1]):
+        f = bm.faces.new(ring)
+        for l in f.loops:
+            l[uv].uv = (0, 0)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    print(f"MESH {name}: {sum(len(f.verts) - 2 for f in bm.faces)} tris, non-manifold {sum(not e.is_manifold for e in bm.edges)}, "
+          f"zero-area {sum(f.calc_area() < 1e-7 for f in bm.faces)}")
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    me.materials.append(bpy.data.materials.get("vil1-sages-rope") or bpy.data.materials.new("vil1-sages-rope"))
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
 for o in list(bpy.data.objects):
     bpy.data.objects.remove(o)
 mats = []
@@ -129,10 +179,14 @@ if len(args) > 3:
     # the ground's 25 beams, where they stand: each one's sections, read off the level (sandover_beams.json)
     import json
     jobs.append(("vil1_logs", [log(f"g{i:02}", b["secs"], b["side"], i * 1.7) for i, b in enumerate(json.load(open(args[3])))]))
+    # the sage's hut: the two long posts under it, the two hanging ropes
+    more = json.load(open(Path(args[3]).with_name("sandover_ropes.json")))
+    jobs.append(("vil1_posts", [log(f"p{i:02}", b["secs"], b["side"], i * 2.3 + 0.9) for i, b in enumerate(more["posts"])]))
+    jobs.append(("vil1_ropes", [rope(f"r{i}", r) for i, r in enumerate(more["ropes"])]))
 for name, parts in jobs:
     ob = parts[0]
     for p in parts:
-        for m in mats:
+        for m in mats if name != "vil1_ropes" else []:
             p.data.materials.append(m)
     if len(parts) > 1:
         bpy.ops.object.select_all(action="DESELECT")

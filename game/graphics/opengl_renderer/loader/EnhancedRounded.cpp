@@ -38,6 +38,7 @@ struct Config {
   Rules protos, wind, tfrag;
   std::unordered_map<std::string, std::string> leaves;  // texture -> model
   std::unordered_map<std::string, std::string> models;  // TIE proto -> model, in the proto's own space
+  std::unordered_map<std::string, std::vector<std::array<float, 4>>> models_at;  // (see model_ground)
   // texture -> our pictures in its place: the first everywhere, the others on a few of its tiles
   struct Pictures {
     std::vector<std::string> files;
@@ -75,7 +76,10 @@ Config load_config() {
     if (j.contains("models") &&
         !(std::getenv("JAK_ENHANCED_MODELS") && std::getenv("JAK_ENHANCED_MODELS")[0] == '0')) {
       for (const auto& [name, v] : j.at("models").items()) {
-        c.models[name] = v.get<std::string>();
+        c.models[name] = v.is_array() ? v.at(0).get<std::string>() : v.get<std::string>();
+        for (size_t i = 1; v.is_array() && i < v.size(); i++) {
+          c.models_at[name].push_back(v.at(i).get<std::array<float, 4>>());
+        }
       }
     }
     if (j.contains("textures") &&
@@ -1282,6 +1286,8 @@ void model_pieces(tfrag3::Level& level, tfrag3::TieTree& tree, Blend& blend, con
     for (auto it = made.lower_bound({d, INT32_MIN}); it != made.end() && it->first.first == d; ++it) {
       auto ours = tree.static_draws[d];
       ours.tree_tex_id = it->first.second;
+      ours.mode.set_clamp_s_enable(false);  // (our models repeat their textures)
+      ours.mode.set_clamp_t_enable(false);
       ours.vis_groups = had;
       ours.unpacked.idx_of_first_idx_in_full_buffer = (u32)out.size();
       ours.num_triangles = 0;
@@ -1310,7 +1316,8 @@ void model_pieces(tfrag3::Level& level, tfrag3::TieTree& tree, Blend& blend, con
 /*!
  * The same for the ground's pieces ("tfrag:<texture>" in models): every triangle with that texture out, a
  * model of them all in, made in the level's own space (meters). Each of its triangles is culled with the
- * game's piece it is nearest to.
+ * game's piece it is nearest to. With balls ([file, [x, y, z, radius], ...], meters): only the triangles
+ * that lie in one of them.
  */
 void model_ground(tfrag3::Level& level, tfrag3::TfragTree& tree, Blend& blend, const Config& config) {
   auto& verts = tree.unpacked.vertices;
@@ -1324,6 +1331,20 @@ void model_ground(tfrag3::Level& level, tfrag3::TfragTree& tree, Blend& blend, c
       continue;
     }
     const std::string old_name = key.substr(6);
+    const auto balls = config.models_at.find(key);
+    auto goes = [&](const Vec3& a, const Vec3& b, const Vec3& c) {
+      if (balls == config.models_at.end()) {
+        return true;
+      }
+      for (const auto& s : balls->second) {
+        const Vec3 at = Vec3(s[0], s[1], s[2]) * 4096.f;
+        const float r = s[3] * 4096.f;
+        if ((a - at).length() < r && (b - at).length() < r && (c - at).length() < r) {
+          return true;
+        }
+      }
+      return false;
+    };
     struct Old {
       Tri t;
       Vec3 a, b, c, lo, hi;
@@ -1339,6 +1360,9 @@ void model_ground(tfrag3::Level& level, tfrag3::TfragTree& tree, Blend& blend, c
       for (size_t g = 0; g < draw.vis_groups.size(); g++) {
         each_tri(&indices[at], draw.vis_groups[g].num_inds, tree.use_strips, [&](const Tri& t) {
           Old o{t, mix.pos(t[0]), mix.pos(t[1]), mix.pos(t[2]), {}, {}, d, g};
+          if (!goes(o.a, o.b, o.c)) {
+            return;
+          }
           for (int i = 0; i < 3; i++) {
             o.lo[i] = std::min({o.a[i], o.b[i], o.c[i]});
             o.hi[i] = std::max({o.a[i], o.b[i], o.c[i]});
@@ -1408,6 +1432,8 @@ void model_ground(tfrag3::Level& level, tfrag3::TfragTree& tree, Blend& blend, c
       for (const auto& [d, groups] : made) {
         auto ours = tree.draws[d];
         ours.tree_tex_id = tex;
+        ours.mode.set_clamp_s_enable(false);  // (our models repeat their textures)
+        ours.mode.set_clamp_t_enable(false);
         ours.unpacked.idx_of_first_idx_in_full_buffer = (u32)indices.size();
         ours.num_triangles = 0;
         for (size_t g = 0; g < groups.size(); g++) {
@@ -1420,15 +1446,30 @@ void model_ground(tfrag3::Level& level, tfrag3::TfragTree& tree, Blend& blend, c
         tree.draws.push_back(std::move(ours));
       }
     }
-    // (the game's own: emptied, their indices left unused)
+    // (the game's own: their draws written again without them, the old indices left unused)
     for (size_t d = 0; d < had_draws; d++) {
       auto& draw = tree.draws[d];
-      if (texture(draw.tree_tex_id) == old_name) {
-        for (auto& vis : draw.vis_groups) {
-          vis.num_inds = 0;
-          vis.num_tris = 0;
-        }
-        draw.num_triangles = 0;
+      if (texture(draw.tree_tex_id) != old_name) {
+        continue;
+      }
+      size_t at = draw.unpacked.idx_of_first_idx_in_full_buffer;
+      draw.unpacked.idx_of_first_idx_in_full_buffer = (u32)indices.size();
+      draw.num_triangles = 0;
+      for (auto& vis : draw.vis_groups) {
+        std::vector<u32> keep;
+        each_tri(&indices[at], vis.num_inds, tree.use_strips, [&](const Tri& t) {
+          if (!goes(mix.pos(t[0]), mix.pos(t[1]), mix.pos(t[2]))) {
+            keep.insert(keep.end(), t.begin(), t.end());
+            if (tree.use_strips) {
+              keep.push_back(UINT32_MAX);
+            }
+          }
+        });
+        at += vis.num_inds;
+        vis.num_inds = (u32)keep.size();
+        vis.num_tris = (u32)keep.size() / per_tri;
+        draw.num_triangles += vis.num_tris;
+        indices.insert(indices.end(), keep.begin(), keep.end());
       }
     }
     lg::info("[enhanced] models {}: {} triangles into {}, {} new vertices", key, olds.size(), tris,
