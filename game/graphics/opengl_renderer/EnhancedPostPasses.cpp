@@ -2,6 +2,7 @@
 // composite's uniforms (split from EnhancedPost.cpp; shared helpers in EnhancedPostInternal.h)
 
 #include "game/graphics/opengl_renderer/EnhancedPostInternal.h"
+#include "game/graphics/opengl_renderer/loader/EnhancedSnow.h"
 
 using namespace enh_post;
 
@@ -663,6 +664,7 @@ void EnhancedPost::prepare(GLuint scene_tex,
   enh_cpu_split("lamp-shadows");
   // the levels' ray tracing hierarchies (occlusion, reflections)
   ENH_TIMED("enh-rt-update", update_rt(render_state));
+  update_snow();
   enh_cpu_split("rt-update");
   // the open sky straight up around the camera (post.sky_map: the rain stays off what's roofed)
   ENH_TIMED("enh-sky-map", build_sky_map(screen_vao, render_state, prof));
@@ -870,6 +872,34 @@ float EnhancedPost::trace_cover(const float pos[3], float* in_room) const {
   return hits / 5.f;
 }
 
+// the snow's surface (EnhancedSnow): this frame's depth, over the levels shown
+void EnhancedPost::update_snow() {
+  EnhancedSnowFrame f;
+  static double last = 0.0;
+  f.dt = (float)std::clamp(m_time - last, 0.0, 0.1);
+  last = m_time;
+  // (snow.depth_kind in the tuning file: holds the menu's choice, to compare in one run)
+  static const EnhancedTune t_kind("snow.depth_kind", -1.f);
+  const int pick = (float)t_kind >= 0.f ? (int)(float)t_kind : m_settings.snow_depth;
+  const int kind = std::clamp(pick, 0, (int)(sizeof(kSnowDepths) / sizeof(kSnowDepths[0])) - 1);
+  // (it shows once the white coat has closed over the ground, then rises)
+  const float up = std::clamp((m_snow_cover - 0.25f) / 0.75f, 0.f, 1.f);
+  f.depth = m_under_roof ? 0.f : kSnowDepths[kind] * up;
+  f.full = kSnowDepths[kind];
+  f.snowfall = m_snow;
+  // (deep snow whitens all that faces up around it)
+  m_snow_deep = f.depth > 0.1f;
+  if (f.depth > 0.f) {
+    for (const auto& [id, level] : m_rt_levels) {
+      if (level.in_use && level.cpu) {
+        f.levels.push_back(level.cpu);
+      }
+    }
+    std::sort(f.levels.begin(), f.levels.end());
+  }
+  enhanced_snow_update(f);
+}
+
 void EnhancedPost::update_rt(SharedRenderState* render_state) {
   m_rt_ready = false;
   if (!render_state->loader) {
@@ -917,7 +947,7 @@ void EnhancedPost::update_rt(SharedRenderState* render_state) {
         glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
       }
       // the CPU keeps only the geometry
-      std::vector<u32>().swap(rt->palettes);
+      // (and the colors: the snow's light, EnhancedSnow)
       std::vector<u32>().swap(rt->layers);
     }
     if (gpu.buf[0] && in_use.size() < 16) {
@@ -1569,7 +1599,8 @@ Shader& EnhancedPost::activate_composite(SharedRenderState* render_state, int w,
   glUniform1f(glGetUniformLocation(id, "sunny"), m_sunny * on);
   glUniform1f(glGetUniformLocation(id, "sheet"), m_sheet * on);
   glUniform2f(glGetUniformLocation(id, "snow_heat"), m_snow * on * fall, m_heat * on);
-  glUniform1f(glGetUniformLocation(id, "snow_cover"), m_snow_cover * m_settings.snow_cover * on);
+  glUniform1f(glGetUniformLocation(id, "snow_cover"),
+              m_snow_cover * (m_snow_deep ? std::max(m_settings.snow_cover, 0.95f) : m_settings.snow_cover) * on);
   glUniform4f(glGetUniformLocation(id, "bolt"), m_bolt[0], m_bolt[1], m_bolt[2],
               m_bolt[3] * m_storm * on);
   {

@@ -649,7 +649,7 @@
 (define-extern enhanced-update-pushers (function none))
 (define-extern start (function symbol continue-point target))
 
-(define *enhanced-player-vec* (new 'static 'vector))
+(define *enhanced-player-vec* (new 'static 'inline-array vector 2 (new 'static 'vector) (new 'static 'vector)))
 
 ;; Enhanced: JAK_ENHANCED_JAK1_BLAST=1 (test runs): a dark eco crate's explosion 6 m in front of Jak
 ;; every 3 s, to see the renderer's flash and shockwave
@@ -717,7 +717,7 @@
                        :to *entity-pool*))))
   ;; Enhanced: grass bends away from Jak
   ;; w: 0 elsewhere, 1 on foot on sand, dirt or snow, 2 on the zoomer (footprints and ruts), 3 on foot
-  (let ((v *enhanced-player-vec*))
+  (let ((v (-> *enhanced-player-vec* 0)))
     (vector-copy! v (-> self control trans))
     (set! (-> v w)
           (cond
@@ -735,7 +735,8 @@
         (+! (-> v w) 512.0))
     (if (= (-> self state name) 'target-hit)
         (+! (-> v w) 2048.0))
-    (pc-enhanced-set-player (the-as pointer v)))
+    (pc-enhanced-set-player (the-as pointer v))
+    (set! *enhanced-snow-lift* (-> *enhanced-player-vec* 1 w)))
   ;; and from whoever is around him (defined in nav-enemy.gc, later in GAME.CGO)
   (enhanced-update-pushers)
   (none))

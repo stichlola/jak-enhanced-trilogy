@@ -136,6 +136,7 @@ enum class ShaderId {
   ENH_COMPOSITE_DRY = 68,  // Enhanced: enh_composite without the water's surface (ENH_NO_WATER)
   ENH_COMPOSITE_WET = 69,  // Enhanced: enh_composite with only the water's surface (ENH_WET_ONLY)
   ENH_LAMPS = 70,  // Enhanced: the lamps' light for the Performance preset (lights.lite)
+  ENH_SNOW = 71,  // Enhanced: snow with a thickness (EnhancedSnow)
   MAX_SHADERS
 };
 

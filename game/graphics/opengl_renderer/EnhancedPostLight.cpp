@@ -895,6 +895,8 @@ void EnhancedPost::update_scene() {
     static const char* cover_test = std::getenv("JAK_ENHANCED_SNOW_COVER");
     if (cover_test) {
       m_snow_cover = (float)std::atof(cover_test);
+    } else if (m_settings.snow_stays) {
+      m_snow_cover = std::min(1.f, m_snow_cover + dt * 0.5f);
     } else if (m_snow > 0.05f) {
       m_snow_cover = std::min(1.f, m_snow_cover + dt * m_snow / 360.f);
     } else {

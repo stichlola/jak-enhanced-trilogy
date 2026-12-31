@@ -549,6 +549,8 @@ uniform vec4 dust_wind;         // the wind (world xz, unit), how far it carried
 uniform float sheet;            // sheet lightning: the whole sky lit from inside the clouds (0..1)
 uniform vec2 snow_heat;          // snowfall, hot air over lava (0..1)
 uniform float snow_cover;        // snow lying on the ground (0..1)
+uniform vec3 tune_snow_tint = vec3(0.94, 0.99, 1.08);  // (against the warm grade, which made it beige)
+uniform float tune_snow_gain = 1.75;  // the snow's own surface (EnhancedSnow): how much brighter than the game lit it
 uniform vec4 strike;            // a bolt to the ground: its foot's elevation (sine), the cloud base's, its distance (game units), on
 uniform vec4 sky_kind;          // the evening's sky: stars shown (0..1), the moon's lit part, red eclipse, red sunset now
 uniform float sunny;            // a bright summer day (Jak 1's Sandover): deep blue sky, white clouds
@@ -5406,9 +5408,14 @@ void composite_unused() {
       // not a lamp. Capped below white so it keeps its shading, grain from the patch noise)
       // (half from the daylight alone, so it stays white on dark wood and stone too)
       float day = clamp(sky_sun.w * 2.5, 0.0, 1.0);
-      float light = clamp(mix(luma(c) * 1.4, 0.55 * (0.3 + 0.7 * day), 0.4), 0.03, 0.72);
-      light *= 0.9 + 0.12 * n;
-      c = mix(c, vec3(0.88, 0.92, 1.0) * light, lie * 0.9);
+      // (EnhancedSnow's surface is white already: it keeps its own relief)
+      float lc = luma(c);
+      float own = smoothstep(0.75, 0.9, min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), 0.02));
+      float light = mix(mix(lc * 1.4, 0.55 * (0.3 + 0.7 * day), 0.4) * (0.9 + 0.12 * n), lc * tune_snow_gain, own);
+      light = clamp(light, 0.03, mix(0.72, 0.95, own));
+      // (blue in the shade, white in the light)
+      c = mix(c, mix(vec3(0.80, 0.90, 1.06), vec3(0.98, 0.99, 1.0), smoothstep(0.25, 0.8, light)) * light *
+                 mix(vec3(1.0), tune_snow_tint, own), lie * 0.9);
     }
     // the bare ground between the patches is damp from melt: darker, less saturated
     float damp = on_jak ? 0.0 : snow_cover * slope * (1.0 - lie);

@@ -31,6 +31,7 @@
 #include "game/graphics/opengl_renderer/foreground/Merc2BucketRenderer.h"
 #include "game/graphics/opengl_renderer/foreground/Shadow2.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedGrass.h"
+#include "game/graphics/opengl_renderer/loader/EnhancedSnow.h"
 #include "game/graphics/opengl_renderer/ocean/OceanMidAndFar.h"
 #include "game/graphics/opengl_renderer/ocean/OceanNear.h"
 #include "game/graphics/opengl_renderer/sprite/Sprite3.h"
@@ -1583,6 +1584,12 @@ void OpenGLRenderer::dispatch_buckets_jak1(DmaFollower dma,
     vif_interrupt_callback(bucket_id);
     m_category_times[(int)m_bucket_categories[bucket_id]] += bucket_prof.get_elapsed_time();
 
+    // Enhanced: the snow lying on the solid background, before what's seen through
+    if (bucket_id == 31 - 1) {
+      auto p = prof.make_scoped_child("enhanced-snow");
+      enhanced_draw_snow(&m_render_state, p);
+    }
+
     // hack to draw the collision mesh in the middle the drawing
     if (bucket_id == 31 - 1 && Gfx::g_global_settings.collision_enable) {
       auto p = prof.make_scoped_child("collision-draw");
@@ -1662,6 +1669,12 @@ void OpenGLRenderer::dispatch_buckets_jak2(DmaFollower dma,
     m_render_state.next_bucket += 16;
     vif_interrupt_callback(bucket_id + 1);
     m_category_times[(int)m_bucket_categories[bucket_id]] += bucket_prof.get_elapsed_time();
+
+    // Enhanced: the snow lying on the solid background, before what's seen through
+    if (bucket_id + 1 == (int)jak2::BucketId::TEX_L0_ALPHA) {
+      auto p = prof.make_scoped_child("enhanced-snow");
+      enhanced_draw_snow(&m_render_state, p);
+    }
 
     // hack to draw the collision mesh in the middle the drawing
     if (bucket_id + 1 == (int)jak2::BucketId::TEX_L0_ALPHA &&
@@ -1750,6 +1763,12 @@ void OpenGLRenderer::dispatch_buckets_jak3(DmaFollower dma,
     m_render_state.next_bucket += 16;
     vif_interrupt_callback(bucket_id + 1);
     m_category_times[(int)m_bucket_categories[bucket_id]] += bucket_prof.get_elapsed_time();
+
+    // Enhanced: the snow lying on the solid background, before what's seen through
+    if (bucket_id + 1 == (int)jak3::BucketId::TEX_L0_ALPHA) {
+      auto p = prof.make_scoped_child("enhanced-snow");
+      enhanced_draw_snow(&m_render_state, p);
+    }
 
     // hack to draw the collision mesh in the middle the drawing
     if (bucket_id + 1 == (int)jak3::BucketId::TEX_L0_ALPHA &&

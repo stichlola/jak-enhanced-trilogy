@@ -597,6 +597,14 @@ void EnhancedPost::draw_menu() {
       }
       ImGui::SetNextItemWidth(200);
       menu_slider_float("Snow on the ground", &s.snow_cover, 0.f, 1.f, "%.2f");
+      ImGui::SetNextItemWidth(200);
+      s.snow_depth = std::clamp(s.snow_depth, 0, 4);
+      ImGui::Combo("Snow depth", &s.snow_depth, "Only white ground\0A little\0Medium\0A lot\0Very much\0");
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("How deep the snow can get while it snows: 6 cm, 22 cm, half a meter, a meter.\n"
+                          "You walk on it and leave tracks; new snow fills them again.");
+      }
+      check("Snow always on the ground", &s.snow_stays);
       if (enhanced_fog_game()) {
         // Enhanced's fog: with the weather, or held at none, the light one or the heavy one
         ImGui::SetNextItemWidth(200);
@@ -1022,6 +1030,8 @@ std::string EnhancedPost::menu_settings_json() const {
   j["motes"] = s.motes;
   j["ambience"] = s.ambience;
   j["snow_cover"] = s.snow_cover;
+  j["snow_depth"] = s.snow_depth;
+  j["snow_stays"] = s.snow_stays;
   j["weather"] = s.weather;
   j["weather_mix"] = s.weather_mix;
   j["season"] = s.season;
@@ -1138,6 +1148,8 @@ void EnhancedPost::apply_menu_settings(const std::string& text) {
   get("motes", s.motes);
   get("ambience", s.ambience);
   get("snow_cover", s.snow_cover);
+  get("snow_depth", s.snow_depth);
+  get("snow_stays", s.snow_stays);
   get("weather", s.weather);
   s.weather = std::clamp(s.weather, 0, kWeatherCount - 1);
   {

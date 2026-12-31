@@ -1794,6 +1794,7 @@
                                              )
           )
     (pc-enhanced-set-player (the-as pointer v))
+    (set! *enhanced-snow-lift* (-> *enhanced-player-vec* 1 w))
     )
   ;; and from whoever is around him (defined in nav-enemy.gc, later in GAME.CGO)
   (enhanced-update-pushers)
