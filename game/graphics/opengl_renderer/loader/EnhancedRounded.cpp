@@ -37,6 +37,7 @@ using Rules = std::unordered_map<std::string, Rule>;
 struct Config {
   Rules protos, wind, tfrag;
   std::unordered_map<std::string, std::string> leaves;  // texture -> model
+  std::unordered_map<std::string, std::string> models;  // TIE proto -> model, in the proto's own space
   // texture -> our pictures in its place: the first everywhere, the others on a few of its tiles
   struct Pictures {
     std::vector<std::string> files;
@@ -69,6 +70,12 @@ Config load_config() {
     if (j.contains("leaves") && !(std::getenv("JAK_ENHANCED_LEAVES") && std::getenv("JAK_ENHANCED_LEAVES")[0] == '0')) {
       for (const auto& [name, v] : j.at("leaves").items()) {
         c.leaves[name] = v.get<std::string>();
+      }
+    }
+    if (j.contains("models") &&
+        !(std::getenv("JAK_ENHANCED_MODELS") && std::getenv("JAK_ENHANCED_MODELS")[0] == '0')) {
+      for (const auto& [name, v] : j.at("models").items()) {
+        c.models[name] = v.get<std::string>();
       }
     }
     if (j.contains("textures") &&
@@ -1027,6 +1034,410 @@ void model_leaves(tfrag3::Level& level,
            copies, wind_leaves.size(), still_leaves.size(), verts.size() - before);
 }
 
+// A model that stands in for a TIE proto: made in the proto's own space (meters, y up), a part for each
+// material. A material named as one of the level's textures is drawn with that one.
+struct PieceModel {
+  struct Part {
+    std::string tex;
+    std::vector<Vec3> pos, nrm;  // (pos in game units)
+    std::vector<std::array<float, 2>> uv;
+    std::vector<u32> indices;
+  };
+  std::vector<Part> parts;
+};
+
+bool load_piece(const std::string& file, PieceModel& out) {
+  const auto path = file_util::get_jak_project_dir() / "custom_assets" /
+                    game_version_names[g_game_version] / "scenery" / file;
+  tinygltf::TinyGLTF loader;
+  tinygltf::Model model;
+  std::string err, warn;
+  if (!loader.LoadBinaryFromFile(&model, &err, &warn, path.string())) {
+    lg::warn("[enhanced] models: can't read {}: {}", path.string(), err);
+    return false;
+  }
+  for (const auto& n : gltf_util::flatten_nodes_from_all_scenes(model)) {
+    const auto& node = model.nodes[n.node_idx];
+    if (node.mesh < 0) {
+      continue;
+    }
+    for (const auto& prim : model.meshes[node.mesh].primitives) {
+      if (prim.mode != TINYGLTF_MODE_TRIANGLES || prim.indices < 0 || prim.material < 0) {
+        continue;
+      }
+      auto ex = gltf_util::gltf_vertices(model, prim.attributes, n.w_T_node, false, true, "");
+      auto& part = out.parts.emplace_back();
+      part.tex = model.materials[prim.material].name;
+      for (size_t i = 0; i < ex.vtx.size(); i++) {
+        const auto& v = ex.vtx[i];
+        part.pos.push_back(Vec3(v.x, v.y, v.z));
+        part.nrm.push_back(i < ex.normals.size() ? ex.normals[i] : Vec3(0, 1, 0));
+        part.uv.push_back({v.s, v.t});
+      }
+      auto inds = gltf_util::gltf_index_buffer(model, prim.indices, 0);
+      part.indices.assign(inds.begin(), inds.end());
+    }
+  }
+  return !out.parts.empty();
+}
+
+// the point of a triangle nearest to p, as its corners' weights (Ericson, Real-Time Collision Detection)
+std::array<float, 3> nearest_on(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
+  const Vec3 ab = b - a, ac = c - a, ap = p - a;
+  const float d1 = ab.dot(ap), d2 = ac.dot(ap);
+  if (d1 <= 0 && d2 <= 0) {
+    return {1, 0, 0};
+  }
+  const Vec3 bp = p - b;
+  const float d3 = ab.dot(bp), d4 = ac.dot(bp);
+  if (d3 >= 0 && d4 <= d3) {
+    return {0, 1, 0};
+  }
+  const float vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const float v = d1 / std::max(d1 - d3, 1e-9f);
+    return {1 - v, v, 0};
+  }
+  const Vec3 cp = p - c;
+  const float d5 = ab.dot(cp), d6 = ac.dot(cp);
+  if (d6 >= 0 && d5 <= d6) {
+    return {0, 0, 1};
+  }
+  const float vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const float w = d2 / std::max(d2 - d6, 1e-9f);
+    return {1 - w, 0, w};
+  }
+  const float va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const float w = (d4 - d3) / std::max(d4 - d3 + d5 - d6, 1e-9f);
+    return {0, 1 - w, w};
+  }
+  const float k = 1.f / std::max(va + vb + vc, 1e-9f);
+  return {1 - (vb + vc) * k, vb * k, vc * k};
+}
+
+/*!
+ * The listed protos' copies drawn with our models: each in its copy's place and turn, lit by the baked
+ * light of the nearest point of the game's piece, culled with it. The collision stays the game's.
+ */
+void model_pieces(tfrag3::Level& level, tfrag3::TieTree& tree, Blend& blend, const Config& config) {
+  auto& verts = tree.unpacked.vertices;
+  auto& indices = tree.unpacked.indices;
+  const auto& packed = tree.packed_vertices;
+  std::map<u16, std::pair<std::string, PieceModel>> models;  // by the proto's index
+  for (size_t p = 0; p < tree.proto_names.size(); p++) {
+    std::string name = tree.proto_names[p];
+    if (name.size() > 3 && name.compare(name.size() - 3, 3, ".mb") == 0) {
+      name.resize(name.size() - 3);
+    }
+    const auto it = config.models.find(name);
+    PieceModel m;
+    if (it != config.models.end() && load_piece(it->second, m)) {
+      models[(u16)p] = {name, std::move(m)};
+    }
+  }
+  if (models.empty()) {
+    return;
+  }
+  std::vector<u32> ends;  // the unpacked vertices of each matrix group: up to
+  u32 total = 0;
+  for (const auto& g : packed.matrix_groups) {
+    ends.push_back(total += g.end_vert - g.start_vert);
+  }
+  auto matrix_of = [&](u32 v) {
+    const size_t g = std::upper_bound(ends.begin(), ends.end(), v) - ends.begin();
+    return g < ends.size() ? packed.matrix_groups[g].matrix_idx : -1;
+  };
+
+  struct Copy {
+    std::vector<Tri> tris;
+    size_t draw = SIZE_MAX, group = 0;  // its first piece's: drawn there
+  };
+  std::map<std::pair<u16, int>, Copy> copies;
+  std::vector<size_t> start(tree.static_draws.size());
+  for (size_t d = 0; d < tree.static_draws.size(); d++) {
+    const auto& draw = tree.static_draws[d];
+    size_t at = start[d] = draw.unpacked.idx_of_first_idx_in_full_buffer;
+    for (size_t g = 0; g < draw.vis_groups.size(); g++) {
+      const auto& vis = draw.vis_groups[g];
+      if (models.count(vis.tie_proto_idx)) {
+        each_tri(&indices[at], vis.num_inds, tree.use_strips, [&](const Tri& t) {
+          const int m = matrix_of(t[0]);
+          if (m < 0) {
+            return;
+          }
+          auto& c = copies[{vis.tie_proto_idx, m}];
+          if (c.draw == SIZE_MAX) {
+            c.draw = d;
+            c.group = g;
+          }
+          c.tris.push_back(t);
+        });
+      }
+      at += vis.num_inds;
+    }
+  }
+
+  // each copy's model, its triangles by the draw they stand by and the texture
+  std::map<std::pair<size_t, s32>, std::vector<std::vector<u32>>> made;
+  TieMix mix{verts, blend, false};
+  std::map<u16, int> count;
+  const size_t before = verts.size();
+  for (const auto& [key, copy] : copies) {
+    const auto& [name, model] = models.at(key.first);
+    const auto& mat = packed.matrices[key.second];
+    auto axis = [&](int i) { return Vec3(mat[i].x(), mat[i].y(), mat[i].z()); };
+    const Vec3 ax = axis(0), ay = axis(1), az = axis(2), at = axis(3);
+    const float flip = ax.cross(ay).dot(az) < 0 ? -1.f : 1.f;
+    const s32 old_tex = tree.static_draws[copy.draw].tree_tex_id;
+    for (const auto& part : model.parts) {
+      s32 tex = -1;
+      for (size_t i = 0; i < level.textures.size(); i++) {
+        if (level.textures[i].debug_name == part.tex &&
+            (tex < 0 || (old_tex >= 0 && (size_t)old_tex < level.textures.size() &&
+                         level.textures[i].debug_tpage_name == level.textures[old_tex].debug_tpage_name &&
+                         level.textures[tex].debug_tpage_name != level.textures[old_tex].debug_tpage_name))) {
+          tex = (s32)i;
+        }
+      }
+      if (tex < 0) {
+        lg::warn("[enhanced] models {}: no texture {} in the level", name, part.tex);
+        tex = old_tex;
+      }
+      const u32 base = (u32)verts.size();
+      for (size_t i = 0; i < part.pos.size(); i++) {
+        const Vec3 &v = part.pos[i], &n = part.nrm[i];
+        const Vec3 p = ax * v.x() + ay * v.y() + az * v.z() + at;
+        // (normals by the axes' inverse lengths)
+        const Vec3 wn = unit(ax * (n.x() / ax.dot(ax)) + ay * (n.y() / ay.dot(ay)) + az * (n.z() / az.dot(az)));
+        float best = 1e30f;
+        Tri from = copy.tris[0];
+        std::array<float, 3> w{1, 0, 0};
+        for (const auto& t : copy.tris) {
+          const Vec3 a = mix.pos(t[0]), b = mix.pos(t[1]), c = mix.pos(t[2]);
+          const auto k = nearest_on(p, a, b, c);
+          const Vec3 q = a * k[0] + b * k[1] + c * k[2] - p;
+          // (of two faces over a corner, the one that faces the same way)
+          const float off = q.dot(q) + 4096.f * 4096.f * 0.04f * (1.f - std::abs(unit((b - a).cross(c - a)).dot(wn)));
+          if (off < best) {
+            best = off;
+            from = t;
+            w = k;
+          }
+        }
+        const u32 id = mix.add(from, w, p, wn);
+        verts[id].s = part.uv[i][0];
+        verts[id].t = part.uv[i][1];
+        verts[id].nor = TieMix::pack(wn, 0);
+      }
+      auto& groups = made[{copy.draw, tex}];
+      groups.resize(tree.static_draws[copy.draw].vis_groups.size());
+      auto& out = groups[copy.group];
+      for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+        out.push_back(base + part.indices[i]);
+        out.push_back(base + part.indices[flip < 0 ? i + 2 : i + 1]);
+        out.push_back(base + part.indices[flip < 0 ? i + 1 : i + 2]);
+        if (tree.use_strips) {
+          out.push_back(UINT32_MAX);
+        }
+      }
+    }
+    count[key.first]++;
+  }
+
+  // the game's triangles of them out, ours in draws of their own after each (the categories keep to theirs)
+  std::vector<tfrag3::StripDraw> draws;
+  std::vector<u32> out, place(tree.static_draws.size() + 1);
+  out.reserve(indices.size());
+  const int per_tri = tree.use_strips ? 4 : 3;
+  for (size_t d = 0; d < tree.static_draws.size(); d++) {
+    place[d] = (u32)draws.size();
+    auto draw = tree.static_draws[d];
+    const auto had = draw.vis_groups;
+    size_t at = start[d];
+    draw.unpacked.idx_of_first_idx_in_full_buffer = (u32)out.size();
+    for (auto& vis : draw.vis_groups) {
+      const u32 was = vis.num_inds;
+      if (models.count(vis.tie_proto_idx)) {
+        const size_t from = out.size();
+        const u32 tris = vis.num_tris;
+        each_tri(&indices[at], was, tree.use_strips, [&](const Tri& t) {
+          if (matrix_of(t[0]) < 0) {
+            out.insert(out.end(), t.begin(), t.end());
+            if (tree.use_strips) {
+              out.push_back(UINT32_MAX);
+            }
+          }
+        });
+        vis.num_inds = (u32)(out.size() - from);
+        vis.num_tris = vis.num_inds / per_tri;
+        draw.num_triangles -= std::min(draw.num_triangles, tris - std::min(tris, vis.num_tris));
+      } else {
+        out.insert(out.end(), indices.begin() + at, indices.begin() + at + was);
+      }
+      at += was;
+    }
+    draws.push_back(std::move(draw));
+    for (auto it = made.lower_bound({d, INT32_MIN}); it != made.end() && it->first.first == d; ++it) {
+      auto ours = tree.static_draws[d];
+      ours.tree_tex_id = it->first.second;
+      ours.vis_groups = had;
+      ours.unpacked.idx_of_first_idx_in_full_buffer = (u32)out.size();
+      ours.num_triangles = 0;
+      for (size_t g = 0; g < it->second.size(); g++) {
+        const auto& li = it->second[g];
+        ours.vis_groups[g].num_inds = (u32)li.size();
+        ours.vis_groups[g].num_tris = (u32)li.size() / per_tri;
+        ours.num_triangles += ours.vis_groups[g].num_tris;
+        out.insert(out.end(), li.begin(), li.end());
+      }
+      draws.push_back(std::move(ours));
+    }
+  }
+  place.back() = (u32)draws.size();
+  for (auto& c : tree.category_draw_indices) {
+    c = place[std::min<size_t>(c, place.size() - 1)];
+  }
+  tree.static_draws = std::move(draws);
+  indices = std::move(out);
+  for (const auto& [p, n] : count) {
+    lg::info("[enhanced] models {}: {} copies", models.at(p).first, n);
+  }
+  lg::info("[enhanced] models: {} new vertices", verts.size() - before);
+}
+
+/*!
+ * The same for the ground's pieces ("tfrag:<texture>" in models): every triangle with that texture out, a
+ * model of them all in, made in the level's own space (meters). Each of its triangles is culled with the
+ * game's piece it is nearest to.
+ */
+void model_ground(tfrag3::Level& level, tfrag3::TfragTree& tree, Blend& blend, const Config& config) {
+  auto& verts = tree.unpacked.vertices;
+  auto& indices = tree.unpacked.indices;
+  auto texture = [&](s32 id) {
+    return id >= 0 && (size_t)id < level.textures.size() ? level.textures[id].debug_name : std::string();
+  };
+  TieMix mix{verts, blend, false};
+  for (const auto& [key, file] : config.models) {
+    if (key.rfind("tfrag:", 0) != 0) {
+      continue;
+    }
+    const std::string old_name = key.substr(6);
+    struct Old {
+      Tri t;
+      Vec3 a, b, c, lo, hi;
+      size_t draw, group;
+    };
+    std::vector<Old> olds;
+    for (size_t d = 0; d < tree.draws.size(); d++) {
+      const auto& draw = tree.draws[d];
+      if (texture(draw.tree_tex_id) != old_name) {
+        continue;
+      }
+      size_t at = draw.unpacked.idx_of_first_idx_in_full_buffer;
+      for (size_t g = 0; g < draw.vis_groups.size(); g++) {
+        each_tri(&indices[at], draw.vis_groups[g].num_inds, tree.use_strips, [&](const Tri& t) {
+          Old o{t, mix.pos(t[0]), mix.pos(t[1]), mix.pos(t[2]), {}, {}, d, g};
+          for (int i = 0; i < 3; i++) {
+            o.lo[i] = std::min({o.a[i], o.b[i], o.c[i]});
+            o.hi[i] = std::max({o.a[i], o.b[i], o.c[i]});
+          }
+          olds.push_back(o);
+        });
+        at += draw.vis_groups[g].num_inds;
+      }
+    }
+    PieceModel model;
+    if (olds.empty() || !load_piece(file, model)) {
+      continue;
+    }
+    const size_t before = verts.size(), had_draws = tree.draws.size();
+    size_t tris = 0;
+    const int per_tri = tree.use_strips ? 4 : 3;
+    for (const auto& part : model.parts) {
+      s32 tex = tree.draws[olds[0].draw].tree_tex_id;
+      for (size_t i = 0; i < level.textures.size(); i++) {
+        if (level.textures[i].debug_name == part.tex) {
+          tex = (s32)i;
+          break;
+        }
+      }
+      const u32 base = (u32)verts.size();
+      std::vector<const Old*> by(part.pos.size());
+      for (size_t i = 0; i < part.pos.size(); i++) {
+        const Vec3 p = part.pos[i];
+        float best = 1e30f;
+        std::array<float, 3> w{1, 0, 0};
+        for (const auto& o : olds) {
+          float box = 0;
+          for (int k = 0; k < 3; k++) {
+            const float out = std::max({o.lo[k] - p[k], p[k] - o.hi[k], 0.f});
+            box += out * out;
+          }
+          if (box >= best) {
+            continue;
+          }
+          const auto k = nearest_on(p, o.a, o.b, o.c);
+          const Vec3 q = o.a * k[0] + o.b * k[1] + o.c * k[2] - p;
+          const float turn = std::abs(unit((o.b - o.a).cross(o.c - o.a)).dot(part.nrm[i]));
+          const float off = q.dot(q) + 4096.f * 4096.f * 0.04f * (1.f - turn);
+          if (off < best) {
+            best = off;
+            by[i] = &o;
+            w = k;
+          }
+        }
+        const u32 id = mix.add(by[i]->t, w, p, part.nrm[i]);
+        verts[id].s = part.uv[i][0];
+        verts[id].t = part.uv[i][1];
+        verts[id].nor = TieMix::pack(part.nrm[i], 0);
+      }
+      std::map<size_t, std::vector<std::vector<u32>>> made;  // by the game's draw, its groups
+      for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+        const Old& o = *by[part.indices[i]];
+        auto& groups = made[o.draw];
+        groups.resize(tree.draws[o.draw].vis_groups.size());
+        for (int k = 0; k < 3; k++) {
+          groups[o.group].push_back(base + part.indices[i + k]);
+        }
+        if (tree.use_strips) {
+          groups[o.group].push_back(UINT32_MAX);
+        }
+      }
+      for (const auto& [d, groups] : made) {
+        auto ours = tree.draws[d];
+        ours.tree_tex_id = tex;
+        ours.unpacked.idx_of_first_idx_in_full_buffer = (u32)indices.size();
+        ours.num_triangles = 0;
+        for (size_t g = 0; g < groups.size(); g++) {
+          ours.vis_groups[g].num_inds = (u32)groups[g].size();
+          ours.vis_groups[g].num_tris = (u32)groups[g].size() / per_tri;
+          ours.num_triangles += ours.vis_groups[g].num_tris;
+          indices.insert(indices.end(), groups[g].begin(), groups[g].end());
+        }
+        tris += ours.num_triangles;
+        tree.draws.push_back(std::move(ours));
+      }
+    }
+    // (the game's own: emptied, their indices left unused)
+    for (size_t d = 0; d < had_draws; d++) {
+      auto& draw = tree.draws[d];
+      if (texture(draw.tree_tex_id) == old_name) {
+        for (auto& vis : draw.vis_groups) {
+          vis.num_inds = 0;
+          vis.num_tris = 0;
+        }
+        draw.num_triangles = 0;
+      }
+    }
+    lg::info("[enhanced] models {}: {} triangles into {}, {} new vertices", key, olds.size(), tris,
+             verts.size() - before);
+  }
+}
+
+const Rules kNoRules;
+
 constexpr u32 kTileOneIn = 6;  // a texture's other pictures: on one in so many of its whole tiles
 
 bool load_picture(const std::string& file, tfrag3::Texture& tex) {
@@ -1360,6 +1771,11 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
     for (const auto& [tex, file] : config.leaves) {
       model_leaves(level, tree, blend, tex, file);
     }
+    model_pieces(level, tree, blend, config);
+    auto modeled = [&](size_t proto) {
+      std::string n = tree.proto_names[proto];
+      return config.models.count(n) || (n.size() > 3 && config.models.count(n.substr(0, n.size() - 3)));
+    };
     round_strips(
         tree.static_draws, tree.unpacked.indices, tree.unpacked.vertices, blend, tree.use_strips,
         [&](size_t d, const tfrag3::StripDraw::VisGroup& vis, std::string* key, bool* own) {
@@ -1367,7 +1783,8 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
           const s32 id = tree.static_draws[d].tree_tex_id;
           const Rule* r = vis.tie_proto_idx < tree.proto_names.size() &&
                                   (id < first_model || first_model == (s32)level.textures.size())
-                              ? find(config.protos, tree.proto_names[vis.tie_proto_idx])
+                              ? find(modeled(vis.tie_proto_idx) ? kNoRules : config.protos,
+                                     tree.proto_names[vis.tie_proto_idx])
                               : nullptr;
           if (r) {
             *key = tree.proto_names[vis.tie_proto_idx];
@@ -1414,9 +1831,10 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
     count.coarse = std::max(count.coarse, blend.spread);
   }
 
-  if (!config.tfrag.empty()) {
+  if (!config.tfrag.empty() || !config.models.empty()) {
     for (auto& tree : level.tfrag_trees[0]) {
       Blend blend{tree.colors, {}};
+      model_ground(level, tree, blend, config);
       round_strips(
           tree.draws, tree.unpacked.indices, tree.unpacked.vertices, blend, tree.use_strips,
           [&](size_t d, const tfrag3::StripDraw::VisGroup&, std::string* key, bool* own) {
