@@ -232,6 +232,7 @@ const float WATER_SKY_MIN = 0.08;     // the reflection's least weight, also see
 const float WATER_GAME_SKY = 0.25;    // where the game's own sea is the body (Jak 1): the sky's share of the mirror (1: in full)
 const float WATER_DUSK_SKY = 0.7;     // ...and as the sun goes down
 const float WATER_DUSK_HUE = 0.6;     // ...when this much of the game's hue gives way to the low sky's
+const float WATER_FAR_CALM = 0.25;    // the mirror's share of the waves' tilt from 110 m on (1: all, restless)
 const float WATER_GRAZE = 0.8;        // grazing, the reflection's strength setting gives way to a full mirror by this share (was 0)
 const float WATER_SCATTER = 0.06;     // the sky's light scattered in the water's body (was 0)
 const float WATER_LOW_SHADE = 0.5;    // in the low sun's shade (dusk, dawn) the water's body dimmer by this share, as the yard around it (was 0)
@@ -4347,7 +4348,12 @@ void composite_unused() {
       }
     }
     vec3 vdir = normalize(p);
-    vec3 r = reflect(vdir, n);
+    // (far off the view grazes the water and a pixel covers whole waves: the ripples' full tilt threw
+    // the mirrored rocks and sky tens of pixels up and down, a restless picture. The mirror calms with
+    // the distance; the body, the glints and the foam keep the waves. tune_water_dbg 91: as before)
+    float calm = abs(tune_water_dbg - 91.0) < 0.5 || abs(tune_water_dbg - 93.0) < 0.5
+        ? 1.0 : mix(1.0, WATER_FAR_CALM, smoothstep(15.0 * 4096.0, 110.0 * 4096.0, z));
+    vec3 r = reflect(vdir, normalize(mix(up_view, n, calm)));
     float facing = clamp(dot(-vdir, n), 0.0, 1.0);
     float wf0 = w_old_sky ? 0.02 : WATER_F0;
     float fresnel = wf0 + (1.0 - wf0) * pow(1.0 - facing, 5.0);
@@ -4487,6 +4493,15 @@ void composite_unused() {
       float efd = texture(tex_T6, env_uv).r;
       if (ed <= 1e-7) {
         refl = mix(refl, env_sky, water_own_sky(env_uv));  // (where the sky shown is ours: ours)
+      } else if (abs(tune_water_dbg - 92.0) > 0.5 && abs(tune_water_dbg - 93.0) > 0.5) {
+        // (what stands far nearer the camera than the water, a palm's leaf over Jak, isn't what the
+        // water there mirrors: its shape lay out at sea and went along with the camera.
+        // tune_water_dbg 92: as before, 93: this and the calm mirror both)
+        float solid = smoothstep(0.3, 0.55, view_z(ed) / z);
+        refl = mix(env_sky, refl, solid);
+        if (solid < 0.5) {
+          refl_uv = vec2(-1.0);  // (the sky's: not in that leaf's shade)
+        }
       }
       bool env_near = texture(tex_T5, vec3(env_uv, 1.0)).r > ed + 1e-7;
       if ((env_near || (efd > 1e-7 && abs(efd - ed) < 1e-7)) && abs(tune_water_dbg - 12.0) > 0.5) {
@@ -4577,11 +4592,13 @@ void composite_unused() {
           // (the sky too: a far backdrop, Haven's great walls, is drawn as sky, without depth)
           if (ed <= 1e-7) {
             pic = mix(pic, env_sky, water_own_sky(suv));  // (where the sky shown is ours: ours)
+          } else if (abs(tune_water_dbg - 92.0) > 0.5 && abs(tune_water_dbg - 93.0) > 0.5) {
+            pic = mix(env_sky, pic, smoothstep(0.3, 0.55, view_z(ed) / z));  // (what hangs before the camera, as above)
           }
           refl = pic;
           env_up = up_k;
-          // (the far sea's fogged picture: not shaded, as in the picture)
-          refl_uv = e_far ? vec2(-1.0) : suv;
+          // (the far sea's fogged picture: not shaded, as in the picture; nor what hangs before the camera)
+          refl_uv = e_far || (ed > 1e-7 && view_z(ed) < 0.42 * z) ? vec2(-1.0) : suv;
         }
       }
     }
@@ -4674,7 +4691,7 @@ void composite_unused() {
           ssr_hit = water_side_fade(quv.x) * smoothstep(0.0, 0.15, edge.y) *
                     (1.0 - smoothstep(ssr_far * mix(0.625, 0.8, mirror_k), ssr_far, z));
           // (the mirror's picture wobbled by the ripples, mostly sideways)
-          quv = clamp(quv + clamp(slope * vec2(0.15, 0.06), -0.015, 0.015) * mirror_k, 0.001, 0.999);
+          quv = clamp(quv + clamp(slope * vec2(0.15, 0.06), -0.015, 0.015) * mirror_k * calm, 0.001, 0.999);
           ssr = texture(tex_T0, quv).rgb;
           ssr_uv = quv;
           break;
@@ -4741,7 +4758,8 @@ void composite_unused() {
           }
           // (the sky, or under the horizon the sea: over that the sky's own color, as on the
           // ray's own bearing)
-          bool open = texelFetch(tex_T29, clamp(ivec2(tuv * hiz_size) >> lv, ivec2(0), ls - 1), lv).r > 1e29;
+          float tile_z = texelFetch(tex_T29, clamp(ivec2(tuv * hiz_size) >> lv, ivec2(0), ls - 1), lv).r;
+          bool open = tile_z > 1e29;
           vec3 pic = open ? env_sky : fog_color;
           if (pic_pt && !(open && tu < 0.01)) {
             vec2 jt = vec2(fract(pic_j + 0.618 * float(i)), fract(pic_j * 7.0 + 0.382 * float(i))) - 0.5;
@@ -4752,6 +4770,8 @@ void composite_unused() {
           }
           if (open) {
             pic = mix(pic, env_sky, water_own_sky(tuv));  // (where the sky shown is ours: ours)
+          } else if (abs(tune_water_dbg - 92.0) > 0.5 && abs(tune_water_dbg - 93.0) > 0.5) {
+            pic = mix(env_sky, pic, smoothstep(0.3, 0.55, tile_z / z));  // (what hangs before the camera)
           }
           acc += vec4(mix(env_sky, pic * (open ? 1.0 : shade_k), water_top_reach(env_tr, tu)), 1.0) * tw;
         }
@@ -8587,7 +8607,10 @@ void composite_unused() {
   // wall behind for the surface and the column vanished (vanilla draws it). Never darker than the
   // game's own picture there (its effects taken out: they come back below)
   float shaft_m = 0.0;
-  if (tune_shaft_keep > 0.0 && z > 0.0) {
+  // (not on water: Jak 1's sea around the near ocean's cells is a translucent draw too. Taken for such
+  // a column, the game's own sea came back over ours there, a pale band with straight sides across
+  // the bay that wiped the reflections. tune_water_dbg 94: as before)
+  if (tune_shaft_keep > 0.0 && z > 0.0 && (WS_DRY || abs(tune_water_dbg - 94.0) < 0.5)) {
     vec3 gn = texture(tex_T11, tex_coord).rgb * 2.0 - 1.0;
     vec3 raw_scene = max(texture(tex_T0, tex_coord).rgb - fx_w * fx_d, 0.0);
     // (only where the game's picture is bright: a decal strip blended over a floor marks it too. On
