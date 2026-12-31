@@ -22,6 +22,7 @@ uniform float tune_shallow_clear = 2.2;  // m: the bed's share falls to a third 
 uniform float tune_shallow_wave = 0.13;  // m: how far the edge wanders in and out (off the triangles)
 uniform float tune_shallow_foam = 0.8;  // the foam at the edge
 uniform vec3 tune_shallow_tint = vec3(0.42, 1.04, 1.06);  // the bed under a meter or more of water
+uniform float tune_shallow_end = 2.5;    // m: the bed fades out this far before its mesh ends
 uniform float tune_shallow_dbg = 0.0;    // 1: the water's depth, 2: where it's the near ocean
 
 float hash(vec2 p) {
@@ -106,6 +107,24 @@ void main() {
   float share = exp(-way / tune_shallow_clear);
   // (all ours in the first half meter: over the cells the game left out there's only its dry sand)
   share = mix(1.0, share, smoothstep(0.4, 1.4, way));
+  // (the beach's mesh just stops some way down, a straight line across the water: faded before it. How
+  // much of the bed there is within tune_shallow_end meters, on rings turned by the pixel)
+  if (way > 0.25 && dist < 90.0) {
+    vec2 r_uv = 0.5 * abs(proj.zw) * tune_shallow_end * 4096.0 / max(b.z, 1.0);
+    r_uv = min(r_uv, vec2(0.25));
+    r_uv.y *= max(-dot(normalize(b), up_view), 0.25);  // (the ring lies on the water)
+    float turn = hash(gl_FragCoord.xy + fract(seconds) * 61.0);
+    float all = 0.0, there = 0.0;
+    for (int i = 0; i < 16; i++) {
+      float a = (float(i) + turn) * 2.39996;
+      vec2 tuv = tex_coord + vec2(cos(a), sin(a)) * sqrt((float(i) + turn) / 16.0) * r_uv;
+      if (tuv.x > 0.0 && tuv.y > 0.0 && tuv.x < 1.0 && tuv.y < 1.0) {
+        all += 1.0;
+        there += step(1e-7, texture(bed_depth, tuv).r);
+      }
+    }
+    share *= mix(1.0, smoothstep(0.5, 1.0, there / max(all, 1.0)), smoothstep(0.25, 0.7, way));
+  }
   // the wet sand, then turquoise as the water takes the red out
   vec3 c = texture(bed_color, tex_coord).rgb;
   // (as dark at the edge as the composite's wet sand on the dry side. The sand's yellow goes too: times
