@@ -25,3 +25,7 @@ add_executable(wind_list
         enhanced/wind_list.cpp
         ../game/graphics/opengl_renderer/loader/EnhancedTieWind.cpp)
 target_link_libraries(wind_list common)
+
+# Jak Enhanced: the moving models of a level (names, sizes, .obj)
+add_executable(merc_dump enhanced/merc_dump.cpp)
+target_link_libraries(merc_dump common)

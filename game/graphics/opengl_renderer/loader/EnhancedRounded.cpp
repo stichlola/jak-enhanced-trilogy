@@ -901,11 +901,16 @@ void model_leaves(tfrag3::Level& level,
                   tfrag3::TieTree& tree,
                   Blend& blend,
                   const std::string& tex_name,
-                  const std::string& file) {
+                  const std::string& file,
+                  const std::vector<bool>& modeled) {
   auto& verts = tree.unpacked.vertices;
   auto& indices = tree.unpacked.indices;
   auto ours = [&](s32 id) {
     return id >= 0 && (size_t)id < level.textures.size() && level.textures[id].debug_name == tex_name;
+  };
+  // (a proto with a model of its own: model_pieces')
+  auto skip = [&](const auto& vis) {
+    return vis.tie_proto_idx < modeled.size() && modeled[vis.tie_proto_idx];
   };
   s32 old_id = -1;
   Surface wind, still;
@@ -921,7 +926,9 @@ void model_leaves(tfrag3::Level& level,
       old_id = draw.tree_tex_id;
       size_t at = draw.unpacked.idx_of_first_idx_in_full_buffer;
       for (const auto& vis : draw.vis_groups) {
-        each_tri(&indices[at], vis.num_inds, tree.use_strips, [&](const Tri& t) { still.add(t); });
+        if (!skip(vis)) {
+          each_tri(&indices[at], vis.num_inds, tree.use_strips, [&](const Tri& t) { still.add(t); });
+        }
         at += vis.num_inds;
       }
     }
@@ -1013,7 +1020,7 @@ void model_leaves(tfrag3::Level& level,
       for (auto& vis : draw.vis_groups) {
         const u32 was = vis.num_inds;
         const size_t start = out.size();
-        if (leaf) {
+        if (leaf && !skip(vis)) {
           each_tri(&indices[at], was, tree.use_strips, [&](const Tri& t) {
             const int card = still_card[still.tri_of.at(Surface::sorted(t))];
             if (done.insert(card).second) {
@@ -1037,6 +1044,8 @@ void model_leaves(tfrag3::Level& level,
   lg::info("[enhanced] leaves {}: {} leaves in the wind ({} modeled), {} still, {} new vertices", tex_name,
            copies, wind_leaves.size(), still_leaves.size(), verts.size() - before);
 }
+
+bool load_picture(const std::string& file, tfrag3::Texture& tex);
 
 // A model that stands in for a TIE proto: made in the proto's own space (meters, y up), a part for each
 // material. A material named as one of the level's textures is drawn with that one.
@@ -1205,9 +1214,16 @@ void model_pieces(tfrag3::Level& level, tfrag3::TieTree& tree, Blend& blend, con
           tex = (s32)i;
         }
       }
-      if (tex < 0) {
-        lg::warn("[enhanced] models {}: no texture {} in the level", name, part.tex);
-        tex = old_tex;
+      if (tex < 0) {  // (or a picture of ours)
+        tfrag3::Texture t = level.textures.at(std::max(old_tex, 0));
+        t.load_to_pool = false;
+        if (load_picture(part.tex, t)) {
+          t.debug_name = part.tex;
+          tex = (s32)level.textures.size();
+          level.textures.push_back(std::move(t));
+        } else {
+          tex = old_tex;
+        }
       }
       const u32 base = (u32)verts.size();
       for (size_t i = 0; i < part.pos.size(); i++) {
@@ -1311,6 +1327,208 @@ void model_pieces(tfrag3::Level& level, tfrag3::TieTree& tree, Blend& blend, con
     lg::info("[enhanced] models {}: {} copies", models.at(p).first, n);
   }
   lg::info("[enhanced] models: {} new vertices", verts.size() - before);
+}
+
+// the point of the old triangles nearest to p, facing as n does: its triangle and weights
+template <typename Pos>
+std::pair<Tri, std::array<float, 3>> nearest_of(const std::vector<Tri>& tris, const Vec3& p, const Vec3& n, Pos&& pos) {
+  float best = 1e30f;
+  std::pair<Tri, std::array<float, 3>> out{tris[0], {1, 0, 0}};
+  for (const auto& t : tris) {
+    const Vec3 a = pos(t[0]), b = pos(t[1]), c = pos(t[2]);
+    const auto k = nearest_on(p, a, b, c);
+    const Vec3 q = a * k[0] + b * k[1] + c * k[2] - p;
+    const float off = q.dot(q) + 4096.f * 4096.f * 0.04f * (1.f - std::abs(unit((b - a).cross(c - a)).dot(n)));
+    if (off < best) {
+      best = off;
+      out = {t, k};
+    }
+  }
+  return out;
+}
+
+/*!
+ * The same for the shrubs: a proto's copies, each in its place and turn, colored as the nearest point of
+ * the game's piece. (The vegetation's own copies of it stay as they are.)
+ */
+std::set<u16> model_shrubs(tfrag3::Level& level, tfrag3::ShrubTree& tree, const Config& config) {
+  std::set<u16> done;  // (protos)
+  auto& verts = tree.unpacked.vertices;
+  const auto& packed = tree.packed_vertices;
+  std::vector<u32> ends;  // the unpacked vertices of each instance group: up to
+  u32 total = 0;
+  for (const auto& g : packed.instance_groups) {
+    ends.push_back(total += g.end_vert - g.start_vert);
+  }
+  for (size_t p = 0; p < tree.proto_names.size(); p++) {
+    std::string name = tree.proto_names[p];
+    if (name.size() > 3 && name.compare(name.size() - 3, 3, ".mb") == 0) {
+      name.resize(name.size() - 3);
+    }
+    const auto it = config.models.find(name);
+    PieceModel model;
+    if (it == config.models.end() || !load_piece(it->second, model)) {
+      continue;
+    }
+    std::map<s32, std::vector<Tri>> copies;  // by matrix
+    std::vector<size_t> draws;
+    for (size_t d = 0; d < tree.static_draws.size(); d++) {
+      const auto& draw = tree.static_draws[d];
+      if (draw.proto_idx != p || draw.enh_tier != 0) {
+        continue;
+      }
+      draws.push_back(d);
+      each_tri(&tree.indices[draw.first_index_index], draw.num_indices, true, [&](const Tri& t) {
+        const size_t g = std::upper_bound(ends.begin(), ends.end(), t[0]) - ends.begin();
+        if (g < ends.size()) {
+          copies[packed.instance_groups[g].matrix_idx].push_back(t);
+        }
+      });
+    }
+    if (copies.empty()) {
+      continue;
+    }
+    done.insert((u16)p);
+    const size_t before = verts.size();
+    const auto first = tree.static_draws[draws[0]];
+    std::vector<tfrag3::ShrubDraw> made;
+    for (const auto& part : model.parts) {
+      auto draw = first;
+      tfrag3::Texture tex = level.textures.at(first.tree_tex_id);
+      tex.load_to_pool = false;
+      if (load_picture(part.tex, tex)) {
+        tex.debug_name = part.tex;
+        draw.tree_tex_id = (u32)level.textures.size();
+        level.textures.push_back(std::move(tex));
+      }
+      draw.mode.set_clamp_s_enable(false);
+      draw.mode.set_clamp_t_enable(false);
+      draw.first_index_index = (u32)tree.indices.size();
+      for (const auto& [m, tris] : copies) {
+        const auto& mat = packed.matrices[m];
+        auto axis = [&](int i) { return Vec3(mat[i].x(), mat[i].y(), mat[i].z()); };
+        const Vec3 ax = axis(0), ay = axis(1), az = axis(2), at = axis(3);
+        const u32 base = (u32)verts.size();
+        for (size_t i = 0; i < part.pos.size(); i++) {
+          const Vec3 &v = part.pos[i], &n = part.nrm[i];
+          const Vec3 q = ax * v.x() + ay * v.y() + az * v.z() + at;
+          const Vec3 wn = unit(ax * (n.x() / ax.dot(ax)) + ay * (n.y() / ay.dot(ay)) + az * (n.z() / az.dot(az)));
+          const auto [t, w] = nearest_of(tris, q, wn, [&](u32 k) { return Vec3(verts[k].x, verts[k].y, verts[k].z); });
+          const u32 id = ShrubMix{verts}.add(t, w, q, wn);
+          verts[id].s = part.uv[i][0];
+          verts[id].t = part.uv[i][1];
+          verts[id].pad0 = TieMix::pack(wn, 0);
+        }
+        for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+          for (int k = 0; k < 3; k++) {
+            tree.indices.push_back(base + part.indices[i + k]);
+          }
+          tree.indices.push_back(UINT32_MAX);
+        }
+      }
+      draw.num_indices = (u32)tree.indices.size() - draw.first_index_index;
+      draw.num_triangles = draw.num_indices / 4;
+      made.push_back(draw);
+    }
+    // (ours in the place of the game's first; a list of the same draws, so what counts them by number holds)
+    for (size_t k = 0; k < draws.size(); k++) {
+      auto& draw = tree.static_draws[draws[k]];
+      if (k < made.size()) {
+        draw = made[k];
+      } else {
+        draw.num_indices = draw.num_triangles = 0;
+      }
+    }
+    for (size_t k = draws.size(); k < made.size(); k++) {
+      tree.static_draws.push_back(made[k]);
+    }
+    lg::info("[enhanced] models {}: {} copies, {} new vertices", name, copies.size(), verts.size() - before);
+  }
+  return done;
+}
+
+/*!
+ * The same for a moving model: "merc:<model>". A part's material names the game's draw it stands in for by
+ * its texture, or "<picture of ours>@<that texture>"; the model's other draws stay. Each vertex moves with
+ * the bone of the old draw's nearest point.
+ */
+void model_mercs(tfrag3::Level& level, const Config& config) {
+  auto& md = level.merc_data;
+  for (auto& model : level.merc_data.models) {
+    const auto it = config.models.find("merc:" + model.name);
+    PieceModel ours;
+    if (it == config.models.end() || !load_piece(it->second, ours)) {
+      continue;
+    }
+    size_t tris = 0;
+    for (const auto& part : ours.parts) {
+      const size_t cut = part.tex.find('@');
+      const std::string old_name = cut == std::string::npos ? part.tex : part.tex.substr(cut + 1);
+      tfrag3::MercDraw* draw = nullptr;
+      for (auto& effect : model.effects) {
+        for (auto& d : effect.all_draws) {
+          if (!draw && !effect.has_mod_draw && d.tree_tex_id >= 0 && (size_t)d.tree_tex_id < level.textures.size() &&
+              level.textures[d.tree_tex_id].debug_name == old_name) {
+            draw = &d;
+          }
+        }
+      }
+      std::vector<Tri> olds;
+      if (draw) {
+        each_tri(&md.indices[draw->first_index], draw->index_count, !draw->no_strip,
+                 [&](const Tri& t) { olds.push_back(t); });
+      }
+      if (olds.empty()) {
+        lg::warn("[enhanced] models {}: no draw with {}", it->first, old_name);
+        continue;
+      }
+      if (cut != std::string::npos) {
+        const std::string picture = part.tex.substr(0, cut);
+        s32 id = -1;
+        for (size_t i = 0; i < level.textures.size(); i++) {
+          if (level.textures[i].debug_name == picture) {
+            id = (s32)i;
+          }
+        }
+        if (id < 0) {
+          tfrag3::Texture tex = level.textures[draw->tree_tex_id];
+          tex.load_to_pool = false;
+          if (load_picture(picture, tex)) {
+            tex.debug_name = picture;
+            id = (s32)level.textures.size();
+            level.textures.push_back(std::move(tex));
+          }
+        }
+        draw->tree_tex_id = id < 0 ? draw->tree_tex_id : id;
+      }
+      draw->mode.set_clamp_s_enable(false);
+      draw->mode.set_clamp_t_enable(false);
+      const u32 base = (u32)md.vertices.size();
+      for (size_t i = 0; i < part.pos.size(); i++) {
+        const auto [t, w] =
+            nearest_of(olds, part.pos[i], part.nrm[i], [&](u32 v) { return md.vertices[v].pos_vec; });
+        tfrag3::MercVertex v = md.vertices[t[std::max_element(w.begin(), w.end()) - w.begin()]];
+        v.pos_vec = part.pos[i];
+        v.normal_vec = part.nrm[i];
+        v.st[0] = part.uv[i][0];
+        v.st[1] = part.uv[i][1];
+        md.vertices.push_back(v);
+      }
+      // (strips of one triangle: a list in its first draw means a player's model to Merc2)
+      draw->no_strip = false;
+      draw->first_index = (u32)md.indices.size();
+      for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+        for (int k = 0; k < 3; k++) {
+          md.indices.push_back(base + part.indices[i + k]);
+        }
+        md.indices.push_back(UINT32_MAX);
+      }
+      draw->index_count = (u32)md.indices.size() - draw->first_index;
+      draw->num_triangles = draw->index_count / 4;
+      tris += draw->num_triangles;
+    }
+    lg::info("[enhanced] models {}: {} triangles", it->first, tris);
+  }
 }
 
 /*!
@@ -1824,17 +2042,19 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
     return id >= 0 && (size_t)id < level.textures.size() ? level.textures[id].debug_name : std::string();
   };
 
+  model_mercs(level, config);
   for (auto& tree : level.tie_trees[0]) {
     Blend blend{tree.colors, {}};
     const s32 first_model = (s32)level.textures.size();
+    std::vector<bool> modeled;
+    for (const auto& n : tree.proto_names) {
+      modeled.push_back(config.models.count(n) ||
+                        (n.size() > 3 && config.models.count(n.substr(0, n.size() - 3))));
+    }
     for (const auto& [tex, file] : config.leaves) {
-      model_leaves(level, tree, blend, tex, file);
+      model_leaves(level, tree, blend, tex, file, modeled);
     }
     model_pieces(level, tree, blend, config);
-    auto modeled = [&](size_t proto) {
-      std::string n = tree.proto_names[proto];
-      return config.models.count(n) || (n.size() > 3 && config.models.count(n.substr(0, n.size() - 3)));
-    };
     round_strips(
         tree.static_draws, tree.unpacked.indices, tree.unpacked.vertices, blend, tree.use_strips,
         [&](size_t d, const tfrag3::StripDraw::VisGroup& vis, std::string* key, bool* own) {
@@ -1842,7 +2062,7 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
           const s32 id = tree.static_draws[d].tree_tex_id;
           const Rule* r = vis.tie_proto_idx < tree.proto_names.size() &&
                                   (id < first_model || first_model == (s32)level.textures.size())
-                              ? find(modeled(vis.tie_proto_idx) ? kNoRules : config.protos,
+                              ? find(modeled[vis.tie_proto_idx] ? kNoRules : config.protos,
                                      tree.proto_names[vis.tie_proto_idx])
                               : nullptr;
           if (r) {
@@ -1911,9 +2131,10 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
   }
 
   for (auto& tree : level.shrub_trees) {
+    const auto modeled = model_shrubs(level, tree, config);
     std::map<u16, Surface> surfaces;
     for (const auto& draw : tree.static_draws) {
-      const Rule* r = draw.proto_idx < tree.proto_names.size()
+      const Rule* r = draw.proto_idx < tree.proto_names.size() && !modeled.count(draw.proto_idx)
                           ? find(config.protos, tree.proto_names[draw.proto_idx])
                           : nullptr;
       // (the vegetation's own copies are moved about later, by their vertices: left as they are)

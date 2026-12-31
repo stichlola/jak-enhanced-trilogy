@@ -2,6 +2,10 @@
 // stay edges, each side split into n
 {
   "protos": {
+    // (the rock walls: worn edges)
+    "wallmed-01": [50, 3], "wallmed-03": [50, 3], "walllarge-01": [50, 3], "wallsmall-02": [50, 3], "wallsmall-04": [50, 3],
+    "walltall-01": [50, 3], "walltall-02": [50, 3], "groundlarge": [50, 3], "groundsmall": [50, 3], "cliffsmall-bottomed": [50, 3],
+    "cliffmed-8m-bottomed": [50, 3], "cliffplatsmall": [50, 3],
     "palm-01": [70, 4], "palm-straight": [70, 4], "palm-tilt": [70, 4],
     "palmplant-base": [70, 4], "palmplant-top": [70, 4],
     "vil1-roofsupport": [65, 3], "vil1-hut-post": [65, 3], "vil1-inside-beam": [65, 3], "pegs": [65, 3],
@@ -31,6 +35,9 @@
   "leaves": {"vil1-palm-leaf-colorful": "vil1_palm_leaf.glb"},
   // pieces drawn with models of ours, made in their own space (scripts/enhanced/sandover_logs.py)
   "models": {"vil1-hut-beam-front": "vil1_log_front.glb", "vil1-hut-beam-back": "vil1_log_back.glb", "vil1-rooftile-1": "vil1_tile.glb",
+    "palmplant-top": "vil1_plant.glb",
+    // (moving models: scripts/enhanced/sandover_metal.py)
+    "merc:reflector-middle-geo": "vil1_mirror.glb", "merc:medres-jungle1-lod0": "vil1_rings.glb",
     // (tfrag+: over the game's, which stay)
     "tfrag+:vil-under-roof": "vil1_shingles.glb",
     "tfrag:vil-plankwood-onwalls": "vil1_logs.glb",
@@ -40,6 +47,7 @@
   // our pictures (custom_assets/jak1/textures) for the game's: the first everywhere, the others on a tile here and there
   // (a number: meters a repeat, laid flat over the ground)
   "textures": {
+    "vil-beachrock": ["vil1_rock"],
     "vil-beach-01": ["vil1_sand", 4.5], "vil-beach-01path": ["vil1_sand", 4.5],
     "vil-hut-wood-01endcap": ["vil1_log_end"], "vil-hut-roof-tile-01": ["vil1_tile"],
     "vil-wallplaster": ["vil1_plaster", "vil1_plaster_fallen", "vil1_plaster_fallen2"]
