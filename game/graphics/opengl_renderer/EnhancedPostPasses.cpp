@@ -884,9 +884,10 @@ void EnhancedPost::update_snow() {
   const int kind = std::clamp(pick, 0, (int)(sizeof(kSnowDepths) / sizeof(kSnowDepths[0])) - 1);
   // (it shows once the white coat has closed over the ground, then rises)
   const float up = std::clamp((m_snow_cover - 0.25f) / 0.75f, 0.f, 1.f);
-  f.depth = m_under_roof ? 0.f : kSnowDepths[kind] * up;
+  f.depth = m_under_roof || m_snow_flat ? 0.f : kSnowDepths[kind] * up;
   f.full = kSnowDepths[kind];
   f.snowfall = m_snow;
+  f.cover = m_under_roof ? 0.f : m_snow_cover;
   // (deep snow whitens all that faces up around it)
   m_snow_deep = f.depth > 0.1f;
   if (f.depth > 0.f) {

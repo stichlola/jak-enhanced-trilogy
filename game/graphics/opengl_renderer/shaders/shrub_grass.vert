@@ -88,6 +88,7 @@ uniform float tune_grass_var_kinds = 1.0;   // (tuning: variety: how many wispy 
 uniform float tune_grass_var_flowers = 1.0; // (tuning: variety: how many flowers, times)
 uniform float tune_grass_var_dry = 0.8;     // (tuning: variety: the dry streaks' strength)
 uniform sampler2D enh_noise;    // smooth noise, 4 channels, tiling every 32 units (EnhancedGrass make_gl)
+uniform float enh_snow;  // snow lying (0..1): white from the blades' tips down
 uniform float enh_ground_class;  // 1: a ground-class field (the level's own grassy floor)
 
 out vec4 fragment_color;
@@ -690,6 +691,15 @@ void main() {
     vec3 w = fragment_color.rgb * min(1.0, enh_lawn.w / max(max(fragment_color.r, fragment_color.g), 1e-3));
     vec3 l = vec3(dot(w, vec3(0.3, 0.59, 0.11)));
     fragment_color.rgb = (l + (w - l) / 0.62) / 0.92;
+  }
+
+  if (enh_snow > 0.0) {
+    // snow caught on the blades: their tips first, each blade a little sooner or later than the next
+    // (only its color is told here: enh_composite gives it the lying snow's brightness)
+    float low = 1.0 - 1.45 * enh_snow + 0.35 * (rnd(bs, 31u) - 0.5);
+    float caught = smoothstep(low, low + 0.3, t) * smoothstep(0.12, 0.3, enh_snow);
+    float l = dot(fragment_color.rgb, vec3(0.3, 0.59, 0.11));
+    fragment_color.rgb = mix(fragment_color.rgb, vec3(0.94, 0.98, 1.02) * max(l * 1.5, 0.05), caught);
   }
 
   tex_coord = vec3(0.5, 0.5, 1.0);

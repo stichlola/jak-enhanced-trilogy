@@ -602,7 +602,9 @@ void EnhancedPost::draw_menu() {
       ImGui::Combo("Snow depth", &s.snow_depth, "Only white ground\0A little\0Medium\0A lot\0Very much\0");
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("How deep the snow can get while it snows: 6 cm, 22 cm, half a meter, a meter.\n"
-                          "You walk on it and leave tracks; new snow fills them again.");
+                          "You walk on it and leave tracks; new snow fills them again.\n"
+                          "With the changing weather it comes only to Sandover, now and then, once you have\n"
+                          "played for a while. Pick \"Snow\" as the weather to have it anywhere.");
       }
       check("Snow always on the ground", &s.snow_stays);
       if (enhanced_fog_game()) {

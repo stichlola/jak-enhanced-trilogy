@@ -94,6 +94,69 @@ EnhancedPost::FogNow EnhancedPost::fog_now() const {
   return f;
 }
 
+// Jak 1's time played and visits to Sandover, kept next to the settings: its snow is a surprise for
+// later, not the first thing a new player sees of the village
+void EnhancedPost::count_sandover(const std::string& level, bool in_sandover) {
+  if (g_game_version != GameVersion::Jak1 || level.empty() || level == "none" || level == "title" ||
+      level == "intro") {
+    return;
+  }
+  const auto path = file_util::get_user_settings_dir(g_game_version) / "enhanced-progress.json";
+  if (!m_progress_read) {
+    m_progress_read = true;
+    try {
+      if (file_util::file_exists(path.string())) {
+        const auto j = nlohmann::json::parse(file_util::read_text_file(path));
+        m_played_s = j.value("played_s", 0.0);
+        m_sandover_visits = j.value("sandover_visits", 0);
+      }
+    } catch (std::exception& e) {
+      lg::warn("[enhanced] could not read the progress: {}", e.what());
+    }
+  }
+  const double dt = std::clamp(m_time - m_progress_time, 0.0, 0.25);
+  m_progress_time = m_time;
+  // (only while Jak moves now and then: not a game left paused)
+  const float* at = g_enhanced_player.pos;
+  const float moved = std::abs(at[0] - m_progress_at[0]) + std::abs(at[2] - m_progress_at[1]);
+  if (moved > 4096.f) {
+    m_progress_at[0] = at[0];
+    m_progress_at[1] = at[2];
+    m_progress_moved = m_time;
+  }
+  if (m_time - m_progress_moved > 30.0) {
+    return;
+  }
+  m_played_s += dt;
+  // a visit: back after two minutes elsewhere (or the first)
+  m_sandover_away = in_sandover ? 0.0 : m_sandover_away + dt;
+  bool save = m_played_s - m_progress_saved > 30.0;
+  if (!in_sandover && m_sandover_away > 120.0) {
+    m_sandover_left = true;
+  } else if (in_sandover && (m_sandover_left || m_sandover_visits == 0)) {
+    m_sandover_left = false;
+    m_sandover_visits++;
+    save = true;
+    lg::info("[enhanced] Sandover visit {}, {:.0f} min played", m_sandover_visits, m_played_s / 60.0);
+  }
+  if (save) {
+    m_progress_saved = m_played_s;
+    try {
+      nlohmann::json j;
+      j["played_s"] = m_played_s;
+      j["sandover_visits"] = m_sandover_visits;
+      file_util::create_dir_if_needed_for_file(path);
+      file_util::write_text_file(path, j.dump());
+    } catch (std::exception& e) {
+      lg::warn("[enhanced] could not save the progress: {}", e.what());
+    }
+  }
+}
+
+bool EnhancedPost::snow_earned() const {
+  return m_sandover_visits >= 3 && m_played_s >= 3600.0;
+}
+
 void EnhancedPost::update_scene() {
   std::string level;
   float hour = 12.f;
@@ -364,6 +427,8 @@ void EnhancedPost::update_scene() {
   g_weather_now.outdoors = zone.weather.outdoors;
   g_weather_now.zone = zone.name;
   g_weather_now.spell = -1;
+  const bool in_sandover = g_game_version == GameVersion::Jak1 && level.rfind("village1", 0) == 0;
+  count_sandover(level, in_sandover);
   switch (weather_mode) {
     case kWeatherAuto: {
       // changing: a four-minute cycle per area. Rain comes in Haven and the forest (clouds build,
@@ -421,6 +486,12 @@ void EnhancedPost::update_scene() {
         for (int k = 0; k < kSpellKinds; k++) {
           odds[k] = std::max(0.f, w.spells[k] * season.odds[k] * w.season_odds[m_season][k]);
           total += odds[k];
+        }
+        // (snow falls only where it's at home for now: Sandover, once the game has been played for a
+        // while, and Snowy Mountain)
+        if (zone.name != "snow" && !(in_sandover && snow_earned())) {
+          total -= odds[kSnowSpell];
+          odds[kSnowSpell] = 0.f;
         }
         int kind = kFair;
         float acc = 0.f;
@@ -889,18 +960,28 @@ void EnhancedPost::update_scene() {
     // (fading in as the sun clears the horizon)
     g_enhanced_detail_sun[3] = std::clamp((up - 0.02f) / 0.13f, 0.f, 1.f);
   }
+  // (the changing weather's snow piles up only in Sandover, within one spell of it; Snowy Mountain
+  // keeps its white coat alone. A weather picked by hand does it anywhere)
+  const bool snow_auto = weather_mode == kWeatherAuto && !m_settings.snow_stays;
+  m_snow_flat = snow_auto && zone.name == "snow";
+  const float pile_s = snow_auto && in_sandover ? 180.f : 360.f;
+  const float melt_s = snow_auto && !in_sandover && zone.name != "snow" ? 90.f : 240.f;
   // snow lies: it builds up over ~6 minutes of heavy snow, melts in ~4 after (in a minute in the
   // rain). JAK_ENHANCED_SNOW_COVER=<0..1> holds it (screenshots)
   {
     static const char* cover_test = std::getenv("JAK_ENHANCED_SNOW_COVER");
-    if (cover_test) {
+    // (snow.cover in the tuning file: the same, live)
+    static const EnhancedTune t_cover("snow.cover", -1.f);
+    if ((float)t_cover >= 0.f) {
+      m_snow_cover = std::min((float)t_cover, 1.f);
+    } else if (cover_test) {
       m_snow_cover = (float)std::atof(cover_test);
     } else if (m_settings.snow_stays) {
       m_snow_cover = std::min(1.f, m_snow_cover + dt * 0.5f);
     } else if (m_snow > 0.05f) {
-      m_snow_cover = std::min(1.f, m_snow_cover + dt * m_snow / 360.f);
+      m_snow_cover = std::min(1.f, m_snow_cover + dt * m_snow / pile_s);
     } else {
-      m_snow_cover = std::max(0.f, m_snow_cover - dt * (m_rain > 0.1f ? 1.f / 60.f : 1.f / 240.f));
+      m_snow_cover = std::max(0.f, m_snow_cover - dt * (m_rain > 0.1f ? 1.f / 60.f : 1.f / melt_s));
     }
   }
   // the puddles fill over a minute of rain and dry from their rims in, for minutes after

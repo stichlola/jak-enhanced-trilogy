@@ -902,6 +902,14 @@ class EnhancedPost {
   // own buffers, copied into one set of buffers for the levels in use whenever that set changes
   void update_rt(SharedRenderState* render_state);
   void update_snow();
+  void count_sandover(const std::string& level, bool in_sandover);
+  bool snow_earned() const;  // the changing weather may snow on Sandover (3rd visit on, an hour played)
+  bool m_snow_flat = false;  // the white coat only, no thickness (Snowy Mountain)
+  bool m_progress_read = false, m_sandover_left = false;
+  double m_played_s = 0.0, m_progress_time = 0.0, m_progress_moved = -1e9, m_progress_saved = 0.0;
+  double m_sandover_away = 0.0;
+  int m_sandover_visits = 0;
+  float m_progress_at[2] = {0.f, 0.f};
   bool m_snow_deep = false;
   // how much of the sky above Jak is hidden (0..1): a few rays up through the levels' hierarchies
   // (in_room: how much of it by a level that is no street of Jak II's city, the nearest thing over him)

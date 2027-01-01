@@ -19,7 +19,7 @@
 
 namespace {
 constexpr float kMeter = 4096.f;
-constexpr int kN = 512;                       // cells a side, both grids
+constexpr int kN[2] = {512, 768};             // cells a side
 constexpr float kCell[2] = {0.125f, 0.5f};    // m
 constexpr float kMove[2] = {10.f, 40.f};      // built again once the camera is this far off (m)
 constexpr int kLightN = 64;                   // the light's cells a side, over the coarse grid
@@ -28,10 +28,11 @@ constexpr int kTrailN = 1024;
 constexpr float kTrailCell = 0.04f;           // m
 constexpr float kTrailFull = 200.f;           // an untouched cell (255: a rim pushed up over it)
 constexpr int kGridN = 320;                   // quads a side of the drawn grid
-constexpr float kRing[3] = {0.05f, 0.15f, 0.5f};  // m a quad, near to far
+constexpr float kRing[4] = {0.05f, 0.15f, 0.4f, 1.f};  // m a quad, near to far
 
 struct Field {
   bool ok = false;
+  int n = 0;           // cells a side
   int cx = 0, cz = 0;  // the corner, in cells (world)
   float cell = 0.f;
   float full = 0.f;    // the depth it's made for: deep snow goes over the small steps
@@ -58,8 +59,9 @@ float noise2(float x, float z) {
 // (on a thread: only the levels' own data, which their shared pointers keep)
 Field build_field(std::vector<std::shared_ptr<EnhancedRtLevel>> levels, int cx, int cz, int which, float full) {
   const auto t0 = std::chrono::steady_clock::now();
-  constexpr int N = kN;
+  const int N = kN[which];
   Field f;
+  f.n = N;
   f.cell = kCell[which];
   f.full = full;
   f.cx = cx;
@@ -160,7 +162,22 @@ Field build_field(std::vector<std::shared_ptr<EnhancedRtLevel>> levels, int cx, 
       const int s = sum[(size_t)zb * (N + 1) + xb] - sum[(size_t)za * (N + 1) + xb] -
                     sum[(size_t)zb * (N + 1) + xa] + sum[(size_t)za * (N + 1) + xa];
       const size_t c = (size_t)z * N + x;
-      if (s * 2 > (xb - xa) * (zb - za) && second[c] > kNone + 1.f) {
+      // (the ground itself, seen beside what hangs over it: a cable 30 m up over Haven's docks sent the
+      // planks under it down to the sea's floor, two bare stripes along them)
+      const auto ground = [&] {
+        bool under = false;
+        for (int qz = za; qz < zb; qz++) {
+          for (int qx = xa; qx < xb; qx++) {
+            const size_t q = (size_t)qz * N + qx;
+            if (top[q] < top[c] - step) {
+              return false;
+            }
+            under = under || std::abs(second[q] - top[c]) < 0.3f;
+          }
+        }
+        return under;
+      };
+      if (s * 2 > (xb - xa) * (zb - za) && second[c] > kNone + 1.f && !ground()) {
         h[c] = second[c];
         hold[c] = 0.6f;
       }
@@ -340,7 +357,7 @@ Field build_field(std::vector<std::shared_ptr<EnhancedRtLevel>> levels, int cx, 
   }
   if (which == 1) {
     // the baked light over the ground, by blocks: the mean of their cells' colors at each hour
-    constexpr int B = N / kLightN;
+    const int B = N / kLightN;
     f.light.assign((size_t)kLightN * kLightN * 8, 0);
     std::vector<u8> has((size_t)kLightN * kLightN, 0);
     for (int z = 0; z < kLightN; z++) {
@@ -431,12 +448,12 @@ bool sample(const Field& f, float x, float z, float* h, float* hold) {
   }
   const float fx = x / f.cell - f.cx - 0.5f, fz = z / f.cell - f.cz - 0.5f;
   const int ix = (int)std::floor(fx), iz = (int)std::floor(fz);
-  if (ix < 0 || iz < 0 || ix >= kN - 1 || iz >= kN - 1) {
+  if (ix < 0 || iz < 0 || ix >= f.n - 1 || iz >= f.n - 1) {
     return false;
   }
   const float wx = fx - ix, wz = fz - iz;
-  const float* a = &f.hc[((size_t)iz * kN + ix) * 2];
-  const float* b = a + kN * 2;
+  const float* a = &f.hc[((size_t)iz * f.n + ix) * 2];
+  const float* b = a + f.n * 2;
   if (std::min({a[0], a[2], b[0], b[2]}) < kNone + 1.f) {
     return false;
   }
@@ -631,8 +648,8 @@ void make_gl() {
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s.ibo);
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size() * sizeof(u32), idx.data(), GL_STATIC_DRAW);
   glBindVertexArray(0);
-  for (auto& t : s.field_tex) {
-    t = make_tex(GL_RG32F, kN, GL_RG, GL_FLOAT, GL_CLAMP_TO_EDGE, GL_LINEAR);
+  for (int i = 0; i < 2; i++) {
+    s.field_tex[i] = make_tex(GL_RG32F, kN[i], GL_RG, GL_FLOAT, GL_CLAMP_TO_EDGE, GL_LINEAR);
   }
   s.light_tex = make_tex(GL_RGBA8, kLightN, GL_RGBA, GL_UNSIGNED_BYTE, GL_CLAMP_TO_EDGE, GL_LINEAR);
   s.trail_tex = make_tex(GL_R8, kTrailN, GL_RED, GL_UNSIGNED_BYTE, GL_REPEAT, GL_LINEAR);
@@ -659,6 +676,10 @@ float enhanced_snow_depth_at(const float pos[3]) {
   }
   // (0.8 m over or under the ground there: on something else)
   return std::abs(y - h) > 0.8f ? 0.f : g_s.frame.depth * hold;
+}
+
+float enhanced_snow_cover_now() {
+  return g_s.frame.cover;
 }
 
 float enhanced_snow_depth_now() {
@@ -691,7 +712,7 @@ void enhanced_snow_update(const EnhancedSnowFrame& frame) {
       }
       f = s.job[i].get();
       glBindTexture(GL_TEXTURE_2D, s.field_tex[i]);
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kN, kN, GL_RG, GL_FLOAT, f.hc.data());
+      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, f.n, f.n, GL_RG, GL_FLOAT, f.hc.data());
       glBindTexture(GL_TEXTURE_2D, 0);
       if (i == 1) {
         s.light.color_count = kLightN * kLightN;
@@ -710,11 +731,11 @@ void enhanced_snow_update(const EnhancedSnowFrame& frame) {
       }
     }
     const float cell = kCell[i] * kMeter;
-    const int cx = (int)std::floor(cam.trans[0] / cell) - kN / 2, cz = (int)std::floor(cam.trans[2] / cell) - kN / 2;
+    const int cx = (int)std::floor(cam.trans[0] / cell) - kN[i] / 2, cz = (int)std::floor(cam.trans[2] / cell) - kN[i] / 2;
     const float off = std::max(std::abs(cx - f.cx), std::abs(cz - f.cz)) * kCell[i];
     if (!f.ok || off > kMove[i] || f.levels != now || f.full != frame.full) {
       // (the coarse grid's corner on its light's blocks: the same places each time)
-      const int snap = i == 1 ? kN / kLightN : 1;
+      const int snap = i == 1 ? kN[1] / kLightN : 1;
       s.job[i] = std::async(std::launch::async, build_field, frame.levels, (int)std::floor((float)cx / snap) * snap,
                             (int)std::floor((float)cz / snap) * snap, i, frame.full);
     }
@@ -787,8 +808,8 @@ void enhanced_draw_snow(SharedRenderState* render_state, ScopedProfilerNode& pro
   // each grid's corner (m) and side
   const Field& nf = s.field[0].ok ? s.field[0] : s.field[1];
   const Field& ff = s.field[1];
-  glUniform4f(glGetUniformLocation(id, "near_grid"), nf.cx * nf.cell, nf.cz * nf.cell, nf.cell * kN, nf.cell);
-  glUniform4f(glGetUniformLocation(id, "far_grid"), ff.cx * ff.cell, ff.cz * ff.cell, ff.cell * kN, ff.cell);
+  glUniform4f(glGetUniformLocation(id, "near_grid"), nf.cx * nf.cell, nf.cz * nf.cell, nf.cell * nf.n, nf.cell);
+  glUniform4f(glGetUniformLocation(id, "far_grid"), ff.cx * ff.cell, ff.cz * ff.cell, ff.cell * ff.n, ff.cell);
   glUniform4f(glGetUniformLocation(id, "trail_grid"), s.tx * kTrailCell, s.tz * kTrailCell, kTrailN * kTrailCell,
               s.trail_on ? 255.f / kTrailFull : 0.f);
   glUniform1f(glGetUniformLocation(id, "snow_depth"), s.frame.depth);

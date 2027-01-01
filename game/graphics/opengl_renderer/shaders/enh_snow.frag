@@ -69,8 +69,16 @@ void main() {
     discard;
   }
   vec2 e = abs(p - near_grid.xy - near_grid.z * 0.5);
-  bool near = max(e.x, e.y) < near_grid.z * 0.5 - 1.0;
+  float away = length(enh_pos) / 4096.0, flat_away = length(enh_pos.xz) / 4096.0;
+  float fine = max(e.x, e.y) < near_grid.z * 0.5 - 1.0 ? 1.0 - smoothstep(13.0, 21.0, flat_away) : 0.0;
+  bool near = fine > 0.5;
   vec2 ground = ground_at(p, near);
+  if (fine > 0.0 && fine < 1.0) {
+    vec2 other = ground_at(p, !near);
+    if (abs(other.x - ground.x) < 0.5) {
+      ground.y = mix(ground.y, other.y, near ? 1.0 - fine : fine);
+    }
+  }
   float hold = ground.y, trail = trail_at(p);
   // (a triangle stretched between two heights, as from a ledge to its foot: no snow hangs there)
   vec4 h4 = near ? textureGather(snow_near, (p - near_grid.xy) / near_grid.z, 0)
@@ -82,13 +90,14 @@ void main() {
   }
   float d = snow_depth * hold * trail;
   // (its thin rim is ragged, not a line)
-  if (snow_depth * hold < 0.02 + 0.03 * vnoise(p * 9.0)) {
+  // (out where it ends it thins out the same way, into the white coat)
+  if (snow_depth * hold * (1.0 - smoothstep(95.0, 148.0, flat_away)) < 0.02 + 0.03 * vnoise(p * 9.0)) {
     discard;
   }
-  float away = length(enh_pos) / 4096.0;
   // the shape: the ground's slopes over a whole cell either side (finer, each cell of the grid shows
   // as a facet), the trails' over 3 cm or a pixel
   float w = max(near ? near_grid.w : far_grid.w, away * 0.002), wt = max(0.03, away * 0.002);
+  // (blended over the change of grid)
   vec2 g2 = vec2(top_at(p - vec2(w, 0.0), near) - top_at(p + vec2(w, 0.0), near),
                  top_at(p - vec2(0.0, w), near) - top_at(p + vec2(0.0, w), near)) / (2.0 * w);
   g2 += snow_depth * hold *
@@ -107,10 +116,11 @@ void main() {
   float l = dot(light, vec3(0.3, 0.59, 0.11));
   light = mix(vec3(l), light, 0.35);
   // (what's in a block with a hut's dark floor lies out in the open all the same)
-  light *= max(1.0, 1.6 * snow_open / max(l, 0.02));
+  light *= max(1.0, 1.9 * snow_open / max(l, 0.02));
   // (rolled off below white: Haven's baked light alone filled it, and no slope or track showed)
   l = dot(light, vec3(0.3, 0.59, 0.11));
-  light *= (l > 0.42 ? 0.42 + 0.22 * (1.0 - exp((0.42 - l) / 0.22)) : l) / max(l, 1e-3);
+  float lb = 1.35 * l;
+  light *= (lb > 0.48 ? 0.48 + 0.2 * (1.0 - exp((0.48 - lb) / 0.2)) : lb) / max(l, 1e-3);
   // (and wind-packed patches, a little duller than the fresh snow)
   light *= 0.9 + 0.1 * smoothstep(0.25, 0.75, 0.65 * vnoise(p * 0.45) + 0.35 * vnoise(p * 2.1));
   // the light on its slopes against that on the flat, and less of it down in a print
@@ -125,7 +135,8 @@ void main() {
   // (enh_composite brightens the snow where it faces up: the steep sides of a print or a heap too)
   c *= mix(1.6, 1.0, smoothstep(0.35, 0.6, n.y));
 
-  enh_normal_out = vec4(n * 0.5 + 0.5, 1.0);
+  // (0.9525 long: enh_composite knows the lying snow by it, between the sand's 0.9 and the plants' 0.97)
+  enh_normal_out = vec4(0.9525 * n * 0.5 + 0.5, 1.0);
   enh_albedo_out = vec4(0.0);
   color = vec4(c, 0.5);
   color.xyz = mix(color.xyz, fog_color.rgb, clamp(fogginess * fog_color.a, 0, 1));

@@ -31,7 +31,9 @@ vec2 look(sampler2D t, vec4 g, vec2 p, out float bad) {
   vec2 uv = (p - g.xy) / g.z;
   vec4 h = textureGather(t, uv, 0);
   float lo = min(min(h.x, h.y), min(h.z, h.w)), hi = max(max(h.x, h.y), max(h.z, h.w));
-  bad = hi - lo > max(0.35, g.w * 1.6) + 0.8 * snow_depth || lo < -9e5 ? 1.0 : 0.0;
+  // (a step between them is the fragments' matter: dropping the whole quad made the snow near every
+  // ledge come and go as the finer ring reached it)
+  bad = lo < -9e5 ? 1.0 : 0.0;
   return textureLod(t, uv, 0.0).xy;
 }
 
@@ -39,16 +41,25 @@ void main() {
   vec2 p = ring.xy + cell_in * ring.z;
   float bad = 0.0;
   vec2 e = abs(p - near_grid.xy - near_grid.z * 0.5);
-  bool near = max(e.x, e.y) < near_grid.z * 0.5 - 1.0;
-  vec2 hc = near ? look(snow_near, near_grid, p, bad) : look(snow_far, far_grid, p, bad);
+  float away = distance(p, cam_trans.xz / 4096.0);
+  // (by the distance from the camera, not by the fine grid's edge, which jumps as it's built again)
+  float fine = max(e.x, e.y) < near_grid.z * 0.5 - 1.0 ? 1.0 - smoothstep(13.0, 21.0, away) : 0.0;
+  float bad_far = 0.0;
+  vec2 hc = look(snow_far, far_grid, p, bad_far);
+  if (fine > 0.0) {
+    vec2 hn = look(snow_near, near_grid, p, bad);
+    // (two heights, a ledge's and its foot's, aren't to be averaged)
+    hc = bad_far > 0.0 || abs(hn.x - hc.x) > 0.5 ? (fine > 0.5 ? hn : hc) : mix(hc, hn, fine);
+    bad = fine > 0.5 ? bad : bad_far;
+  } else {
+    bad = bad_far;
+  }
   float trail = 1.0;
   vec2 tuv = (p - trail_grid.xy) / trail_grid.z;
   if (trail_grid.w > 0.0 && all(greaterThan(tuv, vec2(0.002))) && all(lessThan(tuv, vec2(0.998)))) {
     trail = textureLod(snow_trail, p / trail_grid.z, 0.0).r * trail_grid.w;
   }
-  vec2 cam = cam_trans.xz / 4096.0;
-  float away = distance(p, cam);
-  float d = snow_depth * hc.y * trail * (1.0 - smoothstep(60.0, 76.0, away));
+  float d = snow_depth * hc.y * trail * (1.0 - smoothstep(95.0, 148.0, away));
   // (thinner than a finger: under the ground, the bare spots' own edge)
   float y = hc.x + d - 0.02 - 0.03 * smoothstep(20.0, 70.0, away);
   // never over the camera's own eye: it dips where the camera is low

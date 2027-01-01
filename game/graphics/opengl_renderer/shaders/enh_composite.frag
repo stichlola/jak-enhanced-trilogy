@@ -551,7 +551,8 @@ uniform float sheet;            // sheet lightning: the whole sky lit from insid
 uniform vec2 snow_heat;          // snowfall, hot air over lava (0..1)
 uniform float snow_cover;        // snow lying on the ground (0..1)
 uniform vec3 tune_snow_tint = vec3(0.94, 0.99, 1.08);  // (against the warm grade, which made it beige)
-uniform float tune_snow_gain = 1.75;  // the snow's own surface (EnhancedSnow): how much brighter than the game lit it
+uniform float tune_snow_white = 2.5;  // and the lying snow past the grade (1: as graded)
+uniform float tune_snow_gain = 1.7;  // the snow's own surface (EnhancedSnow): how much brighter than the game lit it
 uniform vec4 strike;            // a bolt to the ground: its foot's elevation (sine), the cloud base's, its distance (game units), on
 uniform vec4 sky_kind;          // the evening's sky: stars shown (0..1), the moon's lit part, red eclipse, red sunset now
 uniform float sunny;            // a bright summer day (Jak 1's Sandover): deep blue sky, white clouds
@@ -3589,6 +3590,10 @@ float snow_glare(vec3 game) {
 }
 // how much of the sun the shadow map blocks here (the rock's light below asks)
 float rock_sh = 0.0;
+float snow_noise(vec2 x) {  // gnoise's table (about -0.5..0.5)
+  return textureLod(tex_T20, x * (1.0 / 64.0) + 0.5 / 1024.0, 0.0).r;
+}
+float snow_lie = 0.0;  // how much snow lies on this pixel (whitened again past the grade)
 float chr_bounce = 0.0;  // (a character's shade lit back by the ground: the sun's height, 0..1)
 // what the levels drew over the game's sky here (tex_T25: the sky as the sky bucket drew it; the
 // scene compared before the sprites when that copy is there)
@@ -5458,30 +5463,51 @@ void composite_unused() {
                   dot(p - player_view.xyz, up_view) > 0.25 * 4096.0;
     vec3 sw = (view_to_world * p + cam_pos) / 4096.0;
     float upn = dot(surf_n, up_view);
-    float n = vnoise3(vec3(sw.xz * 0.35, 0.0)) * 0.6 + vnoise3(vec3(sw.xz * 1.7, 3.0)) * 0.3 +
-              vnoise3(vec3(sw.xz * 7.0, 9.0)) * 0.1;
-    float slope = smoothstep(mix(0.95, tie_leaf ? 0.1 : 0.35, snow_cover), mix(1.0, 0.6, snow_cover), upn);
-    float th = 1.0 - snow_cover * 1.15;
+    // (from the noise's texture: computed, these alone took 600 of the 65,536 instructions NVIDIA
+    // links, and with them the whole program didn't fit)
+    float n = clamp(0.5 + snow_noise(sw.xz * 0.35) * 0.6 + snow_noise(sw.xz * 1.7 + 3.0) * 0.3 +
+                    snow_noise(sw.xz * 7.0 + 9.0) * 0.1, 0.0, 1.0);
+    float slope = smoothstep(mix(0.95, tie_leaf ? 0.1 : 0.35, min(snow_cover * 1.5, 1.0)), mix(1.0, 0.6, min(snow_cover * 1.5, 1.0)), upn);
+    float th = 1.0 - min(snow_cover * 1.5, 1.2);
     float lie = on_jak ? 0.0 : slope * smoothstep(th, th + 0.2, n);
-    // (grass: rimed all over, its blades show the view no side that faces up)
-    if (pix_tag > 0.955 && pix_tag < 0.983) {
-      lie = max(lie, 0.6 * smoothstep(0.3, 0.9, snow_cover) * (0.5 + n));
+    // (plants: snow sits on them in clumps, the leaves showing between. One thin veil over all of them
+    // turned the tufts, the flowers and the big leaves grey)
+    float clump = 1.0;
+    if (tie_leaf || (pix_tag > 0.955 && pix_tag < 0.983)) {
+      vec2 q = sw.xz + sw.y * vec2(0.45, 0.6);
+      clump = 0.5 + snow_noise(q * 7.0) * 0.6 + snow_noise(q.yx * 19.0 + 5.0) * 0.4;
+      clump = smoothstep(0.46, 0.6, clump + 0.12 * upn);
     }
+    if (tie_leaf) {
+      lie *= mix(0.12, 1.0, clump);
+    }
+    if (pix_tag > 0.955 && pix_tag < 0.983) {
+      lie = max(lie * clump, mix(0.15, 0.95, clump) * smoothstep(0.2, 0.65, snow_cover));
+      // (the blades' own snow, from the tips down: shrub_grass.vert painted it, the only colorless part)
+      lie = max(lie, smoothstep(0.66, 0.86, min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), 0.02)));
+    }
+    // (EnhancedSnow's surface is all snow, however little lies yet: with the thin coat's share it came up
+    // through the grass as a dark grey slab)
+    bool sheet = pix_tag > 0.9495 && pix_tag < 0.9555 && pix_normal.a > 0.83;
+    if (sheet) {
+      lie = 1.0;
+    }
+    snow_lie = lie;
     if (lie > 0.0) {
       // (only as bright as the ground's own light allows, a bit over it: snow is whiter than sand,
       // not a lamp. Capped below white so it keeps its shading, grain from the patch noise)
-      // (half from the daylight alone, so it stays white on dark wood and stone too)
+      // (most of it from the daylight alone, so it stays white on dark wood and stone too)
       // (by night the moon is what sky_sun gives: a fifth of it)
       float day = (0.3 + 0.7 * clamp(sky_sun.w * 2.5, 0.0, 1.0)) * (1.0 - 0.8 * night_dark.x);
       // (EnhancedSnow's surface is white already: it keeps its own relief)
       float lc = luma(c);
-      float own = smoothstep(0.6, 0.78, min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), 0.02));
-      float light = mix(mix(lc * 1.9, 1.05 * day, 0.6) * (0.9 + 0.12 * n), lc * tune_snow_gain * (1.0 - 0.6 * night_dark.x), own);
+      float own = sheet ? 1.0 : smoothstep(0.6, 0.78, min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), 0.02));
+      float light = mix(mix(lc * 2.0, 1.05 * day, 0.8) * (0.9 + 0.12 * n), lc * tune_snow_gain * (1.0 - 0.6 * night_dark.x), own);
       // (rolled off toward white, not cut: the full sun left no relief on it)
-      light = light > 0.55 ? 0.55 + 0.33 * (1.0 - exp((0.55 - light) / 0.33)) : light;
-      light = clamp(light, 0.03, mix(0.88, 0.95, own) * (1.0 - 0.4 * night_dark.x));
+      light = light > 0.68 ? 0.68 + 0.3 * (1.0 - exp((0.68 - light) / 0.3)) : light;
+      light = clamp(light, 0.03, mix(0.92, 0.98, own) * (1.0 - 0.4 * night_dark.x));
       // (blue in the shade, white in the light)
-      c = mix(c, mix(vec3(0.80, 0.90, 1.06), vec3(0.98, 0.99, 1.0), smoothstep(0.25, 0.8, light)) * light *
+      c = mix(c, mix(vec3(0.80, 0.90, 1.06), vec3(0.98, 0.99, 1.0), smoothstep(0.15, 0.6, light)) * light *
                  mix(vec3(1.0), tune_snow_tint, own), lie * 0.9);
     }
     // the bare ground between the patches is damp from melt: darker, less saturated
@@ -8989,6 +9015,16 @@ void composite_unused() {
         c = c * (1.0 - l.a) + l.rgb;
       }
     }
+  }
+  // snow lying around, past the grade: the overcast day and the highlights' squeeze above hold every
+  // pixel to ~0.63, and there snow is grey. A curve that lifts it and never goes flat, so its shade
+  // and its tracks stay; less by night, and into the haze far off
+  if (snow_lie > 0.0) {
+    float l = luma(c);
+    float g = mix(tune_snow_white, 1.25, night_dark.x);
+    g = mix(g, 1.0, smoothstep(120.0 * 4096.0, 500.0 * 4096.0, z) * 0.6);
+    float k = g / (1.0 + (g - 1.0) * min(l, 1.0));
+    c = mix(c, mix(c, vec3(l) * vec3(0.975, 1.0, 1.03), 0.85) * k, snow_lie);
   }
   // a shoulder for every pixel: relit lamps, light spill, shafts, bloom and GI added up past 1 and
   // the clamp below cut them to a flat white-yellow with the hue gone. The brightest channel rolls
