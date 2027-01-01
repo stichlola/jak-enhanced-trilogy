@@ -305,6 +305,7 @@ class EnhancedPost {
     float blast_sparks = 1.0f;     // explosions throw sparks and leave hot air (0 = off)
     float snow_cover = 0.6f;       // how white the snow can make the ground (0 = it never lies)
     int snow_depth = 2;            // how much can pile up: none, a little, medium, a lot, very much
+    bool sandover_snow = false;    // the changing weather snows on Sandover now and then (Jak 1)
     bool snow_stays = false;       // it lies whatever the weather, all of it
     float motes = 1.0f;            // out in the wild: fireflies at night, seeds and pollen by day (0 = off)
     float ambience = 0.7f;         // the ambient sounds' volume: rain, dripping, wind, crickets (0 = off)

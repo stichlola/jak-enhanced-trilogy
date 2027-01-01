@@ -487,9 +487,9 @@ void EnhancedPost::update_scene() {
           odds[k] = std::max(0.f, w.spells[k] * season.odds[k] * w.season_odds[m_season][k]);
           total += odds[k];
         }
-        // (snow falls only where it's at home for now: Sandover, once the game has been played for a
-        // while, and Snowy Mountain)
-        if (zone.name != "snow" && !(in_sandover && snow_earned())) {
+        // (snow comes by itself only on Snowy Mountain. Sandover's, once the game has been played for a
+        // while, is the player's choice: off by default. The menu's "Snow" weather works anywhere)
+        if (zone.name != "snow" && !(m_settings.sandover_snow && in_sandover && snow_earned())) {
           total -= odds[kSnowSpell];
           odds[kSnowSpell] = 0.f;
         }

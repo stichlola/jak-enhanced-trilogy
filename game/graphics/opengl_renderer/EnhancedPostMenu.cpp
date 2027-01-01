@@ -603,8 +603,14 @@ void EnhancedPost::draw_menu() {
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("How deep the snow can get while it snows: 6 cm, 22 cm, half a meter, a meter.\n"
                           "You walk on it and leave tracks; new snow fills them again.\n"
-                          "With the changing weather it comes only to Sandover, now and then, once you have\n"
-                          "played for a while. Pick \"Snow\" as the weather to have it anywhere.");
+                          "Pick \"Snow\" as the weather to have it anywhere.");
+      }
+      if (g_game_version == GameVersion::Jak1) {
+        check("Snow in Sandover", &s.sandover_snow);
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip("The changing weather snows on Sandover too, now and then, mostly in winter:\n"
+                            "from your third visit on, once you have played for an hour.");
+        }
       }
       check("Snow always on the ground", &s.snow_stays);
       if (enhanced_fog_game()) {
@@ -1033,6 +1039,7 @@ std::string EnhancedPost::menu_settings_json() const {
   j["ambience"] = s.ambience;
   j["snow_cover"] = s.snow_cover;
   j["snow_depth"] = s.snow_depth;
+  j["sandover_snow"] = s.sandover_snow;
   j["snow_stays"] = s.snow_stays;
   j["weather"] = s.weather;
   j["weather_mix"] = s.weather_mix;
@@ -1151,6 +1158,7 @@ void EnhancedPost::apply_menu_settings(const std::string& text) {
   get("ambience", s.ambience);
   get("snow_cover", s.snow_cover);
   get("snow_depth", s.snow_depth);
+  get("sandover_snow", s.sandover_snow);
   get("snow_stays", s.snow_stays);
   get("weather", s.weather);
   s.weather = std::clamp(s.weather, 0, kWeatherCount - 1);
