@@ -1,5 +1,7 @@
 #include "CommonOceanRenderer.h"
 
+#include "game/graphics/opengl_renderer/EnhancedSeabed.h"
+
 #include "common/log/log.h"
 
 #include "game/graphics/opengl_renderer/EnhancedPost.h"
@@ -291,6 +293,8 @@ void CommonOceanRenderer::flush_near(SharedRenderState* render_state, ScopedProf
               render_state->fog_color[0] / 255.f, render_state->fog_color[1] / 255.f,
               render_state->fog_color[2] / 255.f, render_state->fog_intensity / 255);
 
+  enhanced_seabed_mask(render_state->shaders[ShaderId::OCEAN_COMMON].id(), true);
+
   glDepthMask(GL_FALSE);
   glEnable(GL_DEPTH_TEST);
   glEnable(GL_BLEND);
@@ -377,6 +381,7 @@ void CommonOceanRenderer::flush_near(SharedRenderState* render_state, ScopedProf
     glEnable(GL_BLEND);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, render_state->render_fb);
   }
+  enhanced_seabed_mask(render_state->shaders[ShaderId::OCEAN_COMMON].id(), false);
 }
 
 void CommonOceanRenderer::kick_from_mid(const u8* data) {

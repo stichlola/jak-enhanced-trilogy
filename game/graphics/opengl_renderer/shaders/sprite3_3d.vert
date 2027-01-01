@@ -115,6 +115,8 @@ uniform float tune_fountain = 1.0;         // 0: the game's glowing dots
 uniform float tune_fountain_day = 0.3;     // how bright its drops are by day
 uniform float tune_fountain_night = 0.05;  // and by night
 uniform float tune_fountain_mist = 0.15;   // the mist, against the drops
+uniform int enh_grain_picture;             // the sand Jak's feet throw up: the game's small round dots
+uniform float tune_grain = 1.0;            // 0: as the game's, orange and yellow balls
 bool enh_is_water(vec3 at) {
   return enh_water != 0 && tune_fountain > 0.0 &&
          distance(at.xz, vec2(-105.4, 73.2) * 4096.0) < 7.0 * 4096.0;
@@ -146,6 +148,14 @@ void main() {
   // STEP 3: fade out sprite!
   vec4 scales_vf01 = xyz_sx;  // now used for something else.
   scales_vf01.z = sy;  // start building the scale vector
+  // Enhanced: the sand thrown up by running feet: 8 cm dots, orange, red and yellow over our paler
+  // sand. Grains: small, of the sand's color, in the hour's light
+  if (enh_grain_picture != 0 && tune_grain > 0.0 && rendermode == 1u && sx < 0.12 * 4096.0 &&
+      fragment_color.r > fragment_color.g && fragment_color.r > 1.3 * fragment_color.b) {
+    scales_vf01.zw *= 0.45;
+    float l = dot(fragment_color.rgb, vec3(0.3, 0.59, 0.11));
+    fragment_color.rgb = l * vec3(1.02, 0.9, 0.66) * mix(0.3, 0.85, clamp(enh_scene_light, 0.0, 1.0));
+  }
   scales_vf01.zw *= Q;  // sy sx
   scales_vf01.x = scales_vf01.z;  // = sy
   scales_vf01.x *= scales_vf01.w;  // x = sx * sy

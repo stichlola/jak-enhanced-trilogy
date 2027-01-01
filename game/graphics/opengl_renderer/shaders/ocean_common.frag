@@ -16,7 +16,30 @@ in float fog;
 
 uniform sampler2D tex_T0;
 
+// Enhanced (Jak 1): the ground alone, up to some meters over the sea (EnhancedSeabed.h). The near ocean's
+// waves rise over a meter: they stood over the low beaches, flashing triangles of water on dry sand
+uniform sampler2D enh_bed_depth;
+uniform vec4 enh_bed_proj;  // a, b, fx, fy (fx 0: off)
+uniform vec4 enh_bed_up;    // the world's up in view space, the camera's height (game units)
+
+bool over_dry_ground() {
+  if (enh_bed_proj.z == 0.0) {
+    return false;
+  }
+  float d = texelFetch(enh_bed_depth, ivec2(gl_FragCoord.xy), 0).r;
+  if (d <= 1e-7) {
+    return false;
+  }
+  float z = enh_bed_proj.y / (d * 2.0 - 1.0 - enh_bed_proj.x);
+  vec2 ndc = gl_FragCoord.xy / vec2(textureSize(enh_bed_depth, 0)) * 2.0 - 1.0;
+  float ground = dot(enh_bed_up.xyz, vec3(ndc / enh_bed_proj.zw, 1.0)) * z + enh_bed_up.w;
+  return ground > 0.22 * 4096.0;  // (past what enh_shallows' edge reaches)
+}
+
 void main() {
+  if (over_dry_ground()) {
+    discard;
+  }
   enh_albedo_out = vec4(0.0);
   enh_normal_out = vec4(0.5, 1.0, 0.5, 1.0);
   vec4 T0 = texture(tex_T0, tex_coord.xy / tex_coord.z);

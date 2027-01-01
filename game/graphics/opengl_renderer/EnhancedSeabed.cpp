@@ -1,6 +1,7 @@
 #include "EnhancedSeabed.h"
 
 #include "game/graphics/opengl_renderer/EnhancedPost.h"
+#include "game/graphics/opengl_renderer/EnhancedPostInternal.h"
 
 EnhancedSeabed g_enhanced_seabed;
 
@@ -67,9 +68,23 @@ bool enhanced_seabed_begin(GLuint program) {
   g_old_blend = glIsEnabled(GL_BLEND);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s.fbo);
   glEnable(GL_CLIP_DISTANCE0);
-  glUniform1f(glGetUniformLocation(program, "enh_clip_top"), 1.5f * 4096.f);  // (the near ocean's waves reach over a meter up)
+  glUniform1f(glGetUniformLocation(program, "enh_clip_top"), 4.f * 4096.f);  // (above the near ocean's waves: ocean_common.frag)
   s.drawn = true;
   return true;
+}
+
+void enhanced_seabed_mask(GLuint program, bool on) {
+  const auto& s = g_enhanced_seabed;
+  const auto& cam = g_enhanced_camera;
+  on = on && s.active && s.drawn && cam.valid && cam.trans[1] > 0.f;
+  glUniform1i(glGetUniformLocation(program, "enh_bed_depth"), 5);
+  glUniform4f(glGetUniformLocation(program, "enh_bed_proj"), cam.depth_a, cam.depth_b,
+              on ? cam.fx : 0.f, cam.fy * enh_post::scissor_height_scale());
+  glUniform4f(glGetUniformLocation(program, "enh_bed_up"), cam.rot[1][0], cam.rot[1][1],
+              cam.rot[1][2], cam.trans[1]);
+  glActiveTexture(GL_TEXTURE5);
+  glBindTexture(GL_TEXTURE_2D, on ? s.depth : 0);
+  glActiveTexture(GL_TEXTURE0);
 }
 
 void enhanced_seabed_end(GLuint) {

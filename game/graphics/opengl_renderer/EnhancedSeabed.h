@@ -24,3 +24,5 @@ void enhanced_seabed_start(int w, int h);
 // around a ground tree's second draw, its shader set up; false: not wanted
 bool enhanced_seabed_begin(GLuint program);
 void enhanced_seabed_end(GLuint program);
+// the near ocean's program (ocean_common, active): on: none of it over ground above the sea; off: as the game
+void enhanced_seabed_mask(GLuint program, bool on);

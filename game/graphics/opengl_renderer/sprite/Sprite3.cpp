@@ -776,6 +776,20 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
     }
     glUniform1i(glGetUniformLocation(render_state->shaders[ShaderId::SPRITE3].id(), "enh_water"),
                 water_pictures ? 1 : 0);
+    // (the sand thrown up by feet: the dot, normally blended; sprite3_3d.vert)
+    bool grain = false;
+    if (mode.get_alpha_blend() == DrawMode::AlphaBlend::SRC_DST_SRC_DST) {
+      static std::unordered_map<u32, bool> dot_tex;
+      auto it = dot_tex.find(tbp);
+      if (it == dot_tex.end()) {
+        const std::string name = render_state->texture_pool->get_debug_texture_name_from_tbp(tbp);
+        it = dot_tex.emplace(tbp, name == "middot" || name.ends_with("/middot")).first;
+      }
+      grain = it->second;
+    }
+    glUniform1i(
+        glGetUniformLocation(render_state->shaders[ShaderId::SPRITE3].id(), "enh_grain_picture"),
+        grain ? 1 : 0);
 
     // Enhanced: Jak 1's eco (vents, clusters, the eco valves' sparks) has no glow sprites to light the
     // scene with: its additive particles of the eco pictures, the saturated ones (the same pictures
