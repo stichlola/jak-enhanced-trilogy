@@ -550,6 +550,8 @@ uniform vec4 dust_wind;         // the wind (world xz, unit), how far it carried
 uniform float sheet;            // sheet lightning: the whole sky lit from inside the clouds (0..1)
 uniform vec2 snow_heat;          // snowfall, hot air over lava (0..1)
 uniform float snow_cover;        // snow lying on the ground (0..1)
+uniform vec3 tune_snow_tint = vec3(0.94, 0.99, 1.08);  // (against the warm grade, which made it beige)
+uniform float tune_snow_gain = 1.75;  // the snow's own surface (EnhancedSnow): how much brighter than the game lit it
 uniform vec4 strike;            // a bolt to the ground: its foot's elevation (sine), the cloud base's, its distance (game units), on
 uniform vec4 sky_kind;          // the evening's sky: stars shown (0..1), the moon's lit part, red eclipse, red sunset now
 uniform float sunny;            // a bright summer day (Jak 1's Sandover): deep blue sky, white clouds
@@ -5458,17 +5460,29 @@ void composite_unused() {
     float upn = dot(surf_n, up_view);
     float n = vnoise3(vec3(sw.xz * 0.35, 0.0)) * 0.6 + vnoise3(vec3(sw.xz * 1.7, 3.0)) * 0.3 +
               vnoise3(vec3(sw.xz * 7.0, 9.0)) * 0.1;
-    float slope = smoothstep(mix(0.95, 0.35, snow_cover), mix(1.0, 0.6, snow_cover), upn);
+    float slope = smoothstep(mix(0.95, tie_leaf ? 0.1 : 0.35, snow_cover), mix(1.0, 0.6, snow_cover), upn);
     float th = 1.0 - snow_cover * 1.15;
     float lie = on_jak ? 0.0 : slope * smoothstep(th, th + 0.2, n);
+    // (grass: rimed all over, its blades show the view no side that faces up)
+    if (pix_tag > 0.955 && pix_tag < 0.983) {
+      lie = max(lie, 0.6 * smoothstep(0.3, 0.9, snow_cover) * (0.5 + n));
+    }
     if (lie > 0.0) {
       // (only as bright as the ground's own light allows, a bit over it: snow is whiter than sand,
       // not a lamp. Capped below white so it keeps its shading, grain from the patch noise)
       // (half from the daylight alone, so it stays white on dark wood and stone too)
-      float day = clamp(sky_sun.w * 2.5, 0.0, 1.0);
-      float light = clamp(mix(luma(c) * 1.4, 0.55 * (0.3 + 0.7 * day), 0.4), 0.03, 0.72);
-      light *= 0.9 + 0.12 * n;
-      c = mix(c, vec3(0.88, 0.92, 1.0) * light, lie * 0.9);
+      // (by night the moon is what sky_sun gives: a fifth of it)
+      float day = (0.3 + 0.7 * clamp(sky_sun.w * 2.5, 0.0, 1.0)) * (1.0 - 0.8 * night_dark.x);
+      // (EnhancedSnow's surface is white already: it keeps its own relief)
+      float lc = luma(c);
+      float own = smoothstep(0.6, 0.78, min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), 0.02));
+      float light = mix(mix(lc * 1.9, 1.05 * day, 0.6) * (0.9 + 0.12 * n), lc * tune_snow_gain * (1.0 - 0.6 * night_dark.x), own);
+      // (rolled off toward white, not cut: the full sun left no relief on it)
+      light = light > 0.55 ? 0.55 + 0.33 * (1.0 - exp((0.55 - light) / 0.33)) : light;
+      light = clamp(light, 0.03, mix(0.88, 0.95, own) * (1.0 - 0.4 * night_dark.x));
+      // (blue in the shade, white in the light)
+      c = mix(c, mix(vec3(0.80, 0.90, 1.06), vec3(0.98, 0.99, 1.0), smoothstep(0.25, 0.8, light)) * light *
+                 mix(vec3(1.0), tune_snow_tint, own), lie * 0.9);
     }
     // the bare ground between the patches is damp from melt: darker, less saturated
     float damp = on_jak ? 0.0 : snow_cover * slope * (1.0 - lie);

@@ -1123,6 +1123,8 @@ void pc_enhanced_set_player(u32 vec_ptr) {
   } else if (g_game_version == GameVersion::Jak2) {
     g_enhanced_aim = v[6];
   }
+  // out: how much higher to draw him, on the snow
+  v[7] = g_enhanced_snow_lift;
   g_enhanced_player.valid = true;
 }
 

@@ -304,6 +304,8 @@ class EnhancedPost {
     float cine_aperture = 1.0f;
     float blast_sparks = 1.0f;     // explosions throw sparks and leave hot air (0 = off)
     float snow_cover = 0.6f;       // how white the snow can make the ground (0 = it never lies)
+    int snow_depth = 2;            // how much can pile up: none, a little, medium, a lot, very much
+    bool snow_stays = false;       // it lies whatever the weather, all of it
     float motes = 1.0f;            // out in the wild: fireflies at night, seeds and pollen by day (0 = off)
     float ambience = 0.7f;         // the ambient sounds' volume: rain, dripping, wind, crickets (0 = off)
   };
@@ -899,6 +901,8 @@ class EnhancedPost {
   // ray-traced reflections: each level's hierarchy (built at load, see EnhancedRayTrace.h) in its
   // own buffers, copied into one set of buffers for the levels in use whenever that set changes
   void update_rt(SharedRenderState* render_state);
+  void update_snow();
+  bool m_snow_deep = false;
   // how much of the sky above Jak is hidden (0..1): a few rays up through the levels' hierarchies
   // (in_room: how much of it by a level that is no street of Jak II's city, the nearest thing over him)
   float trace_cover(const float pos[3], float* in_room = nullptr) const;

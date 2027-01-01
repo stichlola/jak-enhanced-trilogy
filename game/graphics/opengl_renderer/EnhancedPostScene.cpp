@@ -7,6 +7,7 @@
 
 #include "game/graphics/opengl_renderer/EnhancedFrameProbe.h"
 #include "game/graphics/opengl_renderer/Shader.h"
+#include "game/graphics/opengl_renderer/loader/EnhancedSnow.h"
 
 #include <algorithm>
 #include <SDL3/SDL_video.h>
@@ -3738,7 +3739,9 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
             // lie): from 15% the melting cover, gone white long before, still printed dark soles on
             // Haven's paving in the rain after a snow spell, scattered round Jak's feet)
             const bool snowy = m_snow_cover > 0.5f && m_settings.snow_cover > 0.05f;
-            if (((soft && !city) || snowy) && m_settings.prints > 0.f) {
+            // (deep snow takes them in its own surface, EnhancedSnow: none flat under or on it)
+            const bool deep = enhanced_snow_depth_at(pl.pos) > 0.04f;
+            if (!deep && ((soft && !city) || snowy) && m_settings.prints > 0.f) {
               p.snow = !soft || city;
               m_prints.push_back(p);
             } else if (city && m_settings.prints > 0.f) {
@@ -3751,7 +3754,7 @@ void EnhancedPost::apply_to_scene(GLuint render_fbo,
             if (!rut) {
               m_steps.push_back({{p.pos[0], p.pos[1], p.pos[2]}, 1.f, m_time});
               // running kicks up more than walking
-              if (moved > 0.9f * kMeter || (std::rand() % 2) == 0) {
+              if (!deep && (moved > 0.9f * kMeter || (std::rand() % 2) == 0)) {
                 ground_puff(p.pos, 0.3f, 1.0f, true);
               }
             }

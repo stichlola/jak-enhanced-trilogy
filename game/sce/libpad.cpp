@@ -241,6 +241,12 @@ int scePadRead(int port, int /*slot*/, u8* rdata) {
   if (pad_data) {
     std::tie(cpad->rightx, cpad->righty) = pad_data.value()->analog_right();
     std::tie(cpad->leftx, cpad->lefty) = pad_data.value()->analog_left();
+    // Enhanced (test runs): the tuning file holds the left stick, x right and y down (-1..1)
+    static const EnhancedTune t_stick("pad.stick", {0.f, 0.f});
+    if (port == 0 && (t_stick[0] != 0.f || t_stick[1] != 0.f)) {
+      cpad->leftx = (u8)std::clamp(127.f + 127.f * t_stick[0], 0.f, 255.f);
+      cpad->lefty = (u8)std::clamp(127.f + 127.f * t_stick[1], 0.f, 255.f);
+    }
 
     // pressure sensitivity, ignored for almost all controllers
     for (size_t i = 0; i < pad_data.value()->pressure_data.size(); i++) {

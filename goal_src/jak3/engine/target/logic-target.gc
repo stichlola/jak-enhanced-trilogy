@@ -3592,6 +3592,7 @@ capture exactly."
           (+! (-> v w) 4096.0)
           )
       (pc-enhanced-set-player (the-as pointer v))
+      (set! *enhanced-snow-lift* (-> *enhanced-player-vec* 1 w))
       (if (> *enhanced-vehicle-in-air* 0)
           (+! *enhanced-vehicle-in-air* -1)
           )

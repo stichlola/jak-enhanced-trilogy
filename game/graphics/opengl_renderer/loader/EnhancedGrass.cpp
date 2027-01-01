@@ -1,5 +1,7 @@
 #include "EnhancedGrass.h"
 
+#include "EnhancedSnow.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1733,6 +1735,8 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
     const float shore = render_state->version == GameVersion::Jak3 && f.water > -900.f * kMeter
                             ? std::max((float)k_shore, 0.f) * kMeter
                             : 0.f;
+    // (under the snow's weight: only tips stand out of it)
+    s.height /= 1.f + 3.5f * enhanced_snow_depth_now();
     glUniform4f(glGetUniformLocation(id, "enh_style"), s.height, s.width, s.wind, shore);
     {
       static const EnhancedTune k_tint("grass.ground_tint", {1.7f, 1.7f, 1.7f});

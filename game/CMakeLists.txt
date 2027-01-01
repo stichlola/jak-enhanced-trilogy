@@ -75,6 +75,7 @@ set(RUNTIME_SOURCE
         graphics/opengl_renderer/loader/EnhancedScenery.cpp
         graphics/opengl_renderer/loader/EnhancedTerrain.cpp
         graphics/opengl_renderer/loader/EnhancedRounded.cpp
+        graphics/opengl_renderer/loader/EnhancedSnow.cpp
         graphics/opengl_renderer/loader/EnhancedSmoothMerc.cpp
         graphics/opengl_renderer/loader/EnhancedVegetation.cpp
         graphics/opengl_renderer/loader/EnhancedTieWind.cpp

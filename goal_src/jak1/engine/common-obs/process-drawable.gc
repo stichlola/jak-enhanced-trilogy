@@ -190,6 +190,10 @@
       0))
   0)
 
+;; Enhanced: how much higher Jak is drawn, standing on the snow (game units, from the renderer once a
+;; frame: enhanced-player-update). Only his bones: where he is for the game stays on the ground
+(define *enhanced-snow-lift* 0.0)
+
 (defun execute-math-engine ()
   (#when PC_PORT
     (with-dma-buffer-add-bucket ((debug-buf (-> (current-frame) global-buf)) (bucket-id debug-no-zbuf))
@@ -202,7 +206,12 @@
                         (font-flags shadow kerning)))))
   (let ((gp-0 *matrix-engine*))
     (countdown (s5-0 (-> gp-0 length))
-      (let ((a0-1 (handle->process (-> gp-0 s5-0)))) (if a0-1 (do-joint-math! (the-as process-drawable a0-1)))))
+      (let ((a0-1 (handle->process (-> gp-0 s5-0)))) (when a0-1
+          (let* ((pd (the-as process-drawable a0-1))
+                 (y (-> pd root trans y)))
+            (if (= pd *target*) (+! (-> pd root trans y) *enhanced-snow-lift*))
+            (do-joint-math! pd)
+            (set! (-> pd root trans y) y)))))
     (set! (-> gp-0 length) 0))
   0
   0)

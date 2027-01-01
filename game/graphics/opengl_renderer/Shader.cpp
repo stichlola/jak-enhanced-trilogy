@@ -716,6 +716,7 @@ ShaderLibrary::ShaderLibrary(GameVersion version) : m_version(version) {
   at(ShaderId::ENH_COMPOSITE_WET) = {"enh_composite_wet", version};
   at(ShaderId::ENH_LAMPS) = {"enh_lamps", version};
   at(ShaderId::ENH_SHALLOWS) = {"enh_shallows", version};
+  at(ShaderId::ENH_SNOW) = {"enh_snow", version};
 
   for (auto& shader : m_shaders) {
     // (Enhanced: only the game's own shaders stop it, see check_enhanced)

@@ -37,6 +37,9 @@ struct EnhancedPlayer {
   bool valid = false;
 };
 extern EnhancedPlayer g_enhanced_player;
+// how much higher Jak is drawn, standing on the snow (game units; EnhancedSnow, read by the game's
+// code from the player's second vector, w)
+extern std::atomic<float> g_enhanced_snow_lift;
 
 // The Hellcat's throttle: the controller's left trigger as pressed (0..1, read straight from the
 // pad: the game only gets L2 as a button), and the turbo the game made of it (0..1, eased, in the
