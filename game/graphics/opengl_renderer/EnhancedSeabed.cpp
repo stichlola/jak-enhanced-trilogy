@@ -68,7 +68,7 @@ bool enhanced_seabed_begin(GLuint program) {
   g_old_blend = glIsEnabled(GL_BLEND);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s.fbo);
   glEnable(GL_CLIP_DISTANCE0);
-  glUniform1f(glGetUniformLocation(program, "enh_clip_top"), 4.f * 4096.f);  // (above the near ocean's waves: ocean_common.frag)
+  glUniform1f(glGetUniformLocation(program, "enh_clip_top"), 12.f * 4096.f);  // (well above the near ocean's waves, which reach 4 m under the dunes: ocean_common.frag)
   s.drawn = true;
   return true;
 }

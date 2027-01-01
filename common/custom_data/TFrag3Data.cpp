@@ -353,7 +353,56 @@ void compute_vertex_normals(size_t vertex_count,
       }
     }
     float len = sum.length();
-    set(v, len > 0 ? sum / len : ref);
+    own[v] = len > 0 ? sum / len : ref;
+  }
+
+  // the corners of a face all on the same side of it: a strip's faces turn by turns, and a normal
+  // interpolated between two opposite ones goes through zero halfway (a flat band with a hard line
+  // on either side, along the level's edges). Vertices joined by their faces, each with its turn
+  // against its group's (a closed twist, which has no answer, keeps the first found)
+  std::vector<u32> parent(vertex_count);
+  std::vector<u8> turned(vertex_count, 0);  // against its parent
+  for (size_t v = 0; v < vertex_count; v++) {
+    parent[v] = v;
+  }
+  auto root = [&](u32 v, u8* turn) {
+    u32 r = v;
+    u8 t = 0;
+    while (parent[r] != r) {
+      t ^= turned[r];
+      r = parent[r];
+    }
+    *turn = t;
+    while (parent[v] != r && v != r) {  // (the path, straight to the root)
+      u32 next = parent[v];
+      u8 was = turned[v];
+      parent[v] = r;
+      turned[v] = t;
+      t ^= was;
+      v = next;
+    }
+    return r;
+  };
+  for (size_t i = 0; i < face_verts.size(); i += 3) {
+    const auto& n = face_units[i / 3];
+    const u32 a = face_verts[i];
+    const bool a_back = own[a].dot(n) < 0;
+    for (size_t k = 1; k < 3; k++) {
+      const u32 c = face_verts[i + k];
+      u8 ta, tc;
+      const u32 ra = root(a, &ta), rc = root(c, &tc);
+      if (ra != rc) {
+        parent[rc] = ra;
+        turned[rc] = ta ^ tc ^ (u8)(a_back != (own[c].dot(n) < 0));
+      }
+    }
+  }
+  for (size_t v = 0; v < vertex_count; v++) {
+    if (has_own[v]) {
+      u8 t;
+      root(v, &t);
+      set(v, t ? own[v] * -1.f : own[v]);
+    }
   }
 }
 

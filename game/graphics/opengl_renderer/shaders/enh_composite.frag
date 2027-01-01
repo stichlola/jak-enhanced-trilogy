@@ -352,7 +352,7 @@ uniform float tune_sky_night_lo = 0.01;   // by how much brighter than the sky: 
 uniform float tune_sky_night_hi = 0.2;    // to here, all of the game's pixel (0.04: the port's mist orb a lilac diamond, its halo cut)
 uniform sampler2D tex_T25;  // the game's sky before the levels (capture_sky)
 uniform float sky_copy;     // 0: none, 1: compare the scene with it, 2: the scene before the sprites
-uniform float tune_sand_grain = 1.0;  // the shaded sand keeps its grain when it is lifted (0: flat, as before)
+uniform float tune_sand_grain = 0.5;  // how much of its contrast the shaded sand keeps when it is lifted (0: flat, 1: not lifted)
 uniform float tune_shadow_dbg = 0.0; // test: 1 no sun shadows, 2 shadow (r) sunlight (g) tag (b), 5 no middle map, -1 the shade without the sky's fill
 uniform float tune_chr_shade = 0.85;  // characters in a shadow: how much of the sun they lose
 uniform float tune_chr_gap_m = 1.6;   // ...from casters at least this far toward the sun (0: old 70 cm lookup)
@@ -3624,16 +3624,11 @@ float cloud_rays_lit(vec2 at) {
   return lit / 10.0;
 }
 
-// how bright the sand around a pixel is, its grain and ripples left out: what lifts the shaded sand asks
-// this. By each pixel's own luma every one came up to the same level: a flat sheet, no texture at all
-float sand_around(vec3 p, float shade) {
-  vec2 r = min(0.5 * abs(proj.zw) * 0.3 * 4096.0 / max(p.z, 1.0), vec2(0.06));
-  float sum = 0.0;
-  for (int i = 0; i < 6; i++) {
-    float a = float(i) * 2.39996;
-    sum += luma(texture(tex_T0, tex_coord + vec2(cos(a), sin(a) * 0.6) * r * sqrt((float(i) + 0.5) / 6.0)).rgb);
-  }
-  return sum / 6.0 * shade;
+// how much the shaded sand is lifted toward a floor, by its own light alone. Up to the floor itself
+// (k 0) it was a flat sheet with no grain; by the light of the sand around (v0.23.1) Jak and every
+// stone had a pale rim, and every step of the ground's light an embossed line as wide as the lookup
+float sand_lift(float l, float to, float most) {
+  return clamp(pow(to / max(l, 0.02), 1.0 - tune_sand_grain), 1.0, most);
 }
 
 void main() {
@@ -8487,8 +8482,7 @@ void composite_unused() {
     // (the sand never darker than a dusky lilac-grey, lit by the open sky: the shade, and the whole
     // plain at the sunset (the game's own light there near black))
     if (mtag > 0.85 && mtag < 0.95) {
-      float lsh = mix(luma(g), sand_around(p, shade_ratio) * 0.6, tune_sand_grain);
-      vec3 lifted = g * clamp(0.2 / max(lsh, 0.02), 1.0, 2.0) * vec3(0.97, 0.97, 1.05);
+      vec3 lifted = g * sand_lift(luma(g), 0.2, 2.0) * vec3(0.97, 0.97, 1.05);
       g = mix(g, lifted, 1.0 - far_m);
     }
     float hl = smoothstep(0.72, 0.95, luma(g));
@@ -8513,8 +8507,7 @@ void composite_unused() {
   if (sky_day > 0.0 && sun_haze == 0.0 && z > 0.0 && WS_DRY) {
     float stag = pix_tag;
     if (stag > 0.85 && stag < 0.95) {
-      float lsh = mix(luma(c), sand_around(p, shade_ratio) * 0.62, tune_sand_grain);
-      vec3 lifted = c * clamp(0.34 / max(lsh, 0.02), 1.0, 2.4) * vec3(1.08, 0.98, 0.94);
+      vec3 lifted = c * sand_lift(luma(c), 0.6, 2.4) * vec3(1.06, 0.99, 0.92);
       c = mix(c, lifted, sky_day * (1.0 - smoothstep(80.0, 400.0, length(p) / 4096.0)));
     }
   }
