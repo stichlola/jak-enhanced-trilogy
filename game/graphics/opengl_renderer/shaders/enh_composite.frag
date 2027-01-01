@@ -332,6 +332,7 @@ uniform float tune_pane_keep = 1.0;  // under a roof the blended window panes (o
 uniform float tune_lawn = 1.0;             // lawns' macro variation and moss at their occluded feet (0 = off)
 uniform float tune_lawn_var = 0.12;        // its light and dark
 uniform float tune_lawn_ao = 1.2;          // the moss-dark dirt where the occlusion is
+uniform float tune_lawn_under = 1.0;       // the ground under the dense lawns in the blades' shade (0: off)
 uniform float tune_lawn_foot = 1.0;        // ...and at the plants' feet (grass tufts, tussocks), which the SSAO misses (0 = off; 10/11/14 debug views)
 uniform float tune_lawn_foot_r = 1.0;      // ...reaching this many meters out from the plants' splatted feet
 uniform float tune_lawn_foot_k = 0.6;      // ...this much at most
@@ -3994,6 +3995,19 @@ void composite_unused() {
   if (tie_leaf) {
     pix_tag = 1.0;
   }
+  // Jak 1's and II's lawns (EnhancedPost::update_feet_map), by height as the blades have their own tag:
+  // on one (the blades too), and its floor only
+  float on_lawn = 0.0, under_lawn = 0.0;
+  if (tune_lawn_under > 0.0 && lawn_feet.z > 0.0 && z > 0.0) {
+    vec3 gw = world_dir(p) / 4096.0 + cam_pos / 4096.0;
+    vec2 fuv = (gw.xz - lawn_feet.xy) / lawn_feet.z;
+    vec2 lw = texture(tex_T21, fuv).ba;
+    vec2 fe = abs(fuv - 0.5);
+    float lush = smoothstep(0.02, 0.3, lw.x) * (1.0 - smoothstep(0.45, 0.5, max(fe.x, fe.y)));
+    float up = abs(gw.y - lw.y);
+    on_lawn = lush * (1.0 - smoothstep(1.0, 1.5, up));
+    under_lawn = lush * (1.0 - smoothstep(0.03, 0.2, up));
+  }
   {
     float ft = pix_tag;
     // (nor over grass and bushes, shrub.frag's 0.97: noon burns the grass's pale tips as white)
@@ -4005,6 +4019,9 @@ void composite_unused() {
                                      // graded snow as hard-edged white blots. A flame's surroundings glow warm (the
                                      // bloom), the snow's are white)
                                      (1.0 - snow_glare(flame_raw)) *
+                                     // (nor on the lawns, whose floor is plain scenery: its palest grains stood as
+                                     // near white specks between the blades)
+                                     (1.0 - on_lawn) *
                                      // (by day not the game's own sun, which has these colors: its glow on the sky, and on what
                                      // stands toward it, kept its raw yellow as a hard-edged patch)
                                      (1.0 - max(z == 0.0 ? 1.0 : 0.0, smoothstep(0.3, 0.6, dot(ray, sky_sun.xyz))) * (1.0 - clouds.w)));
@@ -8107,6 +8124,10 @@ void composite_unused() {
     }
   }
 
+  // the ground under Jak 1's and II's lawns: a little in the blades' shade
+  if (WS_DRY) {
+    c *= 1.0 - 0.35 * under_lawn * (1.0 - snow_lie) * tune_lawn_under;
+  }
   // the ground under a dense grass field (EnhancedGrass): dark, earthy and greenish, the gaps between
   // the blades showing the grass's own shade instead of bright sand; fading out over the field's
   // ragged edge (as shrub_grass.vert thins it)

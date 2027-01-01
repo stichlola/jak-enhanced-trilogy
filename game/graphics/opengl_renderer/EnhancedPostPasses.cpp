@@ -1095,7 +1095,7 @@ void EnhancedPost::update_feet_map() {
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
     glBindTexture(GL_TEXTURE_2D, m_feet_tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, kFeetN, kFeetN, 0, GL_RG, GL_FLOAT, data.data());
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, kFeetN, kFeetN, 0, GL_RGBA, GL_FLOAT, data.data());
     glBindTexture(GL_TEXTURE_2D, (GLuint)prev);
     m_feet_mid[0] = m_feet_job_mid[0];
     m_feet_mid[1] = m_feet_job_mid[1];
@@ -1107,7 +1107,7 @@ void EnhancedPost::update_feet_map() {
   // a new one when the camera went 8 m from the map's middle, a level's feet changed or the tier did
   const auto& cam = g_enhanced_camera;
   const float cx = cam.trans[0], cz = cam.trans[2];
-  const u64 version = enhanced_vegetation_feet(0.f, 0.f, 0.f, 0.f, 0, nullptr);
+  const u64 version = enhanced_vegetation_feet(0.f, 0.f, 0.f, 0.f, 0, nullptr) * 4096 + enhanced_lawns_version();
   const float moved = std::max(std::abs(cx - m_feet_mid[0]), std::abs(cz - m_feet_mid[1]));
   if (m_feet_valid && version == m_feet_version && m_feet_tier == g_enhanced_vegetation &&
       moved < 8.f * 4096.f) {
@@ -1118,7 +1118,7 @@ void EnhancedPost::update_feet_map() {
   m_feet_job_mid[0] = cx;
   m_feet_job_mid[1] = cz;
   const int tier = g_enhanced_vegetation;
-  m_feet_job = std::async(std::launch::async, [cx, cz, tier]() {
+  m_feet_job = std::async(std::launch::async, [cx, cz, tier, lawn = enhanced_lawns()]() {
     constexpr float kM = 4096.f;
     constexpr float side = kFeetN * kFeetCell;  // m
     const float x0 = cx / kM - side * 0.5f, z0 = cz / kM - side * 0.5f;
@@ -1153,10 +1153,17 @@ void EnhancedPost::update_feet_map() {
         }
       }
     }
-    std::vector<float> out(kFeetN * kFeetN * 2, 0.f);
+    // (b, a: the dense lawns, how lush and their floor's height in m)
+    std::vector<float> out(kFeetN * kFeetN * 4, 0.f);
     for (int k = 0; k < kFeetN * kFeetN; k++) {
-      out[k * 2] = shade[k];
-      out[k * 2 + 1] = wsum[k] > 0.f ? shade[k] * wy[k] / wsum[k] : 0.f;
+      out[k * 4] = shade[k];
+      out[k * 4 + 1] = wsum[k] > 0.f ? shade[k] * wy[k] / wsum[k] : 0.f;
+      float lush = 0.f, y = 0.f;
+      if (tier > 0 && lawn(cx + ((k % kFeetN + 0.5f) * kFeetCell - side * 0.5f) * kM,
+                           cz + ((k / kFeetN + 0.5f) * kFeetCell - side * 0.5f) * kM, &lush, &y)) {
+        out[k * 4 + 2] = lush;
+        out[k * 4 + 3] = y / kM;
+      }
     }
     return out;
   });

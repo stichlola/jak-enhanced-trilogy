@@ -409,6 +409,46 @@ float g_paint_fade = 12.f;
 
 }  // namespace
 EnhancedGrassGround g_enhanced_grass_ground;
+
+namespace {
+// the lawns drawn so far (render thread), for the shade under them
+std::unordered_map<u64, std::weak_ptr<const GrassField>> g_lawns;
+u64 g_lawns_version = 1;
+}  // namespace
+
+u64 enhanced_lawns_version() {
+  return g_lawns_version;
+}
+
+std::function<bool(float, float, float*, float*)> enhanced_lawns() {
+  std::vector<std::shared_ptr<const GrassField>> all;
+  for (auto it = g_lawns.begin(); it != g_lawns.end();) {
+    if (auto f = it->second.lock()) {
+      all.push_back(std::move(f));
+      ++it;
+    } else {
+      it = g_lawns.erase(it);
+    }
+  }
+  return [all = std::move(all)](float x, float z, float* lush, float* y) {
+    bool any = false;
+    for (const auto& f : all) {
+      const int i = (int)std::lround((x - f->x0) / (kStep * kMeter));
+      const int k = (int)std::lround((z - f->z0) / (kStep * kMeter));
+      if (i < 0 || k < 0 || i >= f->n || k >= f->n) {
+        continue;
+      }
+      const size_t c = (size_t)k * f->n + i;
+      const float l = c < f->lush.size() ? f->lush[c] : 1.f;
+      if (f->heights[c] > kNoFloor && (!any || l > *lush)) {
+        *lush = l;
+        *y = f->heights[c];
+        any = true;
+      }
+    }
+    return any;
+  };
+}
 namespace {
 
 // zones whose floor is a level without shrubs (desoasis: the oasis): baked there, drawn by the
@@ -1566,6 +1606,11 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
     gg.field[2] = f.n * kStep;
   }
 
+  if (is_lawn && !g_lawns.count(f.id)) {
+    g_lawns[f.id] = fp;
+    g_lawns_version++;
+  }
+
   // the tiles near and in view, each with its level of detail (by its nearest point)
   const float tile = kTile * kMeter;
   const int nt = f.nt;
@@ -1810,8 +1855,8 @@ void draw_field(const std::shared_ptr<const GrassField>& fp,
     // (Jak 1's lawns: how bright over the floor, the same for blades whose floor isn't in view,
     // saturation, ceiling; by day the post shades the blades more than the flat floor, by night it
     // doesn't. The day as the game's palettes have it, 6-7 to 18-19)
-    static const EnhancedTune k_day("grass.lawn", {1.1f, 1.f, 1.f, 1.05f});
-    static const EnhancedTune k_night("grass.lawn_night", {1.1f, 0.8f, 1.f, 1.05f});
+    static const EnhancedTune k_day("grass.lawn", {0.9f, 0.85f, 0.82f, 0.75f});
+    static const EnhancedTune k_night("grass.lawn_night", {0.9f, 0.6f, 0.82f, 0.7f});
     float hour;
     {
       std::lock_guard<std::mutex> lock(g_enhanced_scene.mutex);

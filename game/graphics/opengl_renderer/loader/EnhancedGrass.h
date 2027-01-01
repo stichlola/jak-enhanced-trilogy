@@ -54,6 +54,12 @@ struct EnhancedGrassGround {
 };
 extern EnhancedGrassGround g_enhanced_grass_ground;
 
+// Jak 1's and II's lawns drawn so far: how lush (0..1) and how high (game units) their floor is at a
+// spot, false where there's none (the function may run on any thread; take it on the render thread).
+// The version goes up with each new one
+std::function<bool(float x, float z, float* lush, float* y)> enhanced_lawns();
+u64 enhanced_lawns_version();
+
 // whether this game has any dense grass zones (grass.json)
 bool enhanced_grass_has_zones();
 

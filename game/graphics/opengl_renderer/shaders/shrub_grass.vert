@@ -636,7 +636,11 @@ void main() {
           // Jak II's. The floor's own blue, in the hour's light, is the most a blade takes)
           float want = floor_bg * tod.b / max(tod.g, 1e-3) + 0.1;
           float bg = floor_c.b / max(floor_c.g, 1e-3) + 0.1;
-          seen *= 1.0 - smoothstep(tune_grass_lawn_blue, tune_grass_lawn_blue * 1.35, bg / want);
+          // (its hue then, not its brightness: at dusk the floor itself turns bluer than this, and blades
+          // that gave it up glowed yellow over a dark lawn)
+          vec3 own = tipc / max(dot(tipc, vec3(0.3, 0.59, 0.11)), 1e-3);
+          floor_c = mix(floor_c, own * dot(floor_c, vec3(0.3, 0.59, 0.11)),
+                        smoothstep(tune_grass_lawn_blue, tune_grass_lawn_blue * 1.35, bg / want) * 0.7);
           floor_c.b = min(floor_c.b, floor_c.g * max(want * tune_grass_lawn_blue - 0.1, 0.0));
         }
         floor_tag = length(texture(enh_scene_normal, suv).rgb * 2.0 - 1.0);
