@@ -46,6 +46,9 @@
     "tfrag:vil1-sages-rope": ["vil1_ropes.glb", [-109.5, 25.3, 201, 11.5], [-126, 85.6, 209.1, 11.5]]},
   // models made of loose parts that each stand on the ground under them (a slope, a dip)
   "settle": ["shrubpebbles-01", "shrubpebbles-02", "shrubrocks"],
+  // models the sand lies heaped against, where the ground's picture is one of these
+  "drifts": {"models": ["shrubpebbles-01", "shrubpebbles-02", "shrubrocks", "sand-rocks", "groundonlyrock-02", "lil-bigrock-02"],
+             "ground": ["vil-beach-01", "vil-beach-01path", "bch-beach-01", "bch-path-01"]},
   // our pictures (custom_assets/jak1/textures) for the game's: the first everywhere, the others on a tile here and there
   // (a number: meters a repeat, laid flat over the ground)
   "textures": {

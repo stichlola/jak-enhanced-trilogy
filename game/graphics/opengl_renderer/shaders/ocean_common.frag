@@ -22,22 +22,52 @@ uniform sampler2D enh_bed_depth;
 uniform vec4 enh_bed_proj;  // a, b, fx, fy (fx 0: off)
 uniform vec4 enh_bed_up;    // the world's up in view space, the camera's height (game units)
 
-bool over_dry_ground() {
+uniform vec4 enh_bed_right;  // the world's x and z in view space; w: the camera's x and z (game units)
+uniform vec4 enh_bed_fwd;
+uniform float enh_bed_time;  // enh_shallows' seconds
+
+// (where the sea stands now, m: enh_shallows' sea_level, the same numbers)
+float bed_hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+
+float bed_noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(bed_hash(i), bed_hash(i + vec2(1, 0)), f.x),
+             mix(bed_hash(i + vec2(0, 1)), bed_hash(i + vec2(1, 1)), f.x), f.y);
+}
+
+// how far the ground at this pixel stands over the sea's edge, m (-1e3: no ground, or off)
+float ground_over_sea() {
   if (enh_bed_proj.z == 0.0) {
-    return false;
+    return -1e3;
   }
   float d = texelFetch(enh_bed_depth, ivec2(gl_FragCoord.xy), 0).r;
   if (d <= 1e-7) {
-    return false;
+    return -1e3;
   }
   float z = enh_bed_proj.y / (d * 2.0 - 1.0 - enh_bed_proj.x);
   vec2 ndc = gl_FragCoord.xy / vec2(textureSize(enh_bed_depth, 0)) * 2.0 - 1.0;
-  float ground = dot(enh_bed_up.xyz, vec3(ndc / enh_bed_proj.zw, 1.0)) * z + enh_bed_up.w;
-  return ground > 0.22 * 4096.0;  // (past what enh_shallows' edge reaches)
+  vec3 b = vec3(ndc / enh_bed_proj.zw, 1.0) * z;
+  float ground = (dot(enh_bed_up.xyz, b) + enh_bed_up.w) / 4096.0;
+  if (dot(enh_bed_fwd.xyz, enh_bed_fwd.xyz) == 0.0) {
+    return ground - 0.22;  // (an older build's uniforms)
+  }
+  vec2 at = (vec2(dot(enh_bed_right.xyz, b), dot(enh_bed_fwd.xyz, b)) +
+             vec2(enh_bed_right.w, enh_bed_fwd.w)) / 4096.0;
+  float t = enh_bed_time;
+  float wave = bed_noise(at * 0.28 + t * 0.05) * 0.55 + bed_noise(at * 0.8 - t * 0.09) * 0.3 +
+               bed_noise(at * 2.1 + t * 0.12) * 0.15;
+  return ground - 0.13 * ((wave - 0.5) * 2.2 + 0.4 * sin(t * 0.7 + bed_noise(at * 0.12) * 9.0));
 }
 
 void main() {
-  if (over_dry_ground()) {
+  // (up to the sea's own edge: past it, a strip along the shore kept the sand's picture but the sea's
+  // material, and the composite took its pale yellow for a flame)
+  if (ground_over_sea() > 0.0) {
     discard;
   }
   enh_albedo_out = vec4(0.0);

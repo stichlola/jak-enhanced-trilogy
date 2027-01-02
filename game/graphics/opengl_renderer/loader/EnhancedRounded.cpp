@@ -41,6 +41,7 @@ struct Config {
   std::unordered_map<std::string, std::string> models;  // TIE proto -> model, in the proto's own space
   std::unordered_map<std::string, std::vector<std::array<float, 4>>> models_at;  // (see model_ground)
   std::set<std::string> settle;  // models whose loose parts each stand on the ground under them
+  std::set<std::string> drift, drift_on;  // models the sand lies heaped against, and the ground's textures it does on
   // texture -> our pictures in its place: the first everywhere, the others on a few of its tiles
   struct Pictures {
     std::vector<std::string> files;
@@ -82,6 +83,14 @@ Config load_config() {
         for (size_t i = 1; v.is_array() && i < v.size(); i++) {
           c.models_at[name].push_back(v.at(i).get<std::array<float, 4>>());
         }
+      }
+    }
+    if (j.contains("drifts")) {
+      for (const auto& name : j.at("drifts").at("models")) {
+        c.drift.insert(name.get<std::string>());
+      }
+      for (const auto& name : j.at("drifts").at("ground")) {
+        c.drift_on.insert(name.get<std::string>());
       }
     }
     if (j.contains("settle")) {
@@ -1101,6 +1110,344 @@ bool load_piece(const std::string& file, PieceModel& out) {
   return !out.parts.empty();
 }
 
+// how high the level's ground is: its tfrag triangles that aren't walls, on a grid
+class Heights {
+ public:
+  struct Floor {
+    Vec3 a, b, c;
+    Tri t;
+    u32 tree, draw, group;
+  };
+  struct Hit {
+    const Floor* floor = nullptr;
+    std::array<float, 3> w{};
+    float y = 0;
+  };
+  explicit Heights(const tfrag3::Level& level) {
+    for (u32 k = 0; k < level.tfrag_trees[0].size(); k++) {
+      const auto& tree = level.tfrag_trees[0][k];
+      const auto& v = tree.unpacked.vertices;
+      auto pos = [&](u32 i) { return Vec3(v[i].x, v[i].y, v[i].z); };
+      for (u32 d = 0; d < tree.draws.size(); d++) {
+        size_t at = tree.draws[d].unpacked.idx_of_first_idx_in_full_buffer;
+        for (u32 g = 0; g < tree.draws[d].vis_groups.size(); g++) {
+          const u32 n = tree.draws[d].vis_groups[g].num_inds;
+          each_tri(&tree.unpacked.indices[at], n, tree.use_strips,
+                   [&](const Tri& t) { add({pos(t[0]), pos(t[1]), pos(t[2]), t, k, d, g}); });
+          at += n;
+        }
+      }
+    }
+  }
+  // the ground at (x, z) nearest to y, up to `reach` from it
+  Hit find(float x, float y, float z, float reach) const {
+    Hit hit;
+    const auto it = m_cells.find({cell(x), cell(z)});
+    if (it == m_cells.end()) {
+      return hit;
+    }
+    for (const u32 id : it->second) {
+      const auto& [a, b, c, t, tree, draw, group] = m_floors[id];
+      const float d = (b.z() - c.z()) * (a.x() - c.x()) + (c.x() - b.x()) * (a.z() - c.z());
+      const float u = ((b.z() - c.z()) * (x - c.x()) + (c.x() - b.x()) * (z - c.z())) / d;
+      const float w = ((c.z() - a.z()) * (x - c.x()) + (a.x() - c.x()) * (z - c.z())) / d;
+      if (u < -1e-4f || w < -1e-4f || u + w > 1.0001f) {
+        continue;
+      }
+      const float h = u * a.y() + w * b.y() + (1 - u - w) * c.y();
+      if (std::abs(h - y) < reach) {
+        reach = std::abs(h - y);
+        hit = {&m_floors[id], {u, w, 1 - u - w}, h};
+      }
+    }
+    return hit;
+  }
+  // its height; y itself where there's none
+  float at(float x, float y, float z, float reach) const {
+    const Hit hit = find(x, y, z, reach);
+    return hit.floor ? hit.y : y;
+  }
+
+ private:
+  static int cell(float v) { return (int)std::floor(v / (4 * 4096.f)); }
+  void add(const Floor& f) {
+    const Vec3 &a = f.a, &b = f.b, &c = f.c, n = (b - a).cross(c - a);
+    if (!(n.length() > 1.f) || std::abs(n.y()) < .6f * n.length()) {
+      return;
+    }
+    const int x0 = cell(std::min({a.x(), b.x(), c.x()})), x1 = cell(std::max({a.x(), b.x(), c.x()}));
+    const int z0 = cell(std::min({a.z(), b.z(), c.z()})), z1 = cell(std::max({a.z(), b.z(), c.z()}));
+    if ((x1 - x0 + 1) * (z1 - z0 + 1) > 400) {
+      return;  // (far terrain)
+    }
+    m_floors.push_back(f);
+    for (int x = x0; x <= x1; x++) {
+      for (int z = z0; z <= z1; z++) {
+        m_cells[{x, z}].push_back((u32)m_floors.size() - 1);
+      }
+    }
+  }
+  std::vector<Floor> m_floors;
+  std::map<std::array<int, 2>, std::vector<u32>> m_cells;
+};
+
+// the middle of the loose part (what its triangles hold together) each vertex is of
+std::vector<Vec3> part_middles(const PieceModel::Part& part) {
+  std::map<std::array<int, 3>, u32> first;  // (split at the uvs' seams: one place, one vertex)
+  std::vector<u32> up(part.pos.size());
+  for (u32 i = 0; i < up.size(); i++) {
+    const Vec3& p = part.pos[i];
+    up[i] = first.emplace(std::array<int, 3>{(int)std::lround(p.x()), (int)std::lround(p.y()), (int)std::lround(p.z())}, i)
+                .first->second;
+  }
+  auto root = [&](u32 i) {
+    while (up[i] != i) {
+      i = up[i] = up[up[i]];
+    }
+    return i;
+  };
+  for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+    up[root(part.indices[i + 1])] = root(part.indices[i]);
+    up[root(part.indices[i + 2])] = root(part.indices[i]);
+  }
+  std::vector<Vec3> sum(up.size(), Vec3(0, 0, 0));
+  std::vector<int> n(up.size());
+  for (u32 i = 0; i < up.size(); i++) {
+    sum[root(i)] += part.pos[i];
+    n[root(i)]++;
+  }
+  std::vector<Vec3> out;
+  for (u32 i = 0; i < up.size(); i++) {
+    out.push_back(sum[root(i)] / (float)n[root(i)]);
+  }
+  return out;
+}
+
+// the triangles, in the world, of one stone or rock that stands in the sand
+using Stone = std::vector<std::array<Vec3, 3>>;
+
+// a copy's loose parts, each a stone of its own
+void add_stones(const PieceModel::Part& part, const std::vector<Vec3>& middles, const std::vector<Vec3>& world,
+                std::vector<Stone>& out) {
+  std::map<std::array<float, 3>, Stone> by;
+  for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+    const Vec3& m = middles[part.indices[i]];
+    by[{m.x(), m.y(), m.z()}].push_back(
+        {world[part.indices[i]], world[part.indices[i + 1]], world[part.indices[i + 2]]});
+  }
+  for (auto& [m, stone] : by) {
+    out.push_back(std::move(stone));
+  }
+}
+
+/*!
+ * The sand heaped against the stones and rocks standing in it ("drifts"): a low collar round each one's
+ * outline at the ground, higher to windward and running out in a tail behind it, its rim under the ground.
+ * It is the ground's own: each vertex takes the picture's place, the light and the normal of the triangle
+ * under it, so no edge shows. Before, the flat sand just cut through them.
+ */
+void sand_drifts(tfrag3::Level& level, const std::vector<Stone>& stones, const Config& config) {
+  if (stones.empty() || config.drift_on.empty()) {
+    return;
+  }
+  const Heights ground(level);
+  auto& trees = level.tfrag_trees[0];
+  auto sand = [&](const Heights::Floor& f) {
+    const s32 id = trees[f.tree].draws[f.draw].tree_tex_id;
+    return id >= 0 && (size_t)id < level.textures.size() && config.drift_on.count(level.textures[id].debug_name);
+  };
+  std::map<std::array<u32, 2>, std::vector<std::vector<u32>>> made;  // by tree and draw, its groups
+  std::vector<Blend> blends;
+  for (auto& tree : trees) {
+    blends.push_back(Blend{tree.colors, {}});
+  }
+  size_t heaps = 0, tris = 0;
+  std::map<std::string, int> others;  // (the other grounds stones lie on, for the log)
+  constexpr float kM = 4096.f;
+  for (const Stone& stone : stones) {
+    Vec3 lo = stone[0][0], hi = lo;
+    for (const auto& t : stone) {
+      for (const Vec3& p : t) {
+        for (int k = 0; k < 3; k++) {
+          lo[k] = std::min(lo[k], p[k]);
+          hi[k] = std::max(hi[k], p[k]);
+        }
+      }
+    }
+    // (too small for one to show, or a stone taken out)
+    if (std::max(hi.x() - lo.x(), hi.z() - lo.z()) < .22f * kM) {
+      continue;
+    }
+    const auto mid = ground.find((lo.x() + hi.x()) / 2, lo.y(), (lo.z() + hi.z()) / 2, 2.5f * kM);
+    if (!mid.floor || !sand(*mid.floor)) {
+      if (mid.floor) {
+        const s32 id = trees[mid.floor->tree].draws[mid.floor->draw].tree_tex_id;
+        others[id >= 0 && (size_t)id < level.textures.size() ? level.textures[id].debug_name : "?"]++;
+      }
+      continue;
+    }
+    // where it meets the ground: its triangles' cuts, short lines
+    std::vector<std::array<Vec3, 2>> cuts;
+    for (const auto& t : stone) {
+      float h[3];
+      for (int k = 0; k < 3; k++) {
+        h[k] = t[k].y() - ground.at(t[k].x(), mid.y, t[k].z(), 2.5f * kM);
+      }
+      std::array<Vec3, 2> cut;
+      int n = 0;
+      for (int k = 0; k < 3; k++) {
+        const int m = (k + 1) % 3;
+        if ((h[k] < 0) != (h[m] < 0) && n < 2) {
+          cut[n++] = t[k] + (t[m] - t[k]) * (h[k] / (h[k] - h[m]));
+        }
+      }
+      if (n == 2) {
+        cuts.push_back(cut);
+      }
+    }
+    if (cuts.size() < 5) {
+      continue;
+    }
+    Vec3 middle(0, 0, 0);
+    for (const auto& cut : cuts) {
+      middle += (cut[0] + cut[1]) / (2.f * cuts.size());
+    }
+    // the outline, as far out as it reaches each way
+    const bool big = std::max(hi.x() - lo.x(), hi.z() - lo.z()) > .8f * kM;
+    const int kWays = big ? 32 : 12, kRings = big ? 6 : 4;
+    std::vector<float> rim(kWays, 0.f);
+    for (const auto& cut : cuts) {
+      for (int k = 0; k <= 6; k++) {
+        const Vec3 p = cut[0] + (cut[1] - cut[0]) * (k / 6.f) - middle;
+        const int way = (int)std::floor(std::atan2(p.z(), p.x()) / 6.2831853f * kWays + kWays + .5f) % kWays;
+        rim[way] = std::max(rim[way], std::sqrt(p.x() * p.x() + p.z() * p.z()));
+      }
+    }
+    int empty = 0;
+    for (float f : rim) {
+      empty += f == 0.f;
+    }
+    if (empty * 2 > kWays) {
+      continue;
+    }
+    while (empty > 0) {
+      const auto had = rim;
+      for (int i = 0; i < kWays; i++) {
+        const float a = had[(i + 1) % kWays], b = had[(i + kWays - 1) % kWays];
+        if (had[i] == 0.f && (a > 0 || b > 0)) {
+          rim[i] = a > 0 && b > 0 ? (a + b) / 2 : a + b;
+          empty--;
+        }
+      }
+    }
+    float size = 0;
+    for (float f : rim) {
+      size += f / kWays;
+    }
+    struct Spot {
+      Heights::Hit hit;
+      Vec3 p{0, 0, 0}, n{0, 0, 0};
+      float own = 0;  // how much of the heap's normal, against the ground's
+      bool ok = false;
+    };
+    std::vector<Spot> spots(kWays * kRings);
+    const float seed = middle.x() * .0013f + middle.z() * .0021f;
+    for (int i = 0; i < kWays; i++) {
+      const float a = i * 6.2831853f / kWays;
+      const float dx = std::cos(a), dz = std::sin(a);
+      // (the sand comes from one side, the sea's wind; uneven all round)
+      const float lee = dx * .8f + dz * .6f;
+      const float uneven = .72f + .22f * std::sin(2 * a + seed) + .16f * std::sin(3 * a + seed * 1.7f) +
+                           .10f * std::sin(7 * a + seed * 2.3f);
+      const float high = std::clamp(size * (big ? .30f : .42f), .025f * kM, .24f * kM) * uneven * (1.f - .35f * lee);
+      const float wide = high * 3.2f * (1.f + 1.1f * std::max(lee, 0.f)) + .03f * kM;
+      const float r = rim[i];
+      static constexpr float kOut6[6] = {0, 0, .18f, .42f, .72f, 1}, kUp6[6] = {1.1f, 1, .66f, .33f, .09f, 0};
+      static constexpr float kOwn6[6] = {1, 1, 1, .85f, .4f, 0};
+      static constexpr float kOut4[4] = {0, 0, .42f, 1}, kUp4[4] = {1.1f, 1, .34f, 0}, kOwn4[4] = {1, 1, .8f, 0};
+      for (int k = 0; k < kRings; k++) {
+        auto& s = spots[i * kRings + k];
+        const float out = k == 0 ? r * .72f : r + .01f * kM + wide * (big ? kOut6 : kOut4)[k];
+        const float x = middle.x() + dx * out, z = middle.z() + dz * out;
+        s.hit = ground.find(x, mid.y, z, 2.5f * kM);
+        s.ok = s.hit.floor && sand(*s.hit.floor);
+        s.p = Vec3(x, s.hit.y + (k == kRings - 1 ? -.012f * kM : high * (big ? kUp6 : kUp4)[k]), z);
+        s.own = (big ? kOwn6 : kOwn4)[k];
+      }
+    }
+    std::vector<std::array<int, 3>> faces;
+    for (int i = 0; i < kWays; i++) {
+      for (int k = 0; k + 1 < kRings; k++) {
+        const int a = i * kRings + k, b = a + 1, c2 = ((i + 1) % kWays) * kRings + k, d = c2 + 1;
+        for (const auto& f : {std::array<int, 3>{a, c2, b}, std::array<int, 3>{b, c2, d}}) {
+          if (spots[f[0]].ok && spots[f[1]].ok && spots[f[2]].ok) {
+            Vec3 n = (spots[f[1]].p - spots[f[0]].p).cross(spots[f[2]].p - spots[f[0]].p);
+            n = n.y() < 0 ? n * -1.f : n;
+            for (int q : f) {
+              spots[q].n += n;
+            }
+            faces.push_back(f);
+          }
+        }
+      }
+    }
+    if (faces.empty()) {
+      continue;
+    }
+    // (all in the draw of the ground under its middle: one tree's vertices)
+    const auto& home = *mid.floor;
+    auto& tree = trees[home.tree];
+    TieMix mix{tree.unpacked.vertices, blends[home.tree], true};
+    std::vector<u32> ids(spots.size(), UINT32_MAX);
+    for (size_t i = 0; i < spots.size(); i++) {
+      const auto& s = spots[i];
+      if (s.ok && s.hit.floor->tree == home.tree) {
+        ids[i] = mix.add(s.hit.floor->t, s.hit.w, s.p, Vec3(0, 1, 0));
+        auto& v = tree.unpacked.vertices[ids[i]];
+        Vec3 g = TieMix::normal_of(v.nor);
+        g = g.y() < 0 ? g * -1.f : g;
+        v.nor = TieMix::pack(unit(g * (1 - s.own) + unit(s.n) * s.own), v.nor);
+      }
+    }
+    auto& groups = made[{home.tree, home.draw}];
+    groups.resize(tree.draws[home.draw].vis_groups.size());
+    for (const auto& f : faces) {
+      if (ids[f[0]] == UINT32_MAX || ids[f[1]] == UINT32_MAX || ids[f[2]] == UINT32_MAX) {
+        continue;
+      }
+      for (int q : f) {
+        groups[home.group].push_back(ids[q]);
+      }
+      if (tree.use_strips) {
+        groups[home.group].push_back(UINT32_MAX);
+      }
+      tris++;
+    }
+    heaps++;
+  }
+  for (const auto& [key, groups] : made) {
+    auto& tree = trees[key[0]];
+    auto ours = tree.draws[key[1]];
+    const int per_tri = tree.use_strips ? 4 : 3;
+    ours.unpacked.idx_of_first_idx_in_full_buffer = (u32)tree.unpacked.indices.size();
+    ours.num_triangles = 0;
+    for (size_t g = 0; g < groups.size(); g++) {
+      ours.vis_groups[g].num_inds = (u32)groups[g].size();
+      ours.vis_groups[g].num_tris = (u32)groups[g].size() / per_tri;
+      ours.num_triangles += ours.vis_groups[g].num_tris;
+      tree.unpacked.indices.insert(tree.unpacked.indices.end(), groups[g].begin(), groups[g].end());
+    }
+    tree.draws.push_back(std::move(ours));
+  }
+  for (size_t k = 0; k < trees.size(); k++) {
+    blends[k].settle(trees[k].unpacked.vertices);
+  }
+  lg::info("[enhanced] drifts: {} of {} stones, {} triangles", heaps, stones.size(), tris);
+  for (const auto& [name, n] : others) {
+    lg::info("[enhanced] drifts: {} stones on {}", n, name);
+  }
+}
+
 // the point of a triangle nearest to p, as its corners' weights (Ericson, Real-Time Collision Detection)
 std::array<float, 3> nearest_on(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) {
   const Vec3 ab = b - a, ac = c - a, ap = p - a;
@@ -1141,7 +1488,8 @@ std::array<float, 3> nearest_on(const Vec3& p, const Vec3& a, const Vec3& b, con
  * The listed protos' copies drawn with our models: each in its copy's place and turn, lit by the baked
  * light of the nearest point of the game's piece, culled with it. The collision stays the game's.
  */
-void model_pieces(tfrag3::Level& level, tfrag3::TieTree& tree, Blend& blend, const Config& config) {
+void model_pieces(tfrag3::Level& level, tfrag3::TieTree& tree, Blend& blend, const Config& config,
+                  std::vector<Stone>& stones) {
   auto& verts = tree.unpacked.vertices;
   auto& indices = tree.unpacked.indices;
   const auto& packed = tree.packed_vertices;
@@ -1233,6 +1581,7 @@ void model_pieces(tfrag3::Level& level, tfrag3::TieTree& tree, Blend& blend, con
         }
       }
       const u32 base = (u32)verts.size();
+      std::vector<Vec3> world;
       for (size_t i = 0; i < part.pos.size(); i++) {
         const Vec3 &v = part.pos[i], &n = part.nrm[i];
         const Vec3 p = ax * v.x() + ay * v.y() + az * v.z() + at;
@@ -1257,6 +1606,10 @@ void model_pieces(tfrag3::Level& level, tfrag3::TieTree& tree, Blend& blend, con
         verts[id].s = part.uv[i][0];
         verts[id].t = part.uv[i][1];
         verts[id].nor = TieMix::pack(wn, 0);
+        world.push_back(p);
+      }
+      if (config.drift.count(name)) {
+        add_stones(part, part_middles(part), world, stones);
       }
       auto& groups = made[{copy.draw, tex}];
       groups.resize(tree.static_draws[copy.draw].vis_groups.size());
@@ -1354,104 +1707,12 @@ std::pair<Tri, std::array<float, 3>> nearest_of(const std::vector<Tri>& tris, co
   return out;
 }
 
-// how high the level's ground is: its tfrag triangles that aren't walls, on a grid
-class Heights {
- public:
-  explicit Heights(const tfrag3::Level& level) {
-    for (const auto& tree : level.tfrag_trees[0]) {
-      const auto& v = tree.unpacked.vertices;
-      for (const auto& draw : tree.draws) {
-        size_t n = 0;
-        for (const auto& g : draw.vis_groups) {
-          n += g.num_inds;
-        }
-        each_tri(&tree.unpacked.indices[draw.unpacked.idx_of_first_idx_in_full_buffer], n, tree.use_strips, [&](const Tri& t) {
-          add(Vec3(v[t[0]].x, v[t[0]].y, v[t[0]].z), Vec3(v[t[1]].x, v[t[1]].y, v[t[1]].z),
-              Vec3(v[t[2]].x, v[t[2]].y, v[t[2]].z));
-        });
-      }
-    }
-  }
-  // the height at (x, z) nearest to y, up to `reach` from it; y itself where there's none
-  float at(float x, float y, float z, float reach) const {
-    const auto it = m_cells.find({cell(x), cell(z)});
-    float best = y, off = reach;
-    if (it != m_cells.end()) {
-      for (const auto& [a, b, c] : it->second) {
-        const float d = (b.z() - c.z()) * (a.x() - c.x()) + (c.x() - b.x()) * (a.z() - c.z());
-        const float u = ((b.z() - c.z()) * (x - c.x()) + (c.x() - b.x()) * (z - c.z())) / d;
-        const float w = ((c.z() - a.z()) * (x - c.x()) + (a.x() - c.x()) * (z - c.z())) / d;
-        if (u < -1e-4f || w < -1e-4f || u + w > 1.0001f) {
-          continue;
-        }
-        const float h = u * a.y() + w * b.y() + (1 - u - w) * c.y();
-        if (std::abs(h - y) < off) {
-          off = std::abs(h - y);
-          best = h;
-        }
-      }
-    }
-    return best;
-  }
-
- private:
-  static int cell(float v) { return (int)std::floor(v / (4 * 4096.f)); }
-  void add(const Vec3& a, const Vec3& b, const Vec3& c) {
-    const Vec3 n = (b - a).cross(c - a);
-    if (!(n.length() > 1.f) || std::abs(n.y()) < .6f * n.length()) {
-      return;
-    }
-    const int x0 = cell(std::min({a.x(), b.x(), c.x()})), x1 = cell(std::max({a.x(), b.x(), c.x()}));
-    const int z0 = cell(std::min({a.z(), b.z(), c.z()})), z1 = cell(std::max({a.z(), b.z(), c.z()}));
-    if ((x1 - x0 + 1) * (z1 - z0 + 1) > 400) {
-      return;  // (far terrain)
-    }
-    for (int x = x0; x <= x1; x++) {
-      for (int z = z0; z <= z1; z++) {
-        m_cells[{x, z}].push_back({a, b, c});
-      }
-    }
-  }
-  std::map<std::array<int, 2>, std::vector<std::array<Vec3, 3>>> m_cells;
-};
-
-// the middle of the loose part (what its triangles hold together) each vertex is of
-std::vector<Vec3> part_middles(const PieceModel::Part& part) {
-  std::map<std::array<int, 3>, u32> first;  // (split at the uvs' seams: one place, one vertex)
-  std::vector<u32> up(part.pos.size());
-  for (u32 i = 0; i < up.size(); i++) {
-    const Vec3& p = part.pos[i];
-    up[i] = first.emplace(std::array<int, 3>{(int)std::lround(p.x()), (int)std::lround(p.y()), (int)std::lround(p.z())}, i)
-                .first->second;
-  }
-  auto root = [&](u32 i) {
-    while (up[i] != i) {
-      i = up[i] = up[up[i]];
-    }
-    return i;
-  };
-  for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
-    up[root(part.indices[i + 1])] = root(part.indices[i]);
-    up[root(part.indices[i + 2])] = root(part.indices[i]);
-  }
-  std::vector<Vec3> sum(up.size(), Vec3(0, 0, 0));
-  std::vector<int> n(up.size());
-  for (u32 i = 0; i < up.size(); i++) {
-    sum[root(i)] += part.pos[i];
-    n[root(i)]++;
-  }
-  std::vector<Vec3> out;
-  for (u32 i = 0; i < up.size(); i++) {
-    out.push_back(sum[root(i)] / (float)n[root(i)]);
-  }
-  return out;
-}
-
 /*!
  * The same for the shrubs: a proto's copies, each in its place and turn, colored as the nearest point of
  * the game's piece. (The vegetation's own copies of it stay as they are.)
  */
-std::set<u16> model_shrubs(tfrag3::Level& level, tfrag3::ShrubTree& tree, const Config& config) {
+std::set<u16> model_shrubs(tfrag3::Level& level, tfrag3::ShrubTree& tree, const Config& config,
+                           std::vector<Stone>& stones) {
   std::unique_ptr<Heights> ground;  // (only for the protos in "settle")
   std::set<u16> done;  // (protos)
   auto& verts = tree.unpacked.vertices;
@@ -1517,6 +1778,7 @@ std::set<u16> model_shrubs(tfrag3::Level& level, tfrag3::ShrubTree& tree, const 
         auto axis = [&](int i) { return Vec3(mat[i].x(), mat[i].y(), mat[i].z()); };
         const Vec3 ax = axis(0), ay = axis(1), az = axis(2), at = axis(3);
         const u32 base = (u32)verts.size();
+        std::vector<Vec3> world;
         for (size_t i = 0; i < part.pos.size(); i++) {
           const Vec3 &v = part.pos[i], &n = part.nrm[i];
           Vec3 q = ax * v.x() + ay * v.y() + az * v.z() + at;
@@ -1524,12 +1786,22 @@ std::set<u16> model_shrubs(tfrag3::Level& level, tfrag3::ShrubTree& tree, const 
           const auto [t, w] = nearest_of(tris, q, wn, [&](u32 k) { return Vec3(verts[k].x, verts[k].y, verts[k].z); });
           if (!middles.empty()) {
             const Vec3 foot = ax * middles[i].x() + az * middles[i].z() + at;  // (its place on the model's floor)
-            q.y() += ground->at(foot.x(), foot.y(), foot.z(), 1.2f * 4096.f) - foot.y();
+            const float h = ground->at(foot.x(), foot.y(), foot.z(), 1.2f * 4096.f);
+            q.y() += h - foot.y();
+            if (g_game_version == GameVersion::Jak1 && h < -.02f * 4096.f) {
+              // (under Jak 1's sea, at height 0: the shallows show the ground alone, and a stone there was a
+              // flat pale patch of the game's water)
+              q = Vec3(foot.x(), h, foot.z());
+            }
           }
           const u32 id = ShrubMix{verts}.add(t, w, q, wn);
           verts[id].s = part.uv[i][0] * 4096.f;  // (shrub.vert's unit)
           verts[id].t = part.uv[i][1] * 4096.f;
           verts[id].pad0 = TieMix::pack(wn, 0);
+          world.push_back(q);
+        }
+        if (!middles.empty() && config.drift.count(name)) {
+          add_stones(part, middles, world, stones);
         }
         for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
           for (int k = 0; k < 3; k++) {
@@ -2166,6 +2438,7 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
     return id >= 0 && (size_t)id < level.textures.size() ? level.textures[id].debug_name : std::string();
   };
 
+  std::vector<Stone> stones;
   model_mercs(level, config);
   for (auto& tree : level.tie_trees[0]) {
     Blend blend{tree.colors, {}};
@@ -2178,7 +2451,7 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
     for (const auto& [tex, file] : config.leaves) {
       model_leaves(level, tree, blend, tex, file, modeled);
     }
-    model_pieces(level, tree, blend, config);
+    model_pieces(level, tree, blend, config, stones);
     round_strips(
         tree.static_draws, tree.unpacked.indices, tree.unpacked.vertices, blend, tree.use_strips,
         [&](size_t d, const tfrag3::StripDraw::VisGroup& vis, std::string* key, bool* own) {
@@ -2255,7 +2528,7 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
   }
 
   for (auto& tree : level.shrub_trees) {
-    const auto modeled = model_shrubs(level, tree, config);
+    const auto modeled = model_shrubs(level, tree, config, stones);
     std::map<u16, Surface> surfaces;
     for (const auto& draw : tree.static_draws) {
       const Rule* r = draw.proto_idx < tree.proto_names.size() && !modeled.count(draw.proto_idx)
@@ -2293,6 +2566,8 @@ void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
     }
     count.verts += tree.unpacked.vertices.size() - before;
   }
+
+  sand_drifts(level, stones, config);
 
   if (count.to) {
     lg::info("[enhanced] rounded {}: {} triangles into {}, {} new vertices ({} MB), light within {}/255, {} ms",

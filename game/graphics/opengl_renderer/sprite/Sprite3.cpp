@@ -6,6 +6,7 @@
 #include "game/runtime.h"
 #include "game/graphics/opengl_renderer/background/background_common.h"
 #include "game/graphics/opengl_renderer/EnhancedGlowLights.h"
+#include "game/graphics/opengl_renderer/EnhancedSeabed.h"
 #include "game/graphics/opengl_renderer/dma_helpers.h"
 
 #include "fmt/format.h"
@@ -773,6 +774,24 @@ void Sprite3::flush_sprites(SharedRenderState* render_state,
         it = water_tex.emplace(tbp, name == "middot" || name == "bigpuff2").first;
       }
       water_pictures = it->second;
+    }
+    // (the rings a splash lays on the water end where the water does)
+    bool ring = false;
+    if (g_game_version == GameVersion::Jak1 && g_enhanced_seabed.shown) {
+      static std::unordered_map<u32, bool> ring_tex;
+      auto it = ring_tex.find(tbp);
+      if (it == ring_tex.end()) {
+        const std::string name = render_state->texture_pool->get_debug_texture_name_from_tbp(tbp);
+        it = ring_tex.emplace(tbp, name.ends_with("water-ring") || name.ends_with("water-wave")).first;
+      }
+      ring = it->second;
+    }
+    {
+      const GLuint id = render_state->shaders[ShaderId::SPRITE3].id();
+      glUniform1i(glGetUniformLocation(id, "enh_ring"), ring ? 1 : 0);
+      if (ring) {
+        enhanced_seabed_uniforms(id, true, 7);
+      }
     }
     glUniform1i(glGetUniformLocation(render_state->shaders[ShaderId::SPRITE3].id(), "enh_water"),
                 water_pictures ? 1 : 0);

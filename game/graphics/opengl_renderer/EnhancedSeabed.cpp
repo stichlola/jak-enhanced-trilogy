@@ -75,14 +75,22 @@ bool enhanced_seabed_begin(GLuint program) {
 
 void enhanced_seabed_mask(GLuint program, bool on) {
   const auto& s = g_enhanced_seabed;
+  enhanced_seabed_uniforms(program, on && s.active && s.drawn, 5);
+}
+
+void enhanced_seabed_uniforms(GLuint program, bool on, int unit) {
+  const auto& s = g_enhanced_seabed;
   const auto& cam = g_enhanced_camera;
-  on = on && s.active && s.drawn && cam.valid && cam.trans[1] > 0.f;
-  glUniform1i(glGetUniformLocation(program, "enh_bed_depth"), 5);
-  glUniform4f(glGetUniformLocation(program, "enh_bed_proj"), cam.depth_a, cam.depth_b,
-              on ? cam.fx : 0.f, cam.fy * enh_post::scissor_height_scale());
-  glUniform4f(glGetUniformLocation(program, "enh_bed_up"), cam.rot[1][0], cam.rot[1][1],
-              cam.rot[1][2], cam.trans[1]);
-  glActiveTexture(GL_TEXTURE5);
+  on = on && cam.valid && cam.trans[1] > 0.f;
+  auto at = [&](const char* name) { return glGetUniformLocation(program, name); };
+  glUniform1i(at("enh_bed_depth"), unit);
+  glUniform4f(at("enh_bed_proj"), cam.depth_a, cam.depth_b, on ? cam.fx : 0.f,
+              cam.fy * enh_post::scissor_height_scale());
+  glUniform4f(at("enh_bed_up"), cam.rot[1][0], cam.rot[1][1], cam.rot[1][2], cam.trans[1]);
+  glUniform4f(at("enh_bed_right"), cam.rot[0][0], cam.rot[0][1], cam.rot[0][2], cam.trans[0]);
+  glUniform4f(at("enh_bed_fwd"), cam.rot[2][0], cam.rot[2][1], cam.rot[2][2], cam.trans[2]);
+  glUniform1f(at("enh_bed_time"), g_enhanced_fx.time);
+  glActiveTexture(GL_TEXTURE0 + unit);
   glBindTexture(GL_TEXTURE_2D, on ? s.depth : 0);
   glActiveTexture(GL_TEXTURE0);
 }

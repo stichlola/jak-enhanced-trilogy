@@ -958,6 +958,7 @@ void EnhancedPost::draw_shallows(SharedRenderState* render_state, GLuint screen_
   auto& bed = g_enhanced_seabed;
   const bool wanted = bed.active && bed.drawn && m_far_ocean_ready;
   bed.active = false;
+  bed.shown = false;
   const auto& sh = render_state->shaders[ShaderId::ENH_SHALLOWS];
   if (!wanted || !sh.okay()) {
     return;
@@ -996,6 +997,7 @@ void EnhancedPost::draw_shallows(SharedRenderState* render_state, GLuint screen_
   glUniform3f(glGetUniformLocation(id, "fwd_view"), cam.rot[2][0], cam.rot[2][1], cam.rot[2][2]);
   glUniform3f(glGetUniformLocation(id, "cam_pos"), cam.trans[0], cam.trans[1], cam.trans[2]);
   glUniform1f(glGetUniformLocation(id, "seconds"), (float)m_time);
+  bed.shown = true;
   glUniform1f(glGetUniformLocation(id, "night"), m_night);
   glBindVertexArray(screen_vao);
   glUniform1i(glGetUniformLocation(id, "fill_pass"), 0);

@@ -16,6 +16,7 @@ struct EnhancedSeabed {
   int w = 0, h = 0;
   bool active = false;  // this frame's levels draw into it
   bool drawn = false;   // something is in it
+  bool shown = false;   // this frame's shallows were drawn from it: what comes later may use it too
 };
 extern EnhancedSeabed g_enhanced_seabed;
 
@@ -26,3 +27,5 @@ bool enhanced_seabed_begin(GLuint program);
 void enhanced_seabed_end(GLuint program);
 // the near ocean's program (ocean_common, active): on: none of it over ground above the sea; off: as the game
 void enhanced_seabed_mask(GLuint program, bool on);
+// the same uniforms for a program drawn after the shallows (the sprites), the depth on a texture unit
+void enhanced_seabed_uniforms(GLuint program, bool on, int unit);
