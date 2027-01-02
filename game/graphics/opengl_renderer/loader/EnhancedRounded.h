@@ -26,3 +26,6 @@
  * After enhanced_tie_wind_weights (the sway is interpolated), before the scenery and the ray tracing.
  */
 void enhanced_round_level(tfrag3::Level& level, const std::string& name);
+
+// is this TIE or shrub proto drawn with a model of ours (rounded.json's "models")?
+bool enhanced_piece_modeled(std::string proto);

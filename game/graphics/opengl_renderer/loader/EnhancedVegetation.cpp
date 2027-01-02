@@ -17,6 +17,7 @@
 
 #include "game/graphics/opengl_renderer/EnhancedTune.h"
 #include "game/graphics/opengl_renderer/loader/EnhancedGrass.h"
+#include "game/graphics/opengl_renderer/loader/EnhancedRounded.h"
 
 int g_enhanced_vegetation = [] {
   const char* env = std::getenv("JAK_ENHANCED_VEGETATION");
@@ -693,6 +694,11 @@ void add_to_tree(tfrag3::ShrubTree& tree,
     // (a rock isn't a plant: Jak II's mountain ones, copied and turned, were broken shards)
     p.copy = p.grounded && ((crossed && !p.rock) || p.stone) && r < (p.stone ? 6.f : 2.f) * kMeter &&
              r > 0.08f * kMeter;
+    // (drawn with a model of ours: a copy would be the game's flat cards, next to it)
+    if (p.copy && p.proto >= 0 && p.proto < (int)tree.proto_names.size() &&
+        enhanced_piece_modeled(tree.proto_names[p.proto])) {
+      p.copy = false;
+    }
     // (the feet: the big tussocks too, up to 3 m tall and 5 m round, on a floor)
     if (!p.stone && r < 5.f * kMeter && p.height > 0.3f * kMeter && p.height < 3.f * kMeter) {
       float base = p.base;

@@ -2026,6 +2026,18 @@ void round_strips(std::vector<tfrag3::StripDraw>& draws,
 }
 }  // namespace
 
+bool enhanced_piece_modeled(std::string proto) {
+  static const auto models = load_config().models;
+  const char* env = std::getenv("JAK_ENHANCED_ROUNDED");
+  if (env && env[0] == '0') {
+    return false;
+  }
+  if (proto.size() > 3 && proto.compare(proto.size() - 3, 3, ".mb") == 0) {
+    proto.resize(proto.size() - 3);
+  }
+  return models.count(proto) != 0;
+}
+
 void enhanced_round_level(tfrag3::Level& level, const std::string& name) {
   const char* env = std::getenv("JAK_ENHANCED_ROUNDED");
   if (env && env[0] == '0') {

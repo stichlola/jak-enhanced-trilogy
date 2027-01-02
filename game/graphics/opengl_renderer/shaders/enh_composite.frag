@@ -3740,7 +3740,9 @@ void composite_unused() {
       float ws = wd;
       // (level and up to 40 cm over it, or anything within 12 cm: the discs' edges; the sea must
       // be drawn behind it: where something solid hid the sea, its depth is the scene's own)
-      if (ws > 1e-7 && d > ws + 1e-7) {
+      // (drawn there at all: with no sea in that pixel its depth is the ground's, and whatever stands
+      // on the beach passed for foam up to 40 cm high, a pale band round every rock's foot)
+      if (ws > pre_d + 1e-7 && d > ws + 1e-7) {
         float above = dot(up_view, p - view_pos(uv, ws));
         float lim = scene_level ? 0.4 : 0.12;
         if (above > 0.0 && above < lim * 4096.0) {

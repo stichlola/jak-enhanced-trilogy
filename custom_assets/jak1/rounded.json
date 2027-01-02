@@ -31,6 +31,11 @@
   // pieces drawn with models of ours, made in their own space (scripts/enhanced/sandover_logs.py)
   "models": {"vil1-hut-beam-front": "vil1_log_front.glb", "vil1-hut-beam-back": "vil1_log_back.glb", "vil1-rooftile-1": "vil1_tile.glb",
     "palmplant-top": "vil1_plant.glb",
+    // (the beach's flat tufts and pebbles: scripts/enhanced/beach_props.py)
+    "bch-shrub-grass": "bch_tuft.glb", "shrubpebbles-01": "bch_pebbles1.glb", "shrubpebbles-02": "bch_pebbles2.glb",
+    "shrub-grass-03": "bch_tuft.glb", "shrubrocks": "bch_pebbles2.glb",
+    // (its boxy rocks, village1's too: scripts/enhanced/beach_rocks.py)
+    "sand-rocks": "bch_rock_low.glb", "groundonlyrock-02": "bch_rock_big.glb", "lil-bigrock-02": "bch_rock_big.glb",
     // (moving models: scripts/enhanced/sandover_metal.py)
     "merc:reflector-middle-geo": "vil1_mirror.glb", "merc:medres-jungle1-lod0": "vil1_rings.glb",
     // (tfrag+: over the game's, which stay)
