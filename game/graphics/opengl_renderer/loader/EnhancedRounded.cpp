@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -39,6 +40,7 @@ struct Config {
   std::unordered_map<std::string, std::string> leaves;  // texture -> model
   std::unordered_map<std::string, std::string> models;  // TIE proto -> model, in the proto's own space
   std::unordered_map<std::string, std::vector<std::array<float, 4>>> models_at;  // (see model_ground)
+  std::set<std::string> settle;  // models whose loose parts each stand on the ground under them
   // texture -> our pictures in its place: the first everywhere, the others on a few of its tiles
   struct Pictures {
     std::vector<std::string> files;
@@ -80,6 +82,11 @@ Config load_config() {
         for (size_t i = 1; v.is_array() && i < v.size(); i++) {
           c.models_at[name].push_back(v.at(i).get<std::array<float, 4>>());
         }
+      }
+    }
+    if (j.contains("settle")) {
+      for (const auto& name : j.at("settle")) {
+        c.settle.insert(name.get<std::string>());
       }
     }
     if (j.contains("textures") &&
@@ -1347,11 +1354,105 @@ std::pair<Tri, std::array<float, 3>> nearest_of(const std::vector<Tri>& tris, co
   return out;
 }
 
+// how high the level's ground is: its tfrag triangles that aren't walls, on a grid
+class Heights {
+ public:
+  explicit Heights(const tfrag3::Level& level) {
+    for (const auto& tree : level.tfrag_trees[0]) {
+      const auto& v = tree.unpacked.vertices;
+      for (const auto& draw : tree.draws) {
+        size_t n = 0;
+        for (const auto& g : draw.vis_groups) {
+          n += g.num_inds;
+        }
+        each_tri(&tree.unpacked.indices[draw.unpacked.idx_of_first_idx_in_full_buffer], n, tree.use_strips, [&](const Tri& t) {
+          add(Vec3(v[t[0]].x, v[t[0]].y, v[t[0]].z), Vec3(v[t[1]].x, v[t[1]].y, v[t[1]].z),
+              Vec3(v[t[2]].x, v[t[2]].y, v[t[2]].z));
+        });
+      }
+    }
+  }
+  // the height at (x, z) nearest to y, up to `reach` from it; y itself where there's none
+  float at(float x, float y, float z, float reach) const {
+    const auto it = m_cells.find({cell(x), cell(z)});
+    float best = y, off = reach;
+    if (it != m_cells.end()) {
+      for (const auto& [a, b, c] : it->second) {
+        const float d = (b.z() - c.z()) * (a.x() - c.x()) + (c.x() - b.x()) * (a.z() - c.z());
+        const float u = ((b.z() - c.z()) * (x - c.x()) + (c.x() - b.x()) * (z - c.z())) / d;
+        const float w = ((c.z() - a.z()) * (x - c.x()) + (a.x() - c.x()) * (z - c.z())) / d;
+        if (u < -1e-4f || w < -1e-4f || u + w > 1.0001f) {
+          continue;
+        }
+        const float h = u * a.y() + w * b.y() + (1 - u - w) * c.y();
+        if (std::abs(h - y) < off) {
+          off = std::abs(h - y);
+          best = h;
+        }
+      }
+    }
+    return best;
+  }
+
+ private:
+  static int cell(float v) { return (int)std::floor(v / (4 * 4096.f)); }
+  void add(const Vec3& a, const Vec3& b, const Vec3& c) {
+    const Vec3 n = (b - a).cross(c - a);
+    if (!(n.length() > 1.f) || std::abs(n.y()) < .6f * n.length()) {
+      return;
+    }
+    const int x0 = cell(std::min({a.x(), b.x(), c.x()})), x1 = cell(std::max({a.x(), b.x(), c.x()}));
+    const int z0 = cell(std::min({a.z(), b.z(), c.z()})), z1 = cell(std::max({a.z(), b.z(), c.z()}));
+    if ((x1 - x0 + 1) * (z1 - z0 + 1) > 400) {
+      return;  // (far terrain)
+    }
+    for (int x = x0; x <= x1; x++) {
+      for (int z = z0; z <= z1; z++) {
+        m_cells[{x, z}].push_back({a, b, c});
+      }
+    }
+  }
+  std::map<std::array<int, 2>, std::vector<std::array<Vec3, 3>>> m_cells;
+};
+
+// the middle of the loose part (what its triangles hold together) each vertex is of
+std::vector<Vec3> part_middles(const PieceModel::Part& part) {
+  std::map<std::array<int, 3>, u32> first;  // (split at the uvs' seams: one place, one vertex)
+  std::vector<u32> up(part.pos.size());
+  for (u32 i = 0; i < up.size(); i++) {
+    const Vec3& p = part.pos[i];
+    up[i] = first.emplace(std::array<int, 3>{(int)std::lround(p.x()), (int)std::lround(p.y()), (int)std::lround(p.z())}, i)
+                .first->second;
+  }
+  auto root = [&](u32 i) {
+    while (up[i] != i) {
+      i = up[i] = up[up[i]];
+    }
+    return i;
+  };
+  for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+    up[root(part.indices[i + 1])] = root(part.indices[i]);
+    up[root(part.indices[i + 2])] = root(part.indices[i]);
+  }
+  std::vector<Vec3> sum(up.size(), Vec3(0, 0, 0));
+  std::vector<int> n(up.size());
+  for (u32 i = 0; i < up.size(); i++) {
+    sum[root(i)] += part.pos[i];
+    n[root(i)]++;
+  }
+  std::vector<Vec3> out;
+  for (u32 i = 0; i < up.size(); i++) {
+    out.push_back(sum[root(i)] / (float)n[root(i)]);
+  }
+  return out;
+}
+
 /*!
  * The same for the shrubs: a proto's copies, each in its place and turn, colored as the nearest point of
  * the game's piece. (The vegetation's own copies of it stay as they are.)
  */
 std::set<u16> model_shrubs(tfrag3::Level& level, tfrag3::ShrubTree& tree, const Config& config) {
+  std::unique_ptr<Heights> ground;  // (only for the protos in "settle")
   std::set<u16> done;  // (protos)
   auto& verts = tree.unpacked.vertices;
   const auto& packed = tree.packed_vertices;
@@ -1404,6 +1505,13 @@ std::set<u16> model_shrubs(tfrag3::Level& level, tfrag3::ShrubTree& tree, const 
       draw.mode.set_clamp_s_enable(false);
       draw.mode.set_clamp_t_enable(false);
       draw.first_index_index = (u32)tree.indices.size();
+      std::vector<Vec3> middles;
+      if (config.settle.count(name)) {
+        middles = part_middles(part);
+        if (!ground) {
+          ground = std::make_unique<Heights>(level);
+        }
+      }
       for (const auto& [m, tris] : copies) {
         const auto& mat = packed.matrices[m];
         auto axis = [&](int i) { return Vec3(mat[i].x(), mat[i].y(), mat[i].z()); };
@@ -1411,9 +1519,13 @@ std::set<u16> model_shrubs(tfrag3::Level& level, tfrag3::ShrubTree& tree, const 
         const u32 base = (u32)verts.size();
         for (size_t i = 0; i < part.pos.size(); i++) {
           const Vec3 &v = part.pos[i], &n = part.nrm[i];
-          const Vec3 q = ax * v.x() + ay * v.y() + az * v.z() + at;
+          Vec3 q = ax * v.x() + ay * v.y() + az * v.z() + at;
           const Vec3 wn = unit(ax * (n.x() / ax.dot(ax)) + ay * (n.y() / ay.dot(ay)) + az * (n.z() / az.dot(az)));
           const auto [t, w] = nearest_of(tris, q, wn, [&](u32 k) { return Vec3(verts[k].x, verts[k].y, verts[k].z); });
+          if (!middles.empty()) {
+            const Vec3 foot = ax * middles[i].x() + az * middles[i].z() + at;  // (its place on the model's floor)
+            q.y() += ground->at(foot.x(), foot.y(), foot.z(), 1.2f * 4096.f) - foot.y();
+          }
           const u32 id = ShrubMix{verts}.add(t, w, q, wn);
           verts[id].s = part.uv[i][0] * 4096.f;  // (shrub.vert's unit)
           verts[id].t = part.uv[i][1] * 4096.f;

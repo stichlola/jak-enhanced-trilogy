@@ -167,9 +167,20 @@ def stones(name, seed, mat):
     for i, (x, z, half) in enumerate(STONES[name]):
         bm = stone(rnd, rounded=(i % 2 == 0) != (seed % 2 == 0))
         tall = rnd.uniform(.58, .72)
-        m = (Matrix.Translation((x, -z, half * tall * .55)) @ Matrix.Rotation(rnd.uniform(0, 6.3), 4, "Z")
-             @ Matrix.Rotation(rnd.uniform(-.2, .2), 4, "X") @ Matrix.Diagonal((half, half * rnd.uniform(.74, .92), half * tall, 1)))
+        # (about half sunk in the sand, each its own way)
+        m = (Matrix.Translation((x, -z, half * tall * rnd.uniform(-.1, .2))) @ Matrix.Rotation(rnd.uniform(0, 6.3), 4, "Z")
+             @ Matrix.Rotation(rnd.uniform(-.25, .25), 4, "X") @ Matrix.Diagonal((half, half * rnd.uniform(.74, .92), half * tall, 1)))
         bm.transform(m)
+        # under its widest line it goes straight down, a little wider: on a slope too it's the tip of a
+        # buried stone, never a ball lying there
+        mid = m.translation
+        for v in bm.verts:
+            under = mid.z - v.co.z
+            if under > 0:
+                k = min(under / (half * tall), 1)
+                flat = Vector((v.co.x - mid.x, v.co.y - mid.y, 0))
+                v.co += flat * (1.12 / max(math.sqrt(1 - .8 * k * k), .3) - 1) * min(k * 4, 1)
+                v.co.z -= half * .9 * k
         me = bpy.data.meshes.new("t")
         bm.to_mesh(me)
         out.from_mesh(me)
@@ -251,7 +262,9 @@ def bake_stones(obs):
     c = mix(math_("MULTIPLY", math_("SUBTRACT", tex(11, 2, 2), .56), 3, True), c, (.66, .50, .36))  # (warm ones)
     c = mix(math_("MULTIPLY", math_("SUBTRACT", tex(60, 3, .5), .5), 1.2, True), c, (.26, .24, .21))
     c = mix(math_("MULTIPLY", edge, .8), c, (.82, .76, .67))
-    c = mix(math_("MULTIPLY", math_("SUBTRACT", .05, pos.outputs[2]), 7, True), c, (.30, .25, .19))
+    # (sand clinging where it goes in, up to an uneven line)
+    line = math_("ADD", .035, math_("MULTIPLY", math_("SUBTRACT", tex(14, 2, .5), .5), .09))
+    c = mix(math_("MULTIPLY", math_("SUBTRACT", line, pos.outputs[2]), 22, True), c, (.46, .37, .24))
     em, out = N("ShaderNodeEmission"), N("ShaderNodeOutputMaterial")
     L(c, em.inputs[0])
     L(em.outputs[0], out.inputs[0])
