@@ -529,6 +529,7 @@ uniform float tune_rain_chars = 1.0;    // characters wet in the rain: darker, a
 uniform float tune_rain_chr_movie = 0.0; // the wet scenery's look (runs, glinting drops, puddles, splashes) on characters in cutscenes (0: none, 1: as in play)
 uniform vec2 tune_rain_chr_near = vec2(1.5, 3.0); // and in play nearer than this (m): it fades out from the second to the first
 uniform float tune_wet_leaf = 0.15;     // how much of the wet walls' darkening and sheen grass and leaves get
+uniform float tune_sand_mirror = 0.0;   // how much of the puddles and the reflections wet sand gets (1: as the paving)
 uniform float tune_wet_deep = 0.6;      // wet level ground deeper in color at the same luma (0: off)
 uniform float tune_damp = 1.0;          // the streets damp at night without rain (Haven, town_glow.w): 0 off, 1 as the night has them
 uniform float tune_damp_refl = 0.4;     // ...how much of the street's surroundings their sheen mirrors at grazing angles (ground soaked by rain: 0.2)
@@ -6433,6 +6434,10 @@ void composite_unused() {
     float puddle = smoothstep(-0.12 - spread, 0.02 - spread, pd) * smoothstep(0.85, 0.95, dot(wet_n, up_view)) *
                    (1.0 - smoothstep(350.0 * 4096.0, 700.0 * 4096.0, z)) * step(0.001, puddle_level) *
                    rain_wet;
+    // (sand drinks the rain: it darkens, with no puddles on it and no mirror. The rocks' reflections
+    // lay on the beach as dark shards with hard edges)
+    float drinks = step(0.85, pix_tag) * step(pix_tag, 0.95) * (1.0 - tune_sand_mirror);
+    puddle *= 1.0 - drinks;
     float soaked = wet;
     float water = min(puddle_level * 3.0, 1.0);
     if (abs(tune_water_dbg - 43.0) < 0.5 || abs(tune_water_dbg - 51.0) < 0.5) {
@@ -6445,7 +6450,7 @@ void composite_unused() {
     }
     wet = max(wet, puddle * wet_flat * water);
     // (a damp dark rim around a drying puddle)
-    float rim = smoothstep(-0.2 - spread, -0.12 - spread, pd) * wet_flat * water * (1.0 - puddle) * rain_wet;
+    float rim = smoothstep(-0.2 - spread, -0.12 - spread, pd) * wet_flat * water * (1.0 - puddle) * rain_wet * (1.0 - drinks);
     c *= 1.0 - 0.25 * puddle * wet - 0.3 * max(wet - soaked, 0.0) - 0.15 * max(rim - soaked, 0.0);
     vec2 rip = weather.x > WEATHER_SEEN && z < 20.0 * 4096.0 ? rain_ripples(ww.xz, weather.z) * weather.x * rain_wet *
                                      (1.0 - smoothstep(8.0 * 4096.0, 20.0 * 4096.0, z))
@@ -6475,7 +6480,7 @@ void composite_unused() {
     amount = max(amount, damp_px * tune_damp_refl * clamp(f * 1.3 + 0.03, 0.0, 1.0) * wet_gloss);
     // (specular occlusion, as on the glossy materials: no sky in a wet crevice)
     float spec_occ = mix(1.0, clamp(pow(facing + ao, exp2(-16.0 * 0.1 - 1.0)) - 1.0 + ao, 0.0, 1.0), tune_spec_occ);
-    amount *= spec_occ;
+    amount *= spec_occ * (1.0 - drinks);
     // (damp alone, no rain's wet and no puddles: the reflection is traced only where the sheen
     // shows, seen from low over the street (it fades in from 3 to 6 %), a short way (g_refl_steps)
     // and never with the levels' traced fallback)
@@ -6487,7 +6492,7 @@ void composite_unused() {
                      (1.0 - smoothstep(90.0 * 4096.0, 130.0 * 4096.0, z));
     float hit = 0.0;
     g_refl_len = 1e30;
-    if (!damp_only || amount > 0.0) {
+    if ((!damp_only && drinks < 1.0) || amount > 0.0) {
       g_refl_len_want = streak_k > 0.004;
       g_refl_rt = damp_only ? 0.0 : 1.0;
       g_refl_steps = damp_only && abs(tune_damp_dbg - 5.0) > 0.5 ? 12 : 1000;
